@@ -143,10 +143,9 @@ enum InputState {
 }
 
 /// How long a repo-backed startup may stay in the "Loading…" state before
-/// a still-failing build degrades to the static error screen. Under normal
-/// churn a stable moment (and a successful diff) arrives well within this
-/// window; only a genuinely persistent error keeps failing past it. Kept
-/// generous so a burst of transient races never trips it.
+/// a still-failing snapshot read degrades to the static error screen. A
+/// transient read failure clears well within this window; only a
+/// persistent one keeps failing past it.
 const STARTUP_LOADING_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Files-mode state plus the data it renders. Owns the model, the repo
@@ -265,10 +264,9 @@ impl FilesMode {
         let watcher = ChangeWatcher::start(vcs.repo(), files).ok().flatten();
         let mut mode = match Self::try_model(&vcs) {
             Ok((input, model)) => Self::new(model, input, Some(vcs), theme, initial_diff_width),
-            // A repo-backed build lost a race (a size-check or content
-            // race). Rather than a static error screen, open a reloadable
-            // "Loading…" mode; explicit retries and the first
-            // stable tick promotes it to a live diff.
+            // The snapshot read failed. Rather than a static error screen,
+            // open a reloadable "Loading…" mode; explicit retries and the
+            // first successful tick promote it to a live diff.
             Err(_) => Self::loading(vcs, theme, initial_diff_width),
         };
         mode._watcher = watcher;
@@ -452,10 +450,10 @@ impl FilesMode {
     }
 
     /// Compute the working-tree diff and its model, or an error when the
-    /// diff read or model build loses a race with on-disk churn.
+    /// snapshot read fails.
     fn try_model(vcs: &Vcs) -> Result<(Patches, Model), String> {
         let working = vcs.working_tree()?;
-        let model = model::build_working_model(&working, vcs.repo())?;
+        let model = model::build_working_model(&working, vcs.repo());
         Ok((Patches::of(&working.snapshot), model))
     }
 
@@ -2941,8 +2939,7 @@ mod tests {
             &input,
             Some(wrapper.repo()),
             std::collections::HashMap::new(),
-        )
-        .unwrap();
+        );
         let expected = wrapper.repo().workdir().unwrap().join("a.txt");
         let state = FilesMode::new(
             model,
@@ -3139,7 +3136,7 @@ mod tests {
         mode.loading_since = Some(Instant::now() - STARTUP_LOADING_TIMEOUT * 2);
 
         let changed = mode.resolve_reload(
-            ReloadOutcome::Failed("missing index blob deadbeef".to_string()),
+            ReloadOutcome::Failed("failed to read working-tree snapshot".to_string()),
             &theme,
             80,
         );

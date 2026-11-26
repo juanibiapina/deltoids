@@ -25,7 +25,7 @@ fn files_scaling_probe() {
             );
         }
         let started = Instant::now();
-        let model = build_model(&patch, None, stages).unwrap();
+        let model = build_model(&patch, None, stages);
         let build = started.elapsed();
         assert_eq!(model.files.len(), count);
         let mut sidebar = build_sidebar(&model, &theme());

@@ -73,8 +73,8 @@ pub(super) enum ReloadOutcome {
     StagingUpdated,
     /// The tree was stable (diff unchanged); nothing rebuilt.
     Unchanged,
-    /// The tick failed (a transient diff/content race); the current view
-    /// is kept untouched and the next scheduled tick will retry. Carries
+    /// The snapshot read failed (a damaged `HEAD`, or a status walk that
+    /// hit an unreadable file); the current view is kept untouched and the next scheduled tick will retry. Carries
     /// the error message so a still-loading startup can surface it if the
     /// failure persists past its window.
     Failed(String),
@@ -88,11 +88,10 @@ pub(super) enum ReloadOutcome {
 /// Deduplicates on patch text and sidebar staging status. A notification
 /// that changes neither skips the model/view rebuild.
 ///
-/// A working-tree diff races on-disk churn: a file can change between the
-/// diff and content resolution (a hash mismatch → missing blob). That is
-/// transient and self-corrects, so this returns [`ReloadOutcome::Failed`]
-/// rather than an error, leaving `model`/`last_input` untouched for the next tick to
-/// retry.
+/// A failed snapshot read returns [`ReloadOutcome::Failed`] rather than
+/// an error, leaving `model`/`last_input` untouched for the next tick to
+/// retry. A file whose content can't be read fails alone, in its own
+/// diff pane, so it never fails the tick.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reload_working_tree(
     panes: [&mut DiffPane; 2],
@@ -138,7 +137,7 @@ fn compute_reload(
             return Ok(Some(Update::Staging(stages)));
         }
     }
-    let model = super::model::build_working_model(&working, vcs.repo())?;
+    let model = super::model::build_working_model(&working, vcs.repo());
     Ok(Some(Update::Model(patches, model)))
 }
 
@@ -161,7 +160,7 @@ fn apply_reload(
             return ReloadOutcome::StagingUpdated;
         }
         Ok(None) => return ReloadOutcome::Unchanged,
-        // Transient race: keep the current view (do not touch
+        // Snapshot read failure: keep the current view (do not touch
         // model/last_input) and let the next tick retry.
         Err(msg) => return ReloadOutcome::Failed(msg),
     };
@@ -405,8 +404,7 @@ mod tests {
 
     #[test]
     fn apply_reload_failed_keeps_model_and_last_input() {
-        // A failed compute (either the diff read or the model build lost a
-        // race) must keep the current view: no model swap, no last_input
+        // A failed snapshot read must keep the current view: no model swap, no last_input
         // change, and a Failed outcome so the caller can retry.
         let m1 = model_of(&["a.txt", "b.txt"]);
         let mut state = make_state(&m1.files);
@@ -604,8 +602,7 @@ mod tests {
             &patch,
             Some(repo),
             stage_map(repo.working_tree_snapshot().unwrap().stages),
-        )
-        .unwrap();
+        );
         let patches = Patches::net(&patch);
         assert!(compute_reload(&vcs, &patches, &model).unwrap().is_none());
 

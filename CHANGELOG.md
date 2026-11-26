@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- TUI: a changed file whose content can't be read, such as a blob missing from a partial clone or an untracked file without read permission, now shows the error in its diff pane, and the other changed files are still listed.
 - TUI: on Linux, the file watcher no longer watches gitignored top-level directories such as `target/` or `.direnv/`, and no longer follows symlinks out of the repository. Repositories with a direnv Nix environment no longer make it watch the Nix store.
 - TUI: edits to tracked files inside ignored directories now refresh the diff.
 - TUI and pager: files whose text is not valid UTF-8 now show their diff, with invalid bytes replaced as `git diff` shows them, instead of failing with a missing index blob error.

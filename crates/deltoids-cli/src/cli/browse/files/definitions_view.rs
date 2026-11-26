@@ -76,6 +76,7 @@ pub(super) fn render_block(
         FileBody::Binary => block.note("binary"),
         FileBody::StatusOnly => block.note("staged and unstaged changes cancel out"),
         FileBody::Submodule { .. } => block.note("submodule"),
+        FileBody::Unreadable(_) => block.note("unreadable"),
     }
     block.rows
 }

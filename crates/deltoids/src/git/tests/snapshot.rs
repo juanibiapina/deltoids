@@ -310,3 +310,55 @@ fn split_patches_keep_a_staged_rename_with_an_unstaged_edit() {
     assert_eq!(patch_paths(&snapshot.unstaged_patch), ["new.txt b/new.txt"]);
     assert!(snapshot.unstaged_patch.contains("+edit\n"));
 }
+
+#[test]
+fn an_absent_index_blob_lists_every_file() {
+    let (dir, repo, wrapper) = fixture();
+    fs::write(dir.path().join("good.txt"), "good\n").unwrap();
+    fs::write(dir.path().join("bad.txt"), "bad\n").unwrap();
+    stage_all(&repo);
+    commit_index(&repo, "two files");
+    fs::write(dir.path().join("good.txt"), "good edit\n").unwrap();
+    let cacheinfo = format!("100644,{ABSENT},bad.txt");
+    repo.git(&["update-index", "--cacheinfo", &cacheinfo]);
+
+    let snapshot = snapshot(&wrapper);
+    assert!(
+        snapshot.patch.contains("+good edit\n"),
+        "{}",
+        snapshot.patch
+    );
+    for patch in [&snapshot.staged_patch, &snapshot.unstaged_patch] {
+        let bad = file_section(patch, "bad.txt").expect("bad.txt listed");
+        assert!(!bad.contains("@@"), "{bad}");
+    }
+    assert!(snapshot.unreadable.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_untracked_file_lists_every_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, _repo, wrapper) = fixture();
+    fs::write(dir.path().join("a.txt"), "edit\n").unwrap();
+    let new = dir.path().join("new.txt");
+    fs::write(&new, "secret\n").unwrap();
+    fs::set_permissions(&new, fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = fs::read(&new).is_ok();
+    let result = wrapper.working_tree_snapshot();
+    fs::set_permissions(&new, fs::Permissions::from_mode(0o644)).unwrap();
+    if readable {
+        return;
+    }
+
+    let snapshot = result.unwrap();
+    let section = file_section(&snapshot.patch, "new.txt").expect("new.txt listed");
+    assert!(
+        section.contains("--- /dev/null\n+++ b/new.txt\n"),
+        "{section}"
+    );
+    assert!(!section.contains("@@"), "{section}");
+    assert!(snapshot.patch.contains("+edit\n"));
+    let reason = &snapshot.unreadable["new.txt"];
+    assert!(reason.contains("Permission denied"), "{reason}");
+}

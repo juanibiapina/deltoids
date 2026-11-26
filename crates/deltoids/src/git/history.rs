@@ -221,7 +221,8 @@ impl Repo {
     /// file added for a root commit), with full blob hashes so
     /// [`crate::content::retrieve`] resolves both sides from the object
     /// database. A GitButler conflicted commit, on either side, is
-    /// diffed by its auto-resolved tree, as GitButler shows it.
+    /// diffed by its auto-resolved tree, as GitButler shows it. A file
+    /// whose blob the object database lacks gets a header-only entry.
     pub fn commit_patch(&self, id: &str) -> Result<String, String> {
         let read = || -> Result<String, Error> {
             let commit = self.repo.find_commit(ObjectId::from_hex(id.as_bytes())?)?;
@@ -333,5 +334,7 @@ fn print_patch(
 ) -> Result<String, Error> {
     let overlay = Overlay::new();
     let changes = diff::tree_changes(repo, old, new)?;
-    patch::write(&changes, |side| diff::content(repo, &overlay, side))
+    Ok(patch::write(&changes, |side| {
+        diff::content(repo, &overlay, side)
+    }))
 }

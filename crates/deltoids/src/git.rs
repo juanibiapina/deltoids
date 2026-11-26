@@ -5,7 +5,7 @@
 //! Available only when the `blob-resolve` cargo feature is enabled.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -45,6 +45,9 @@ pub struct WorkingTreeSnapshot {
     /// Index → worktree, limited to files with both staged and unstaged changes.
     pub unstaged_patch: String,
     pub stages: Vec<FileStageStatus>,
+    /// Changed working-tree files that failed to read, by display path,
+    /// with the error. Their patch entries have headers and no hunks.
+    pub unreadable: BTreeMap<String, String>,
 }
 
 /// One change column of a file's `git status --porcelain` XY code:
@@ -496,6 +499,25 @@ mod tests {
     /// Commit the current index as a new commit on `HEAD`.
     fn commit_index(repo: &Fixture, msg: &str) {
         repo.git(&["commit", "-q", "--allow-empty", "-m", msg]);
+    }
+
+    /// The part of `patch` for the file whose `diff --git` header ends in
+    /// `b/<path>`.
+    fn file_section<'a>(patch: &'a str, path: &str) -> Option<&'a str> {
+        let suffix = format!(" b/{path}");
+        patch
+            .split("diff --git ")
+            .find(|section| section.lines().next().is_some_and(|l| l.ends_with(&suffix)))
+    }
+
+    /// An object id no test repository holds.
+    const ABSENT: &str = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+
+    /// Delete the loose object of `spec` from the object database.
+    fn remove_object(repo: &Fixture, spec: &str) {
+        let id = repo.rev(spec);
+        let path = repo.dir.join(".git/objects").join(&id[..2]).join(&id[2..]);
+        fs::remove_file(path).unwrap();
     }
 
     /// Open the [`Repo`] at `dir`.

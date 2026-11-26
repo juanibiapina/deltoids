@@ -209,7 +209,7 @@ impl SnapshotPanel {
             let built = resolve(&shown).and_then(|(repo_dir, snapshot)| {
                 let repo = git::Repo::discover_at(&repo_dir)
                     .ok_or_else(|| "Not a git repository".to_string())?;
-                let model = model::build_snapshot_model(&snapshot.patch(&repo)?, &repo)?;
+                let model = model::build_snapshot_model(&snapshot.patch(&repo)?, &repo);
                 Ok((snapshot, model, repo.workdir().map(Path::to_path_buf)))
             });
             let _ = sender.send(built);

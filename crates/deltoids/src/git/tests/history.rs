@@ -632,3 +632,43 @@ fn raw_main(raw: &Fixture) -> String {
         .unwrap()
         .to_string()
 }
+
+#[test]
+fn commit_patch_with_an_absent_blob_lists_every_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let raw = init_repo(dir.path());
+    let files = [("good.txt", "good\n"), ("bad.txt", "bad\n")];
+    commit_at(dir.path(), &raw, &files, "first", 100);
+    let files = [("good.txt", "good edit\n"), ("bad.txt", "bad edit\n")];
+    commit_at(dir.path(), &raw, &files, "second", 200);
+    remove_object(&raw, "HEAD:bad.txt");
+
+    let repo = Repo::discover_at(dir.path()).unwrap();
+    let patch = repo.commit_patch(&raw.rev("HEAD")).unwrap();
+
+    let good = file_section(&patch, "good.txt").expect("good.txt listed");
+    assert!(good.contains("+good edit\n"), "{patch}");
+    let bad = file_section(&patch, "bad.txt").expect("bad.txt listed");
+    assert!(!bad.contains("@@"), "{patch}");
+}
+
+#[test]
+fn commit_patch_with_an_absent_renamed_blob_lists_both_sides() {
+    let dir = tempfile::tempdir().unwrap();
+    let raw = init_repo(dir.path());
+    let text: String = (0..40).map(|n| format!("line {n}\n")).collect();
+    commit_at(dir.path(), &raw, &[("x.txt", &text)], "first", 100);
+    fs::remove_file(dir.path().join("x.txt")).unwrap();
+    let renamed = text + "added\n";
+    commit_at(dir.path(), &raw, &[("y.txt", &renamed)], "rename", 200);
+    remove_object(&raw, "HEAD:y.txt");
+
+    let repo = Repo::discover_at(dir.path()).unwrap();
+    let patch = repo.commit_patch(&raw.rev("HEAD")).unwrap();
+
+    let old = file_section(&patch, "x.txt").expect("x.txt listed");
+    assert!(old.contains("deleted file mode"), "{patch}");
+    let new = file_section(&patch, "y.txt").expect("y.txt listed");
+    assert!(new.contains("new file mode"), "{patch}");
+    assert!(!new.contains("@@"), "{patch}");
+}

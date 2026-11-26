@@ -82,7 +82,8 @@ pub(super) fn kind(mode: Mode) -> Mode {
 
 /// Changes that turn `lhs` into `rhs`, sorted by [`Change::path`].
 /// Deletions and additions with at least 50% similar content pair up as
-/// renames, whatever `diff.renames` says.
+/// renames, whatever `diff.renames` says. When rename detection fails,
+/// for example on a blob the object database lacks, they stay apart.
 pub(super) fn changes(
     repo: &gix::Repository,
     lhs: &gix::index::State,
@@ -91,30 +92,34 @@ pub(super) fn changes(
 ) -> Result<Vec<Change>, Error> {
     let objects = Objects { repo, overlay };
     let mut resource_cache = repo.diff_resource_cache_for_tree_diff()?;
-    let mut pathspec = gix::pathspec::Search::from_specs(None, None, std::path::Path::new(""))?;
-    let mut out = Vec::new();
-    gix::diff::index(
-        lhs,
-        rhs,
-        |change| {
-            out.push(convert(change));
-            Ok(gix::diff::index::Action::Continue(()))
-        },
-        Some(gix::diff::index::RewriteOptions {
-            resource_cache: &mut resource_cache,
-            find: &objects,
-            rewrites: gix::diff::Rewrites::default(),
-        }),
-        &mut pathspec,
-        &mut |_, _, _, _| false,
-    )?;
+    let mut run = |rewrites: bool| -> Result<Vec<Change>, Error> {
+        let mut pathspec = gix::pathspec::Search::from_specs(None, None, std::path::Path::new(""))?;
+        let mut out = Vec::new();
+        gix::diff::index(
+            lhs,
+            rhs,
+            |change| {
+                out.push(convert(change));
+                Ok(gix::diff::index::Action::Continue(()))
+            },
+            rewrites.then(|| gix::diff::index::RewriteOptions {
+                resource_cache: &mut resource_cache,
+                find: &objects,
+                rewrites: gix::diff::Rewrites::default(),
+            }),
+            &mut pathspec,
+            &mut |_, _, _, _| false,
+        )?;
+        Ok(out)
+    };
+    let mut out = run(true).or_else(|_| run(false))?;
     out.sort_by(|a, b| a.path().cmp(b.path()));
     Ok(out)
 }
 
 /// Changes from tree `old` (`None` for an empty tree) to tree `new`,
-/// sorted by [`Change::path`], with the same rename rule as
-/// [`changes`]. Subtrees with equal ids are skipped unread.
+/// sorted by [`Change::path`], with the same rename rule and fallback
+/// as [`changes`]. Subtrees with equal ids are skipped unread.
 pub(super) fn tree_changes(
     repo: &gix::Repository,
     old: Option<ObjectId>,
@@ -123,7 +128,11 @@ pub(super) fn tree_changes(
     use gix::object::tree::diff::ChangeDetached;
     let old = old.map(|id| repo.find_tree(id)).transpose()?;
     let new = repo.find_tree(new)?;
-    let options = gix::diff::Options::default().with_rewrites(Some(gix::diff::Rewrites::default()));
+    let diff = |rewrites: Option<gix::diff::Rewrites>| {
+        let options = gix::diff::Options::default().with_rewrites(rewrites);
+        repo.diff_tree_to_tree(old.as_ref(), &new, options)
+    };
+    let changes = diff(Some(gix::diff::Rewrites::default())).or_else(|_| diff(None))?;
     let side = |path: BString, mode: gix::objs::tree::EntryMode, id: ObjectId| {
         Some(Side {
             path,
@@ -132,7 +141,7 @@ pub(super) fn tree_changes(
         })
     };
     let mut out = Vec::new();
-    for change in repo.diff_tree_to_tree(old.as_ref(), &new, options)? {
+    for change in changes {
         let change = match change {
             ChangeDetached::Addition {
                 location,

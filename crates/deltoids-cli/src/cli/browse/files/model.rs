@@ -2,7 +2,7 @@
 //! content against the repo, and compute per-file [`Diff`]s. The owned
 //! [`Model`] is rebuilt wholesale on each working-tree reload.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use deltoids::content::SideContent;
@@ -346,6 +346,10 @@ pub(super) enum FileBody {
         old_commit: Option<String>,
         new_commit: Option<String>,
     },
+    /// A file whose content could not be read, such as a blob the object
+    /// database lacks. Holds the reason the diff pane shows in place of
+    /// a diff.
+    Unreadable(String),
 }
 
 /// Parse `input`, resolve every file's before/after content against
@@ -355,20 +359,22 @@ pub(super) fn build_model(
     input: &str,
     repo: Option<&git::Repo>,
     stages: HashMap<String, StageStatus>,
-) -> Result<Model, String> {
-    finish_model(GitDiff::parse(input), repo, stages)
+) -> Model {
+    finish_model(GitDiff::parse(input), repo, stages, &BTreeMap::new())
 }
 
 /// The model of a commit's or a branch's patch: every side resolves
 /// from the object database, and there is no staging.
-pub(super) fn build_snapshot_model(patch: &str, repo: &git::Repo) -> Result<Model, String> {
-    finish_model(GitDiff::parse(patch), Some(repo), HashMap::new())
+pub(super) fn build_snapshot_model(patch: &str, repo: &git::Repo) -> Model {
+    finish_model(
+        GitDiff::parse(patch),
+        Some(repo),
+        HashMap::new(),
+        &BTreeMap::new(),
+    )
 }
 
-pub(super) fn build_working_model(
-    working: &WorkingTree,
-    repo: &git::Repo,
-) -> Result<Model, String> {
+pub(super) fn build_working_model(working: &WorkingTree, repo: &git::Repo) -> Model {
     let snapshot = &working.snapshot;
     let mut parsed = GitDiff::parse(&snapshot.patch);
     let mut deleted_paths: HashMap<_, _> = parsed
@@ -420,10 +426,11 @@ pub(super) fn build_working_model(
         index += 1;
         keep
     });
-    let mut model = finish_model(parsed, Some(repo), stage_map(&snapshot.stages))?;
-    model.splits = split_bodies(snapshot, repo, &model.files)?;
+    let unreadable = &snapshot.unreadable;
+    let mut model = finish_model(parsed, Some(repo), stage_map(&snapshot.stages), unreadable);
+    model.splits = split_bodies(snapshot, repo, &model.files);
     model.columns = working.columns;
-    Ok(model)
+    model
 }
 
 /// Staged and unstaged bodies for every file with both columns, aligned
@@ -435,9 +442,10 @@ fn split_bodies(
     snapshot: &git::WorkingTreeSnapshot,
     repo: &git::Repo,
     files: &[ResolvedFile],
-) -> Result<Vec<Option<SplitBodies>>, String> {
-    let mut staged = side_bodies(&snapshot.staged_patch, repo)?;
-    let mut unstaged = side_bodies(&snapshot.unstaged_patch, repo)?;
+) -> Vec<Option<SplitBodies>> {
+    let unreadable = &snapshot.unreadable;
+    let mut staged = side_bodies(&snapshot.staged_patch, repo, unreadable);
+    let mut unstaged = side_bodies(&snapshot.unstaged_patch, repo, unreadable);
     let mut by_path: HashMap<&str, SplitBodies> = HashMap::new();
     for status in &snapshot.stages {
         if status.staged.is_none() || status.unstaged.is_none() {
@@ -463,20 +471,23 @@ fn split_bodies(
             },
         );
     }
-    Ok(files
+    files
         .iter()
         .map(|file| by_path.remove(display_path(&file.file)))
-        .collect())
+        .collect()
 }
 
 /// Parse, resolve, and diff one split patch, keyed by display path.
-fn side_bodies(patch: &str, repo: &git::Repo) -> Result<HashMap<String, SideBody>, String> {
+fn side_bodies(
+    patch: &str,
+    repo: &git::Repo,
+    unreadable: &BTreeMap<String, String>,
+) -> HashMap<String, SideBody> {
     if patch.is_empty() {
-        return Ok(HashMap::new());
+        return HashMap::new();
     }
-    let files = resolve(GitDiff::parse(patch), Some(repo))?;
-    let bodies = precompute_bodies(&files);
-    Ok(files
+    let (files, bodies) = resolve_bodies(GitDiff::parse(patch), Some(repo), unreadable);
+    files
         .into_iter()
         .zip(bodies)
         .map(|(resolved, body)| {
@@ -489,16 +500,16 @@ fn side_bodies(patch: &str, repo: &git::Repo) -> Result<HashMap<String, SideBody
                 },
             )
         })
-        .collect())
+        .collect()
 }
 
 fn finish_model(
     parsed: GitDiff,
     repo: Option<&git::Repo>,
     stages: HashMap<String, StageStatus>,
-) -> Result<Model, String> {
-    let mut files = resolve(parsed, repo)?;
-    let mut bodies = precompute_bodies(&files);
+    unreadable: &BTreeMap<String, String>,
+) -> Model {
+    let (mut files, mut bodies) = resolve_bodies(parsed, repo, unreadable);
     let present: HashSet<_> = files.iter().map(|file| display_path(&file.file)).collect();
     let mut missing: Vec<_> = stages
         .keys()
@@ -524,14 +535,14 @@ fn finish_model(
         });
         bodies.push(FileBody::StatusOnly);
     }
-    Ok(Model {
+    Model {
         splits: files.iter().map(|_| None).collect(),
         files,
         bodies,
         stages,
         columns: Columns::Split,
         visited: 0,
-    })
+    }
 }
 
 /// Index supplied staging records by path for the sidebar join.
@@ -575,14 +586,23 @@ pub(super) struct ResolvedFile {
     pub(super) after: String,
 }
 
-/// Resolve content for every file. Consumes the parsed diff (taking each
-/// [`FileDiff`] by value). Returns the resolved files on success, or a
-/// string describing the first missing blob on failure.
-pub(super) fn resolve(
+/// Resolve content for every file and decide its [`FileBody`].
+/// Consumes the parsed diff (taking each [`FileDiff`] by value).
+///
+/// A file with a side that can't be resolved gets empty contents and an
+/// [`FileBody::Unreadable`] body: its reason from `unreadable` (display
+/// path → reason), else the missing blob's message.
+pub(super) fn resolve_bodies(
     parsed: GitDiff,
     repo: Option<&git::Repo>,
-) -> Result<Vec<ResolvedFile>, String> {
+    unreadable: &BTreeMap<String, String>,
+) -> (Vec<ResolvedFile>, Vec<FileBody>) {
     let mut files = Vec::with_capacity(parsed.files.len());
+    let mut bodies = Vec::with_capacity(parsed.files.len());
+    let mut push = |resolved: ResolvedFile, body: Option<FileBody>| {
+        bodies.push(body.unwrap_or_else(|| precompute_body(&resolved)));
+        files.push(resolved);
+    };
 
     for file in parsed.files {
         // Symlink changes are decided straight from the parsed diff and
@@ -590,11 +610,14 @@ pub(super) fn resolve(
         // follow it to the target), so skip content resolution — they
         // can never register as a missing blob.
         if SymlinkView::from_file_diff(&file).is_some() {
-            files.push(ResolvedFile {
-                file,
-                before: String::new(),
-                after: String::new(),
-            });
+            push(
+                ResolvedFile {
+                    file,
+                    before: String::new(),
+                    after: String::new(),
+                },
+                None,
+            );
             continue;
         }
 
@@ -612,11 +635,14 @@ pub(super) fn resolve(
                 }
                 None => (String::new(), String::new()),
             };
-            files.push(ResolvedFile {
-                file,
-                before,
-                after,
-            });
+            push(
+                ResolvedFile {
+                    file,
+                    before,
+                    after,
+                },
+                None,
+            );
             continue;
         }
 
@@ -625,37 +651,59 @@ pub(super) fn resolve(
         // directory in the working tree) and blank the whole panel. Decide
         // straight from the parsed diff, exactly like symlinks/binaries.
         if crate::sidebar::file_metadata(&file).is_submodule {
-            files.push(ResolvedFile {
-                file,
-                before: String::new(),
-                after: String::new(),
-            });
+            push(
+                ResolvedFile {
+                    file,
+                    before: String::new(),
+                    after: String::new(),
+                },
+                None,
+            );
             continue;
         }
 
         let resolved = content::retrieve(&file, repo);
-        let before = match resolved.before {
-            SideContent::Resolved(s) => s,
-            SideContent::Absent => String::new(),
-            SideContent::Missing { hash } => {
-                return Err(missing_blob_message(&hash, display_path(&file)));
+        // When both sides are missing, the before side's hash is named.
+        let sides = side_or_missing(resolved.before)
+            .and_then(|before| Ok((before, side_or_missing(resolved.after)?)));
+        match sides {
+            Ok((before, after)) => push(
+                ResolvedFile {
+                    file,
+                    before,
+                    after,
+                },
+                None,
+            ),
+            Err(hash) => {
+                let path = display_path(&file);
+                let reason = unreadable
+                    .get(path)
+                    .cloned()
+                    .unwrap_or_else(|| missing_blob_message(&hash, path));
+                push(
+                    ResolvedFile {
+                        file,
+                        before: String::new(),
+                        after: String::new(),
+                    },
+                    Some(FileBody::Unreadable(reason)),
+                );
             }
-        };
-        let after = match resolved.after {
-            SideContent::Resolved(s) => s,
-            SideContent::Absent => String::new(),
-            SideContent::Missing { hash } => {
-                return Err(missing_blob_message(&hash, display_path(&file)));
-            }
-        };
-        files.push(ResolvedFile {
-            file,
-            before,
-            after,
-        });
+        }
     }
 
-    Ok(files)
+    (files, bodies)
+}
+
+/// The text of one side, empty when absent, or the hash of its missing
+/// blob.
+fn side_or_missing(side: SideContent) -> Result<String, String> {
+    match side {
+        SideContent::Resolved(text) => Ok(text),
+        SideContent::Absent => Ok(String::new()),
+        SideContent::Missing { hash } => Err(hash),
+    }
 }
 
 /// Plaintext for both sides of a binary-flagged file whose path has a
@@ -719,30 +767,31 @@ fn content_fingerprint(resolved: &ResolvedFile) -> u64 {
 /// the diff pane and the sidebar share one decision (and the same
 /// line-count totals). Symlink entries become a [`SymlinkView`]; every
 /// other file is a computed text [`Diff`].
+#[cfg(test)]
 pub(super) fn precompute_bodies(files: &[ResolvedFile]) -> Vec<FileBody> {
-    files
-        .iter()
-        .map(|f| {
-            let meta = crate::sidebar::file_metadata(&f.file);
-            if meta.binary {
-                return FileBody::Binary;
-            }
-            if meta.is_submodule {
-                return FileBody::Submodule {
-                    old_commit: f.file.old_hash.clone(),
-                    new_commit: f.file.new_hash.clone(),
-                };
-            }
-            match SymlinkView::from_file_diff(&f.file) {
-                Some(view) => FileBody::Symlink(view),
-                None => FileBody::Diff(Arc::new(Diff::compute(
-                    &f.before,
-                    &f.after,
-                    display_path(&f.file),
-                ))),
-            }
-        })
-        .collect()
+    files.iter().map(precompute_body).collect()
+}
+
+/// The [`FileBody`] of one file whose content resolved.
+fn precompute_body(f: &ResolvedFile) -> FileBody {
+    let meta = crate::sidebar::file_metadata(&f.file);
+    if meta.binary {
+        return FileBody::Binary;
+    }
+    if meta.is_submodule {
+        return FileBody::Submodule {
+            old_commit: f.file.old_hash.clone(),
+            new_commit: f.file.new_hash.clone(),
+        };
+    }
+    match SymlinkView::from_file_diff(&f.file) {
+        Some(view) => FileBody::Symlink(view),
+        None => FileBody::Diff(Arc::new(Diff::compute(
+            &f.before,
+            &f.after,
+            display_path(&f.file),
+        ))),
+    }
 }
 
 /// Added/deleted line counts for one file body. A text diff sums its
@@ -758,8 +807,8 @@ pub(super) fn body_deltas(body: &FileBody) -> (usize, usize) {
         ),
         // Binary changes have no line counts (lazygit shows none either).
         FileBody::Binary | FileBody::StatusOnly => (0, 0),
-        // Submodule bumps have no textual line counts either.
-        FileBody::Submodule { .. } => (0, 0),
+        // Submodule bumps and unreadable files have no textual line counts either.
+        FileBody::Submodule { .. } | FileBody::Unreadable(_) => (0, 0),
     }
 }
 
@@ -786,7 +835,7 @@ mod tests {
 
     #[test]
     fn build_model_empty_input_yields_no_files() {
-        let model = build_model("", None, HashMap::new()).expect("empty model");
+        let model = build_model("", None, HashMap::new());
         assert!(model.files.is_empty(), "expected zero files");
         assert!(model.bodies.is_empty(), "expected zero bodies");
     }
@@ -822,20 +871,67 @@ mod tests {
     }
 
     #[test]
-    fn missing_blob_propagates_error() {
-        // Forge a diff whose old blob hash is non-null and unresolvable.
-        let diff = "diff --git a/foo.txt b/foo.txt\n\
-                    index deadbeefdeadbeefdeadbeefdeadbeefdeadbeef..0000000000000000000000000000000000000000 100644\n\
-                    --- a/foo.txt\n\
-                    +++ /dev/null\n\
-                    @@ -1 +0,0 @@\n\
-                    -gone\n";
-        let parsed = GitDiff::parse(diff);
-        let Err(err) = resolve(parsed, None) else {
-            panic!("resolve should fail on missing blob");
+    fn one_bad_file_does_not_hide_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo(dir.path());
+        std::fs::write(dir.path().join("good.txt"), "good\n").unwrap();
+        stage_all(&repo);
+        commit_index(&repo, "init");
+        std::fs::write(dir.path().join("good.txt"), "good edit\n").unwrap();
+        let wrapper = git::Repo::discover_at(dir.path()).unwrap();
+        // A forged entry whose old blob hash is non-null and unresolvable.
+        let input = wrapper.working_tree_diff().unwrap()
+            + "diff --git a/bad.txt b/bad.txt\n\
+               index deadbeefdeadbeefdeadbeefdeadbeefdeadbeef..0000000000000000000000000000000000000000 100644\n\
+               --- a/bad.txt\n\
+               +++ /dev/null\n\
+               @@ -1 +0,0 @@\n\
+               -gone\n";
+
+        let model = build_model(&input, Some(&wrapper), HashMap::new());
+
+        let body = |path: &str| {
+            let index = model.index_of(path).expect("file listed");
+            &model.bodies[index]
         };
-        assert!(err.contains("missing index blob"), "got: {err}");
-        assert!(err.contains("foo.txt"), "got: {err}");
+        let FileBody::Diff(diff) = body("good.txt") else {
+            panic!("good.txt: expected a text diff");
+        };
+        assert_eq!(count_deltas(diff), (1, 1));
+        let FileBody::Unreadable(message) = body("bad.txt") else {
+            panic!("bad.txt: expected an unreadable body");
+        };
+        assert!(message.contains("missing index blob"), "{message}");
+        assert!(message.contains("bad.txt"), "{message}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_file_shows_the_snapshot_reason() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo(dir.path());
+        std::fs::write(dir.path().join("good.txt"), "good\n").unwrap();
+        stage_all(&repo);
+        commit_index(&repo, "init");
+        let new = dir.path().join("new.txt");
+        std::fs::write(&new, "secret\n").unwrap();
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = std::fs::read(&new).is_ok();
+        let wrapper = git::Repo::discover_at(dir.path()).unwrap();
+        let snapshot = wrapper.working_tree_snapshot();
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o644)).unwrap();
+        if readable {
+            return;
+        }
+
+        let model = build_working_model(&split(snapshot.unwrap()), &wrapper);
+
+        let index = model.index_of("new.txt").expect("new.txt listed");
+        let FileBody::Unreadable(message) = &model.bodies[index] else {
+            panic!("expected an unreadable body");
+        };
+        assert!(message.contains("Permission denied"), "{message}");
     }
 
     #[test]
@@ -859,8 +955,7 @@ mod tests {
             &input,
             Some(&wrapper),
             stage_map(wrapper.working_tree_snapshot().unwrap().stages),
-        )
-        .expect("binary edit must not error");
+        );
 
         assert_eq!(model.files.len(), 2, "both files must survive");
         let bin_idx = model
@@ -896,8 +991,7 @@ mod tests {
 
         let wrapper = git::Repo::discover_at(dir.path()).unwrap();
         let snapshot = wrapper.working_tree_snapshot().unwrap();
-        let model = build_model(&snapshot.patch, Some(&wrapper), stage_map(snapshot.stages))
-            .expect("non-UTF-8 text must not error");
+        let model = build_model(&snapshot.patch, Some(&wrapper), stage_map(snapshot.stages));
 
         assert_eq!(model.files.len(), 2, "both files must survive");
         for (file, body) in model.files.iter().zip(&model.bodies) {
@@ -937,7 +1031,7 @@ mod tests {
     fn working_model(dir: &std::path::Path) -> Model {
         crate::test_git::TestRepo::open(dir).blob(&std::fs::read(dir.join("secret.txt")).unwrap());
         let repo = git::Repo::discover_at(dir).unwrap();
-        build_working_model(&split(repo.working_tree_snapshot().unwrap()), &repo).unwrap()
+        build_working_model(&split(repo.working_tree_snapshot().unwrap()), &repo)
     }
 
     fn secret_body(model: &Model) -> (&ResolvedFile, &FileBody) {
@@ -992,8 +1086,7 @@ mod tests {
             .working_tree_snapshot()
             .unwrap();
         let repo = git::Repo::discover_at(dir.path()).unwrap();
-        let model = build_working_model(&split(snapshot), &repo)
-            .expect("unresolvable filtered file must not error");
+        let model = build_working_model(&split(snapshot), &repo);
         let (_, body) = secret_body(&model);
 
         assert!(matches!(body, FileBody::Binary), "expected a Binary body");
@@ -1012,8 +1105,7 @@ mod tests {
             &input,
             Some(&wrapper),
             stage_map(wrapper.working_tree_snapshot().unwrap().stages),
-        )
-        .expect("submodule bump must not error");
+        );
 
         let sub_idx = model
             .files
@@ -1067,8 +1159,7 @@ mod tests {
         repo.blob(b"b edited\n");
 
         let wrapper = git::Repo::discover_at(dir.path()).unwrap();
-        let model = build_working_model(&split(wrapper.working_tree_snapshot().unwrap()), &wrapper)
-            .unwrap();
+        let model = build_working_model(&split(wrapper.working_tree_snapshot().unwrap()), &wrapper);
         let a = model
             .files
             .iter()
@@ -1138,8 +1229,7 @@ mod tests {
             &input,
             Some(&wrapper),
             stage_map(wrapper.working_tree_snapshot().unwrap().stages),
-        )
-        .unwrap();
+        );
 
         assert_eq!(model.files.len(), 1);
         assert_eq!(display_path(&model.files[0].file), "a.txt");
@@ -1150,7 +1240,8 @@ mod tests {
             FileBody::Symlink(_)
             | FileBody::Binary
             | FileBody::StatusOnly
-            | FileBody::Submodule { .. } => {
+            | FileBody::Submodule { .. }
+            | FileBody::Unreadable(_) => {
                 panic!("expected a text diff body")
             }
         }
@@ -1178,8 +1269,7 @@ mod tests {
             &input,
             Some(&wrapper),
             stage_map(wrapper.working_tree_snapshot().unwrap().stages),
-        )
-        .unwrap();
+        );
 
         assert_eq!(model.files.len(), 1, "rename must be a single row");
         assert_eq!(display_path(&model.files[0].file), "new.txt");
@@ -1218,8 +1308,7 @@ mod tests {
             &input,
             Some(&wrapper),
             stage_map(wrapper.working_tree_snapshot().unwrap().stages),
-        )
-        .unwrap();
+        );
 
         assert_eq!(model.files.len(), 1, "type change must be a single row");
         assert_eq!(display_path(&model.files[0].file), "f.txt");
@@ -1253,8 +1342,7 @@ mod tests {
             &input,
             Some(&wrapper),
             stage_map(wrapper.working_tree_snapshot().unwrap().stages),
-        )
-        .unwrap();
+        );
 
         assert_eq!(model.files.len(), 1, "type change must be a single row");
         assert_eq!(display_path(&model.files[0].file), "f.txt");
@@ -1290,8 +1378,7 @@ mod tests {
             &input,
             Some(&wrapper),
             stage_map(wrapper.working_tree_snapshot().unwrap().stages),
-        )
-        .unwrap();
+        );
 
         assert_eq!(model.files.len(), 1, "rename must be a single row");
         assert_eq!(display_path(&model.files[0].file), "new.txt");

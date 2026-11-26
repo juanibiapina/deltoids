@@ -8,7 +8,7 @@
 //! [`super::diff`]).
 
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use gix::ObjectId;
@@ -34,10 +34,11 @@ pub(super) fn read(repo: &gix::Repository) -> Result<(WorkingTreeSnapshot, Overl
     let staged_dual: Vec<Change> = staged.iter().filter(in_dual).cloned().collect();
     let unstaged_dual: Vec<Change> = unstaged.iter().filter(in_dual).cloned().collect();
     let snapshot = WorkingTreeSnapshot {
-        patch: print(&net)?,
-        staged_patch: print(&staged_dual)?,
-        unstaged_patch: print(&unstaged_dual)?,
+        patch: print(&net),
+        staged_patch: print(&staged_dual),
+        unstaged_patch: print(&unstaged_dual),
         stages,
+        unreadable: scan.unreadable,
     };
     Ok((snapshot, scan.overlay))
 }
@@ -72,6 +73,8 @@ struct Scan {
     /// Paths with merge conflicts. Their files are part of `worktree`.
     conflicted: BTreeSet<BString>,
     overlay: Overlay,
+    /// Files the scan could not read: display path → error.
+    unreadable: BTreeMap<String, String>,
 }
 
 /// What the scan found on disk for one path.
@@ -79,6 +82,9 @@ enum OnDisk {
     Missing,
     Blob(Mode, ObjectId),
     Submodule(ObjectId),
+    /// A file that failed to read, under a placeholder id that neither
+    /// the overlay nor the object database holds.
+    Unreadable(ObjectId),
 }
 
 impl Scan {
@@ -109,6 +115,7 @@ impl Scan {
                 .boolean("core.fileMode")
                 .unwrap_or(true),
             overlay: Overlay::new(),
+            unreadable: BTreeMap::new(),
         };
         let walk = Walk::read(repo, &persisted, &mut reader)?;
         let mut index: gix::index::State = gix::index::File::clone(&persisted).into();
@@ -122,27 +129,38 @@ impl Scan {
             worktree,
             conflicted: walk.conflicted,
             overlay: reader.overlay,
+            unreadable: reader.unreadable,
         })
     }
 }
 
-/// Reads working-tree files into the [`Overlay`].
+/// Reads working-tree files into the [`Overlay`], and records the ones
+/// that fail to read.
 struct Reader {
     workdir: std::path::PathBuf,
     filemode: bool,
     overlay: Overlay,
+    unreadable: BTreeMap<String, String>,
 }
 
 impl Reader {
     /// Read the file at `path`, whose index mode is `old` if tracked.
     fn read(&mut self, path: &BStr, old: Option<Mode>) -> Result<OnDisk, Error> {
-        Ok(match read_file(&self.workdir, path, self.filemode, old)? {
-            Some((mode, data)) => {
+        Ok(match read_file(&self.workdir, path, self.filemode, old) {
+            Ok(Some((mode, data))) => {
                 let id = super::blob_id(&data)?;
                 self.overlay.insert(id, data);
                 OnDisk::Blob(mode, id)
             }
-            None => OnDisk::Missing,
+            Ok(None) => OnDisk::Missing,
+            Err(error) => {
+                let reason = error.to_string();
+                // Stable while the error stays the same, so a reload
+                // with nothing new reads the same patch.
+                let id = super::blob_id(format!("unreadable {path}: {reason}").as_bytes())?;
+                self.unreadable.insert(path_str(path), reason);
+                OnDisk::Unreadable(id)
+            }
         })
     }
 }
@@ -252,20 +270,23 @@ impl Walk {
                     entry.mode = *mode;
                     entry.id = *id;
                 }
-                OnDisk::Submodule(id) => entry.id = *id,
+                OnDisk::Submodule(id) | OnDisk::Unreadable(id) => entry.id = *id,
             }
         }
         worktree.remove_entries(|_, path, _| missing.contains(path));
         for path in self.untracked.iter().chain(self.conflicted.iter()) {
-            if let OnDisk::Blob(mode, id) = reader.read(path.as_ref(), None)? {
-                worktree.dangerously_push_entry(
-                    Default::default(),
-                    id,
-                    gix::index::entry::Flags::empty(),
-                    mode,
-                    path.as_ref(),
-                );
-            }
+            let (mode, id) = match reader.read(path.as_ref(), None)? {
+                OnDisk::Blob(mode, id) => (mode, id),
+                OnDisk::Unreadable(id) => (Mode::FILE, id),
+                OnDisk::Missing | OnDisk::Submodule(_) => continue,
+            };
+            worktree.dangerously_push_entry(
+                Default::default(),
+                id,
+                gix::index::entry::Flags::empty(),
+                mode,
+                path.as_ref(),
+            );
         }
         worktree.sort_entries();
         Ok(worktree)

@@ -41,6 +41,7 @@ pub(super) fn uncommitted(snapshot: WorkingTreeSnapshot) -> WorkingTreeSnapshot 
         staged_patch: String::new(),
         unstaged_patch: String::new(),
         stages,
+        unreadable: snapshot.unreadable,
     }
 }
 

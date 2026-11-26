@@ -245,6 +245,15 @@ pub(super) fn render_file_block(
                 theme,
             )));
         }
+        FileBody::Unreadable(message) => {
+            rows.push(DiffRow::plain(Line::from("")));
+            rows.extend(message.lines().map(|line| {
+                DiffRow::plain(Line::from(Span::styled(
+                    line.to_string(),
+                    Style::default().fg(rgb_to_color(theme.muted)),
+                )))
+            }));
+        }
     }
 
     Some(rows)

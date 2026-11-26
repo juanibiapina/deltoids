@@ -1461,3 +1461,35 @@ fn custom_commands_cannot_take_v_or_shift_v() {
     assert!(Mode::reserves_key(&mode, KeyCode::Char('v')));
     assert!(Mode::reserves_key(&mode, KeyCode::Char('V')));
 }
+
+#[test]
+fn an_absent_index_blob_lists_every_file_and_shows_why_in_its_pane() {
+    let (dir, repo) = fixture(&["good.txt", "bad.txt"]);
+    fs::write(dir.path().join("good.txt"), "edited\n").unwrap();
+    let absent = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+    repo.git(&[
+        "update-index",
+        "--cacheinfo",
+        &format!("100644,{absent},bad.txt"),
+    ]);
+
+    let mut mode = live(dir.path());
+
+    assert_eq!(mode.section_note(), None);
+    let mut paths: Vec<_> = mode
+        .sidebar
+        .display_order()
+        .iter()
+        .map(|&index| display_path(&mode.model.files[index].file).to_string())
+        .collect();
+    paths.sort();
+    assert_eq!(paths, ["bad.txt", "good.txt"]);
+    select_file(&mut mode, "bad.txt");
+    let pane: Vec<_> = mode
+        .visible_diff_window(DrawBudget::Full)
+        .iter()
+        .map(line_text)
+        .collect();
+    let message = format!("missing index blob {absent} for bad.txt");
+    assert!(pane.iter().any(|line| line.contains(&message)), "{pane:#?}");
+}

@@ -244,8 +244,6 @@ impl History {
         self.preview.as_ref().filter(|p| p.shows(&selected))
     }
 
-    /// Start building the selected commit's preview, unless it is already
-    /// there. Never waits for the build.
     /// The review of `snapshot`, sharing this list's language servers
     /// and reviewed marks.
     pub(in crate::cli::browse) fn review(&self, snapshot: Snapshot) -> SnapshotPanel {
@@ -254,6 +252,8 @@ impl History {
             .with_review_marks(self.review_marks.clone())
     }
 
+    /// Start building the selected commit's preview, unless it is already
+    /// there. Never waits for the build.
     fn ensure_preview(&mut self) {
         let Some(selected) = self.selected_commit().cloned() else {
             self.preview = None;

@@ -8,6 +8,7 @@
 //!   * Succeed for working-tree `git diff`, where the new index hash is
 //!     synthetic (not in the ODB) but the filesystem holds the matching
 //!     content.
+//!   * Render text that is not valid UTF-8, with U+FFFD for invalid bytes.
 
 use std::io::Write;
 use std::path::Path;
@@ -18,6 +19,14 @@ use tempfile::tempdir;
 /// Run `git args` in `dir` with `input` on stdin, asserting success, and
 /// return its trimmed stdout.
 fn git(dir: &Path, args: &[&str], input: &str) -> String {
+    String::from_utf8(git_bytes(dir, args, input))
+        .unwrap()
+        .trim()
+        .to_string()
+}
+
+/// Like [`git`], but return stdout as raw bytes.
+fn git_bytes(dir: &Path, args: &[&str], input: &str) -> Vec<u8> {
     let mut child = Command::new("git")
         .args(args)
         .current_dir(dir)
@@ -40,12 +49,12 @@ fn git(dir: &Path, args: &[&str], input: &str) -> String {
         .unwrap();
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success(), "git {args:?} failed");
-    String::from_utf8(out.stdout).unwrap().trim().to_string()
+    out.stdout
 }
 
 /// Initialise a git repo at `path` containing a single committed file.
 /// Returns the blob hash for the committed file.
-fn init_repo_with_file(path: &Path, file_name: &str, content: &str) -> String {
+fn init_repo_with_file(path: &Path, file_name: &str, content: impl AsRef<[u8]>) -> String {
     git(path, &["init", "-q"], "");
     std::fs::write(path.join(file_name), content).unwrap();
     git(path, &["add", file_name], "");
@@ -172,27 +181,17 @@ fn succeeds_for_working_tree_diff_with_synthetic_hash() {
 fn renders_non_utf8_text_with_replacement_chars() {
     let dir = tempdir().unwrap();
     let path = dir.path();
-    git(path, &["init", "-q"], "");
     // Invalid UTF-8 (0xb3) but no NUL, so git treats the file as text.
-    std::fs::write(path.join("a.txt"), b"one\nbad \xb3 byte\nthree\n").unwrap();
-    git(path, &["add", "a.txt"], "");
-    git(path, &["commit", "-q", "-m", "init"], "");
+    init_repo_with_file(path, "a.txt", b"one\nbad \xb3 byte\nthree\n");
     std::fs::write(path.join("a.txt"), b"one\nbad \xb3 byte\nTHREE\n").unwrap();
 
-    let diff = Command::new("git")
-        .args(["diff"])
-        .current_dir(path)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .output()
-        .unwrap();
-    assert!(diff.status.success(), "git diff failed");
+    let diff = git_bytes(path, &["diff"], "");
     assert!(
-        std::str::from_utf8(&diff.stdout).is_err(),
+        std::str::from_utf8(&diff).is_err(),
         "the diff itself must hold the invalid byte"
     );
 
-    let output = run_deltoids(path, &diff.stdout);
+    let output = run_deltoids(path, &diff);
 
     assert!(
         output.status.success(),

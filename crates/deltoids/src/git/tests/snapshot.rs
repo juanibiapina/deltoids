@@ -100,6 +100,46 @@ fn additions_deletions_and_recreation() {
 }
 
 #[test]
+fn intent_to_add_files_show_as_new_files() {
+    let (dir, _repo, wrapper) = fixture();
+    fs::write(dir.path().join("f.txt"), "hi\n").unwrap();
+    fs::write(dir.path().join("e.txt"), "").unwrap();
+    fs::write(dir.path().join("gone.txt"), "gone\n").unwrap();
+    git_cli(dir.path(), &["add", "-N", "f.txt", "e.txt", "gone.txt"]);
+    fs::remove_file(dir.path().join("gone.txt")).unwrap();
+    git_cli(dir.path(), &["rm", "-q", "--cached", "b.txt"]);
+    git_cli(dir.path(), &["add", "-N", "b.txt"]);
+
+    let snapshot = snapshot(&wrapper);
+
+    let f = file_section(&snapshot.patch, "f.txt").expect("f.txt listed");
+    assert!(f.contains("new file mode 100644"), "{f}");
+    assert!(f.contains("+hi\n"), "{f}");
+    let e = file_section(&snapshot.patch, "e.txt").expect("e.txt listed");
+    assert!(e.contains("new file mode 100644"), "{e}");
+    assert!(file_section(&snapshot.patch, "gone.txt").is_none());
+    assert!(file_section(&snapshot.patch, "b.txt").is_none());
+    let stages: Vec<_> = snapshot
+        .stages
+        .iter()
+        .map(|s| (s.path.as_str(), s.staged, s.unstaged))
+        .collect();
+    assert_eq!(
+        stages,
+        [
+            (
+                "b.txt",
+                Some(StageChange::Deleted),
+                Some(StageChange::Added)
+            ),
+            ("e.txt", None, Some(StageChange::Added)),
+            ("f.txt", None, Some(StageChange::Added)),
+            ("gone.txt", None, Some(StageChange::Deleted)),
+        ]
+    );
+}
+
+#[test]
 fn renames_in_each_column_ignore_diff_rename_configuration() {
     for config in ["true", "false", "copies"] {
         for (stage, edit) in [(false, false), (false, true), (true, false), (true, true)] {

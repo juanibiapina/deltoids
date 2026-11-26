@@ -59,6 +59,8 @@ fn a_workspace_shows_one_column_of_changes_against_head() {
     fs::remove_file(dir.path().join("gone.txt")).unwrap();
     fs::rename(dir.path().join("renamed.txt"), dir.path().join("moved.txt")).unwrap();
     repo.git(&["add", "--", "renamed.txt", "moved.txt"]);
+    fs::write(dir.path().join("intent.txt"), "intent\n").unwrap();
+    repo.git(&["add", "-N", "--", "intent.txt"]);
 
     let working = gitbutler(dir.path()).working_tree().unwrap();
 
@@ -76,6 +78,7 @@ fn a_workspace_shows_one_column_of_changes_against_head() {
         kinds,
         [
             ("gone.txt", None, Some(StageChange::Deleted)),
+            ("intent.txt", None, Some(StageChange::Added)),
             ("modified.txt", None, Some(StageChange::Modified)),
             ("moved.txt", None, Some(StageChange::Renamed)),
             ("staged-new.txt", None, Some(StageChange::Added)),

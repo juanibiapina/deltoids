@@ -68,7 +68,9 @@ pub enum StageChange {
 /// `staged` is column X (HEAD → index), `unstaged` is column Y (index →
 /// workdir). A staged-new-then-edited file has `staged: Some(Added)` and
 /// `unstaged: Some(Modified)` (porcelain `AM`); an untracked file has
-/// `staged: None` and `unstaged: Some(Untracked)` (porcelain `??`). The
+/// `staged: None` and `unstaged: Some(Untracked)` (porcelain `??`); a file
+/// added with `git add -N` has `staged: None` and `unstaged: Some(Added)`
+/// (porcelain ` A`). The
 /// `path` is workdir-relative, matching the paths in
 /// [`Repo::working_tree_diff`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,7 +256,8 @@ impl Repo {
     /// ready for [`crate::parse::GitDiff::parse`].
     ///
     /// Covers the same set of changes as `git diff HEAD`: staged and
-    /// unstaged edits to tracked files, plus untracked files (shown as
+    /// unstaged edits to tracked files, plus untracked and intent-to-add
+    /// files (shown as
     /// additions with their content). Returns an empty string when the
     /// working tree matches `HEAD`. An unborn `HEAD` (a repo with no
     /// commits) is treated as an empty tree, so every file shows as an

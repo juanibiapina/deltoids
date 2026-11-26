@@ -3,7 +3,9 @@
 //!
 //! The working tree is expressed as an index: the real index with each
 //! changed file's id and mode replaced by what is on disk, deleted files
-//! removed, and untracked and conflicted files added. Its blobs go in an
+//! removed, and untracked, intent-to-add, and conflicted files added.
+//! Intent-to-add entries for files on disk leave the index, so every diff
+//! reads them as new files. Its blobs go in an
 //! [`Overlay`]. Each diff is then index against index (see
 //! [`super::diff`]).
 
@@ -27,7 +29,7 @@ pub(super) fn read(repo: &gix::Repository) -> Result<(WorkingTreeSnapshot, Overl
     let scan = Scan::read(repo)?;
     let net = diff::changes(repo, &scan.head, &scan.worktree, &scan.overlay)?;
     let (staged, unstaged) = scan.columns(repo)?;
-    let (stages, dual) = pair(&staged, &unstaged, ignore_case(repo));
+    let (stages, dual) = pair(&staged, &unstaged, &scan.intent_to_add, ignore_case(repo));
     let print =
         |changes: &[Change]| patch::write(changes, |side| diff::content(repo, &scan.overlay, side));
     let in_dual = |change: &&Change| change.paths().iter().any(|p| dual.contains(*p));
@@ -47,7 +49,7 @@ pub(super) fn read(repo: &gix::Repository) -> Result<(WorkingTreeSnapshot, Overl
 pub(super) fn stages(repo: &gix::Repository) -> Result<Vec<FileStageStatus>, Error> {
     let scan = Scan::read(repo)?;
     let (staged, unstaged) = scan.columns(repo)?;
-    Ok(pair(&staged, &unstaged, ignore_case(repo)).0)
+    Ok(pair(&staged, &unstaged, &scan.intent_to_add, ignore_case(repo)).0)
 }
 
 fn ignore_case(repo: &gix::Repository) -> bool {
@@ -66,12 +68,16 @@ fn without(changes: Vec<Change>, paths: &BTreeSet<BString>) -> Vec<Change> {
 struct Scan {
     /// `HEAD`'s tree as an index, empty when unborn.
     head: gix::index::State,
-    /// The index without conflict stages.
+    /// The index without conflict stages and intent-to-add entries for
+    /// files on disk.
     index: gix::index::State,
     /// What is on disk, as an index.
     worktree: gix::index::State,
     /// Paths with merge conflicts. Their files are part of `worktree`.
     conflicted: BTreeSet<BString>,
+    /// Files added with `git add -N` that are on disk. Their files are
+    /// part of `worktree`.
+    intent_to_add: BTreeSet<BString>,
     overlay: Overlay,
     /// Files the scan could not read: display path → error.
     unreadable: BTreeMap<String, String>,
@@ -120,7 +126,9 @@ impl Scan {
         let walk = Walk::read(repo, &persisted, &mut reader)?;
         let mut index: gix::index::State = gix::index::File::clone(&persisted).into();
         index.remove_entries(|_, path, entry| {
-            entry.stage() != Stage::Unconflicted || walk.conflicted.contains(path)
+            entry.stage() != Stage::Unconflicted
+                || walk.conflicted.contains(path)
+                || walk.intent_to_add.contains(path)
         });
         let worktree = walk.worktree(&index, &mut reader)?;
         Ok(Scan {
@@ -128,6 +136,7 @@ impl Scan {
             index,
             worktree,
             conflicted: walk.conflicted,
+            intent_to_add: walk.intent_to_add,
             overlay: reader.overlay,
             unreadable: reader.unreadable,
         })
@@ -166,11 +175,12 @@ impl Reader {
 }
 
 /// What the status walk found: changed tracked files, untracked files,
-/// and conflicted paths.
+/// intent-to-add files on disk, and conflicted paths.
 #[derive(Default)]
 struct Walk {
     found: HashMap<BString, OnDisk>,
     untracked: Vec<BString>,
+    intent_to_add: BTreeSet<BString>,
     conflicted: BTreeSet<BString>,
 }
 
@@ -242,14 +252,18 @@ impl Walk {
                     _ => return Ok(()),
                 }
             }
-            EntryStatus::NeedsUpdate(_) | EntryStatus::IntentToAdd => return Ok(()),
+            EntryStatus::IntentToAdd => {
+                self.intent_to_add.insert(path);
+                return Ok(());
+            }
+            EntryStatus::NeedsUpdate(_) => return Ok(()),
         };
         self.found.insert(path, disk);
         Ok(())
     }
 
     /// `index` with what is on disk: changed entries updated, deleted
-    /// ones removed, untracked and conflicted files added.
+    /// ones removed, untracked, intent-to-add, and conflicted files added.
     fn worktree(
         &self,
         index: &gix::index::State,
@@ -274,7 +288,12 @@ impl Walk {
             }
         }
         worktree.remove_entries(|_, path, _| missing.contains(path));
-        for path in self.untracked.iter().chain(self.conflicted.iter()) {
+        let new_files = self
+            .untracked
+            .iter()
+            .chain(&self.intent_to_add)
+            .chain(&self.conflicted);
+        for path in new_files {
             let (mode, id) = match reader.read(path.as_ref(), None)? {
                 OnDisk::Blob(mode, id) => (mode, id),
                 OnDisk::Unreadable(id) => (Mode::FILE, id),
@@ -359,6 +378,7 @@ fn is_executable(_: &std::fs::Metadata) -> bool {
 fn pair(
     staged: &[Change],
     unstaged: &[Change],
+    intent_to_add: &BTreeSet<BString>,
     ignore_case: bool,
 ) -> (Vec<FileStageStatus>, BTreeSet<BString>) {
     let mut left: Vec<&Change> = staged.iter().collect();
@@ -381,8 +401,8 @@ fn pair(
             Ordering::Greater => (None, right.next()),
             Ordering::Equal => (left.next(), right.next()),
         };
-        let staged = x.map(|c| column(c, false));
-        let unstaged = y.map(|c| column(c, true));
+        let staged = x.map(|c| column(c, None));
+        let unstaged = y.map(|c| column(c, Some(intent_to_add)));
         let paths: Vec<&BStr> = x.iter().chain(y.iter()).flat_map(|c| c.paths()).collect();
         if staged.is_some() && unstaged.is_some() {
             dual.extend(paths.iter().map(|p| BString::from(p.as_bytes())));
@@ -408,12 +428,15 @@ fn compare(a: &BStr, b: &BStr, ignore_case: bool) -> Ordering {
     }
 }
 
-/// A change's status letter. Additions in the worktree column are
-/// untracked files.
-fn column(change: &Change, worktree: bool) -> StageChange {
+/// A change's status letter. `intent_to_add` is given for the worktree
+/// column, where additions are untracked files unless added with
+/// `git add -N`.
+fn column(change: &Change, intent_to_add: Option<&BTreeSet<BString>>) -> StageChange {
     match (&change.old, &change.new) {
-        (None, _) if worktree => StageChange::Untracked,
-        (None, _) => StageChange::Added,
+        (None, _) => match intent_to_add {
+            Some(paths) if !paths.contains(change.paths()[1]) => StageChange::Untracked,
+            _ => StageChange::Added,
+        },
         (_, None) => StageChange::Deleted,
         _ if change.is_rename() => StageChange::Renamed,
         _ if change.is_typechange() => StageChange::TypeChanged,

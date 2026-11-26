@@ -42,10 +42,10 @@ pub(super) fn uncommitted(snapshot: WorkingTreeSnapshot) -> WorkingTreeSnapshot 
 /// too: GitButler lists that leftover index entry as removed.
 fn net_change(staged: Option<StageChange>, unstaged: Option<StageChange>) -> StageChange {
     use StageChange::{Added, Deleted, Modified, Renamed, TypeChanged, Untracked};
-    let new_file = staged == Some(Added) || unstaged == Some(Untracked);
+    let new_file = staged == Some(Added) || matches!(unstaged, Some(Untracked | Added));
     let either = |change| staged == Some(change) || unstaged == Some(change);
     match (staged, unstaged) {
-        (Some(Deleted), Some(Untracked)) => Modified,
+        (Some(Deleted), Some(Untracked | Added)) => Modified,
         _ if new_file && unstaged == Some(Deleted) => Deleted,
         _ if new_file => Added,
         _ if either(Renamed) => Renamed,

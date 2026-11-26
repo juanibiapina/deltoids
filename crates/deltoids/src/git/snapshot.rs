@@ -3,11 +3,10 @@
 //!
 //! The working tree is expressed as an index: the real index with each
 //! changed file's id and mode replaced by what is on disk, deleted files
-//! removed, and untracked, intent-to-add, and conflicted files added.
-//! Intent-to-add entries for files on disk leave the index, so every diff
-//! reads them as new files. Its blobs go in an
-//! [`Overlay`]. Each diff is then index against index (see
-//! [`super::diff`]).
+//! removed, and untracked, intent-to-add, and conflicted files added. Its
+//! blobs go in an [`Overlay`]. Each diff is then index against index (see
+//! [`super::diff`]). Intent-to-add entries for files on disk leave the
+//! index, so every diff reads them as new files.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -401,8 +400,8 @@ fn pair(
             Ordering::Greater => (None, right.next()),
             Ordering::Equal => (left.next(), right.next()),
         };
-        let staged = x.map(|c| column(c, None));
-        let unstaged = y.map(|c| column(c, Some(intent_to_add)));
+        let staged = x.map(column);
+        let unstaged = y.map(|c| worktree_column(c, intent_to_add));
         let paths: Vec<&BStr> = x.iter().chain(y.iter()).flat_map(|c| c.paths()).collect();
         if staged.is_some() && unstaged.is_some() {
             dual.extend(paths.iter().map(|p| BString::from(p.as_bytes())));
@@ -428,18 +427,22 @@ fn compare(a: &BStr, b: &BStr, ignore_case: bool) -> Ordering {
     }
 }
 
-/// A change's status letter. `intent_to_add` is given for the worktree
-/// column, where additions are untracked files unless added with
-/// `git add -N`.
-fn column(change: &Change, intent_to_add: Option<&BTreeSet<BString>>) -> StageChange {
+/// A change's status letter.
+fn column(change: &Change) -> StageChange {
     match (&change.old, &change.new) {
-        (None, _) => match intent_to_add {
-            Some(paths) if !paths.contains(change.paths()[1]) => StageChange::Untracked,
-            _ => StageChange::Added,
-        },
+        (None, _) => StageChange::Added,
         (_, None) => StageChange::Deleted,
         _ if change.is_rename() => StageChange::Renamed,
         _ if change.is_typechange() => StageChange::TypeChanged,
         _ => StageChange::Modified,
+    }
+}
+
+/// A worktree-column change's status letter: additions are untracked
+/// files unless added with `git add -N`.
+fn worktree_column(change: &Change, intent_to_add: &BTreeSet<BString>) -> StageChange {
+    match column(change) {
+        StageChange::Added if !intent_to_add.contains(change.paths()[1]) => StageChange::Untracked,
+        status => status,
     }
 }

@@ -85,6 +85,7 @@ use pull_request::PullRequestMode;
 use sidebar_width::Preference;
 use terminal::TerminalSession;
 use theme_picker::{PickerAction, ThemePicker};
+use vcs::Backend;
 use workspace::Workspace;
 
 /// Idle poll timeout for the event loop.
@@ -114,7 +115,7 @@ pub fn run() -> Result<(), String> {
     // iteration draws a loading frame and then builds it. Startup shows a
     // loading state instead of a blank screen during the (possibly slow)
     // build.
-    run_mode(|theme, width| Workspace::new(FilesMode::empty(theme, width)))
+    run_mode(|theme, width, backend| Workspace::new(FilesMode::empty(theme, width), backend))
 }
 
 /// Open the TUI on pull request `pr`, read from the clone that contains
@@ -123,12 +124,12 @@ pub(crate) fn run_pull_request(
     pr: crate::pull_request::PrRef,
     cwd: std::path::PathBuf,
 ) -> Result<(), String> {
-    run_mode(|_, _| PullRequestMode::open(pr, cwd))
+    run_mode(|_, _, _| PullRequestMode::open(pr, cwd))
 }
 
-/// Run the TUI on the mode `make` returns for the theme and the starting
-/// diff width.
-fn run_mode<M: Mode>(make: impl FnOnce(&Theme, usize) -> M) -> Result<(), String> {
+/// Run the TUI on the mode `make` returns for the theme, the starting
+/// diff width, and the configured Git or GitButler mode.
+fn run_mode<M: Mode>(make: impl FnOnce(&Theme, usize, Backend) -> M) -> Result<(), String> {
     let mut theme = Theme::load();
     let session = TerminalSession::enter()?;
     let backend = buffered_backend();
@@ -141,10 +142,10 @@ fn run_mode<M: Mode>(make: impl FnOnce(&Theme, usize) -> M) -> Result<(), String
     let initial_diff_width =
         diff_scrollbar::body_width(sidebar_width::diff_pane_width(sidebar_w, total_width));
 
-    let mut mode = make(&theme, initial_diff_width);
+    let config = load_config();
+    let mut mode = make(&theme, initial_diff_width, config.backend);
 
     let mut shell = Shell::new(sidebar_pref, total_width, theme.syntax_theme_name.clone());
-    let config = load_config();
     shell.commands = config.commands;
     shell.quit_on_esc = config.quit_on_esc;
 

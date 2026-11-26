@@ -61,9 +61,10 @@ later.
 
 ## GitButler
 
-deltoids gives every repository that GitButler manages a GitButler view.
-This includes single-branch mode, where no `gitbutler/workspace` branch
-exists.
+Set `vcs = "gitbutler"` under `[tui]` in
+[`config.toml`](/docs/configuration/#tui) to give every repository a
+GitButler view. In a repository that GitButler does not know yet,
+deltoids runs `but status`, which adds the repository to GitButler.
 
 - The Status panel shows each stack's branches with their commits, like
   `but status`, and ends at the common base. A branch's log stops at the

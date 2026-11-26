@@ -23,7 +23,11 @@ fn fixture(paths: &[&str]) -> (TempDir, TestRepo) {
 }
 
 fn live(dir: &Path) -> FilesMode {
-    let vcs = Vcs::discover_at(dir).unwrap();
+    live_in(dir, Backend::Git)
+}
+
+fn live_in(dir: &Path, backend: Backend) -> FilesMode {
+    let vcs = Vcs::discover_at(dir).unwrap().with_backend(backend);
     // Keep content resolution independent of the process cwd shared by parallel tests.
     let raw = TestRepo::open(dir);
     for status in vcs.repo().working_tree_snapshot().unwrap().stages {
@@ -1250,24 +1254,12 @@ fn hidden_low_value_files_stay_hidden_across_a_reload() {
 }
 
 #[test]
-fn gitbutler_adopting_the_repository_shows_one_uncommitted_column_and_one_discard() {
+fn gitbutler_mode_shows_one_uncommitted_column_and_one_discard() {
     let (dir, repo) = fixture(&["a.txt"]);
     fs::write(dir.path().join("a.txt"), "staged\n").unwrap();
     stage_all(&repo);
     fs::write(dir.path().join("a.txt"), "edited\n").unwrap();
-    let mut mode = live(dir.path());
-    let before = settle(&mut mode).join("\n");
-    assert!(before.contains("Staged - Unstaged"), "{before}");
-
-    crate::cli::browse::vcs::test_support::adopt(dir.path());
-    mode.reload(
-        Viewport {
-            height: 20,
-            diff_width: 80,
-        },
-        &theme(),
-    )
-    .unwrap();
+    let mut mode = live_in(dir.path(), Backend::GitButler);
     let after = settle(&mut mode).join("\n");
     assert!(
         after.lines().next().unwrap_or_default().contains(" a.txt "),

@@ -3,10 +3,9 @@
 //!
 //! [`Vcs`] answers every question the panels ask (the working tree's
 //! changes, the branch list, a branch's commits) and hands out a
-//! [`Writer`] for stage and discard. It works out which kind of
-//! repository it holds on every call, from whether the repository's
-//! config holds a GitButler target, so it follows `but` adopting the
-//! repository while the TUI runs. Callers never learn which kind it is.
+//! [`Writer`] for stage and discard. The shell picks its [`Backend`] once,
+//! from `vcs` under `[tui]` in `config.toml`, and every repository the
+//! TUI opens runs in that mode.
 //!
 //! - Git: staged and unstaged columns, local branches, and writes through
 //!   the index and the git CLI ([`git_writes`]).
@@ -61,21 +60,14 @@ fn first_line(stderr: &[u8]) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Which kind of repository a call found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Backend {
+/// The mode the TUI runs every repository in: `vcs = "git"` (the
+/// default) or `vcs = "gitbutler"` under `[tui]` in `config.toml`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(in crate::cli::browse) enum Backend {
+    #[default]
     Git,
     GitButler,
-}
-
-impl Backend {
-    fn of(repo: &git::Repo) -> Self {
-        if gitbutler::manages(repo) {
-            Self::GitButler
-        } else {
-            Self::Git
-        }
-    }
 }
 
 /// How the working tree's changes split into columns.
@@ -167,14 +159,21 @@ pub(in crate::cli::browse) struct Branch {
 pub(in crate::cli::browse) struct Vcs {
     repo: git::Repo,
     but: OsString,
+    backend: Backend,
     /// GitButler's workspace and the refs fingerprint it was read at.
     workspace_cache: Option<(u64, Result<OverviewContent, String>)>,
 }
 
 impl Vcs {
-    /// The repository enclosing `path`, if any.
+    /// The repository enclosing `path`, if any, in Git mode.
     pub(in crate::cli::browse) fn discover_at(path: &Path) -> Option<Self> {
         git::Repo::discover_at(path).map(Self::new)
+    }
+
+    /// Run in `backend`'s mode.
+    pub(in crate::cli::browse) fn with_backend(mut self, backend: Backend) -> Self {
+        self.backend = backend;
+        self
     }
 
     /// Run `program` in place of the `but` found on `PATH`.
@@ -187,11 +186,12 @@ impl Vcs {
         Self {
             repo,
             but: OsString::from(gitbutler::BUT),
+            backend: Backend::Git,
             workspace_cache: None,
         }
     }
 
-    /// Object and path reads, the same in every kind of repository.
+    /// Object and path reads, the same in both modes.
     pub(in crate::cli::browse) fn repo(&self) -> &git::Repo {
         &self.repo
     }
@@ -204,8 +204,8 @@ impl Vcs {
             .to_path_buf()
     }
 
-    fn backend(&self) -> Backend {
-        Backend::of(&self.repo)
+    pub(in crate::cli::browse) fn backend(&self) -> Backend {
+        self.backend
     }
 
     /// The working tree's changes against `HEAD`.
@@ -224,8 +224,7 @@ impl Vcs {
     }
 
     /// What the branches section shows. GitButler's costs two `but`
-    /// runs, so it is read again only after a ref moves or GitButler
-    /// adopts the repository again.
+    /// runs, so it is read again only after a ref moves.
     pub(in crate::cli::browse) fn overview(&mut self) -> Result<OverviewContent, String> {
         match self.backend() {
             Backend::Git => self.local_overview(),
@@ -384,6 +383,7 @@ impl Vcs {
         Some(Writer {
             workdir,
             but: self.but.clone(),
+            backend: self.backend,
         })
     }
 
@@ -494,7 +494,6 @@ pub(in crate::cli::browse) struct DiscardChoice {
 /// A read selection waiting for the user to pick a discard.
 #[derive(Debug)]
 pub(in crate::cli::browse) struct PendingDiscard {
-    backend: Backend,
     targets: Vec<PathBuf>,
     state: git_writes::State,
     choices: Vec<DiscardChoice>,
@@ -511,28 +510,23 @@ impl PendingDiscard {
     }
 }
 
-/// Stage and discard on one working tree. Each call works out the kind
-/// of repository again, so a `Writer` stays correct when `but` adopts
-/// the repository.
+/// Stage and discard on one working tree, in the mode of the [`Vcs`]
+/// that handed it out.
 #[derive(Debug, Clone)]
 pub(in crate::cli::browse) struct Writer {
     workdir: PathBuf,
     but: OsString,
+    backend: Backend,
 }
 
 impl Writer {
     #[cfg(test)]
-    fn at(workdir: &Path) -> Self {
+    fn at(workdir: &Path, backend: Backend) -> Self {
         Self {
             workdir: workdir.to_path_buf(),
             but: OsString::from(gitbutler::BUT),
+            backend,
         }
-    }
-
-    fn backend(&self) -> Result<Backend, String> {
-        git::Repo::discover_at(&self.workdir)
-            .map(|repo| Backend::of(&repo))
-            .ok_or_else(|| "Not a git repository".to_string())
     }
 
     /// Stage the selection, or unstage it when nothing in it is unstaged.
@@ -541,7 +535,7 @@ impl Writer {
         &self,
         targets: Vec<PathBuf>,
     ) -> Result<String, String> {
-        match self.backend()? {
+        match self.backend {
             Backend::Git => git_writes::toggle_stage(&self.workdir, targets),
             Backend::GitButler => Ok(NO_STAGING.into()),
         }
@@ -549,7 +543,7 @@ impl Writer {
 
     /// [`Self::toggle_stage`] over every changed file.
     pub(in crate::cli::browse) fn toggle_stage_all(&self) -> Result<String, String> {
-        match self.backend()? {
+        match self.backend {
             Backend::Git => git_writes::toggle_stage_all(&self.workdir),
             Backend::GitButler => Ok(NO_STAGING.into()),
         }
@@ -561,29 +555,26 @@ impl Writer {
         &self,
         targets: Vec<PathBuf>,
     ) -> Result<PendingDiscard, String> {
-        let backend = self.backend()?;
         let state = git_writes::read_selection(&self.workdir, &targets)?;
-        let choices = DiscardKind::offered(backend)
+        let choices = DiscardKind::offered(self.backend)
             .iter()
             .map(|&kind| {
                 let available = match kind {
                     DiscardKind::All => !state.is_empty(),
                     DiscardKind::Unstaged => state.has_unstaged(),
                 };
-                kind.choice(backend, available)
+                kind.choice(self.backend, available)
             })
             .collect();
         Ok(PendingDiscard {
-            backend,
             targets,
             state,
             choices,
         })
     }
 
-    /// Apply `kind` to a pending selection, unless the selection or the
-    /// kind of repository changed since it was read. Returns the
-    /// status-line message.
+    /// Apply `kind` to a pending selection, unless the selection changed
+    /// since it was read. Returns the status-line message.
     pub(in crate::cli::browse) fn complete_discard(
         &self,
         pending: PendingDiscard,
@@ -596,13 +587,10 @@ impl Writer {
         {
             return Err("This discard action is unavailable".into());
         }
-        if self.backend()? != pending.backend {
-            return Err("The repository changed; press d again".into());
-        }
         if git_writes::read_selection(&self.workdir, &pending.targets)? != pending.state {
             return Err("Selection changed; press d again to review the current changes".into());
         }
-        match pending.backend {
+        match self.backend {
             Backend::Git => {
                 git_writes::discard(&self.workdir, &pending.state, kind)?;
                 Ok(match kind {

@@ -1,5 +1,6 @@
 //! The shell's settings from the shared `config.toml`: custom key
-//! commands and the `[tui]` section.
+//! commands and the `[tui]` section (`quit_on_esc`, and `vcs`, which picks
+//! Git or GitButler mode for the whole session).
 //!
 //! Custom key commands are user-configured keybindings that run a shell
 //! command against the currently-selected file. They come from the
@@ -19,6 +20,8 @@
 use std::path::Path;
 
 use serde::Deserialize;
+
+use super::vcs::Backend;
 
 /// One configured custom command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +44,8 @@ pub(super) struct ShellConfig {
     pub(super) commands: Vec<CustomCommand>,
     /// Whether `Esc` quits once there is nothing left to back out of.
     pub(super) quit_on_esc: bool,
+    /// Git or GitButler mode, for every repository the TUI opens.
+    pub(super) backend: Backend,
 }
 
 /// The CLI's view of `config.toml`: the `[[commands]]` array and the
@@ -60,11 +65,15 @@ struct CliConfig {
 #[serde(default)]
 struct TuiConfig {
     quit_on_esc: bool,
+    vcs: Backend,
 }
 
 impl Default for TuiConfig {
     fn default() -> Self {
-        Self { quit_on_esc: true }
+        Self {
+            quit_on_esc: true,
+            vcs: Backend::Git,
+        }
     }
 }
 
@@ -99,6 +108,7 @@ fn parse_config(text: &str) -> ShellConfig {
     ShellConfig {
         commands: custom_commands(config.commands),
         quit_on_esc: config.tui.quit_on_esc,
+        backend: config.tui.vcs,
     }
 }
 
@@ -158,6 +168,23 @@ mod tests {
         assert!(parse_config("[tui]").quit_on_esc);
         assert!(parse_config("[theme]\nmode = \"dark\"").quit_on_esc);
         assert!(parse_config("not = valid = toml").quit_on_esc);
+    }
+
+    #[test]
+    fn parse_config_reads_the_vcs_mode() {
+        assert_eq!(
+            parse_config("[tui]\nvcs = \"gitbutler\"").backend,
+            Backend::GitButler
+        );
+        assert_eq!(parse_config("[tui]\nvcs = \"git\"").backend, Backend::Git);
+    }
+
+    #[test]
+    fn parse_config_defaults_the_vcs_mode_to_git() {
+        assert_eq!(parse_config("").backend, Backend::Git);
+        assert_eq!(parse_config("[tui]").backend, Backend::Git);
+        assert_eq!(parse_config("not = valid = toml").backend, Backend::Git);
+        assert_eq!(parse_config("[tui]\nvcs = \"svn\"").backend, Backend::Git);
     }
 
     #[test]

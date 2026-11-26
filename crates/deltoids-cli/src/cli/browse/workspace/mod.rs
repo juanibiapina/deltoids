@@ -31,7 +31,7 @@ use super::mode::{AppCommand, BackgroundWork, DrawBudget, Mode, Viewport};
 use super::pane;
 use super::panel::{Panel, panel_title};
 use super::status::StatusPanel;
-use super::vcs::Vcs;
+use super::vcs::{Backend, Vcs};
 use super::watch::ChangeReceiver;
 
 pub(super) struct Workspace {
@@ -43,15 +43,17 @@ pub(super) struct Workspace {
     main_rect: Rect,
     /// The `but` program the branches run, when not the one on `PATH`.
     but: Option<OsString>,
+    /// Git or GitButler mode, for the working tree and the branches.
+    backend: Backend,
 }
 
 impl Workspace {
-    pub(super) fn new(files: FilesMode) -> Self {
-        Self::with_but(files, None)
+    pub(super) fn new(files: FilesMode, backend: Backend) -> Self {
+        Self::with_but(files, None, backend)
     }
 
-    fn with_but(files: FilesMode, but: Option<OsString>) -> Self {
-        let branches = open_branches(&files, but.clone());
+    fn with_but(files: FilesMode, but: Option<OsString>, backend: Backend) -> Self {
+        let branches = open_branches(&files, but.clone(), backend);
         Self {
             status: StatusPanel::new(files, branches),
             review: None,
@@ -59,6 +61,7 @@ impl Workspace {
             side_rect: Rect::default(),
             main_rect: Rect::default(),
             but,
+            backend,
         }
     }
 
@@ -78,7 +81,7 @@ impl Workspace {
 
     /// Replace the startup placeholder with the built working tree.
     fn adopt_files(&mut self, files: FilesMode) {
-        let branches = open_branches(&files, self.but.clone());
+        let branches = open_branches(&files, self.but.clone(), self.backend);
         self.status.replace(files, branches);
         self.focus(false);
     }
@@ -125,12 +128,13 @@ impl Workspace {
 }
 
 /// The branches of the working tree's repository; `None` outside one.
-fn open_branches(files: &FilesMode, but: Option<OsString>) -> Option<History> {
+fn open_branches(files: &FilesMode, but: Option<OsString>, backend: Backend) -> Option<History> {
     let servers = files.servers();
     let marks = files.review_marks();
     files
         .repo_dir()
         .and_then(|dir| Vcs::discover_at(&dir))
+        .map(|vcs| vcs.with_backend(backend))
         .map(|vcs| match but {
             Some(program) => vcs.with_but(program),
             None => vcs,
@@ -156,7 +160,7 @@ impl Mode for Workspace {
     }
 
     fn build(&mut self, theme: &Theme, diff_width: usize) {
-        self.adopt_files(FilesMode::discover(theme, diff_width));
+        self.adopt_files(FilesMode::discover(theme, diff_width, self.backend));
     }
 
     fn draw(

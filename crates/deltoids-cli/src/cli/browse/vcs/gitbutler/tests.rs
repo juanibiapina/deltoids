@@ -7,7 +7,7 @@ use tempfile::TempDir;
 #[cfg(unix)]
 use super::super::test_support::stub_but;
 use super::super::test_support::{adopt, but_log, fixture};
-use super::super::{Base, Columns, DiscardKind, Vcs, Writer};
+use super::super::{Backend, Base, Columns, DiscardKind, Vcs, Writer};
 use crate::test_git::TestRepo;
 
 fn commit_all(repo: &TestRepo, message: &str) {
@@ -30,12 +30,15 @@ fn repo_with(files: &[&str]) -> (TempDir, TestRepo) {
 /// as `but` does once it applies a second branch.
 fn enter_workspace(repo: &TestRepo) {
     adopt(repo.dir());
-    move_to_workspace_branch(repo);
-}
-
-fn move_to_workspace_branch(repo: &TestRepo) {
     repo.git(&["branch", "-f", "gitbutler/workspace"]);
     repo.set_head("gitbutler/workspace");
+}
+
+/// The repository at `dir` in GitButler mode.
+fn gitbutler(dir: &Path) -> Vcs {
+    Vcs::discover_at(dir)
+        .unwrap()
+        .with_backend(Backend::GitButler)
 }
 
 fn stage(repo: &TestRepo, path: &str) {
@@ -57,10 +60,7 @@ fn a_workspace_shows_one_column_of_changes_against_head() {
     fs::rename(dir.path().join("renamed.txt"), dir.path().join("moved.txt")).unwrap();
     repo.git(&["add", "--", "renamed.txt", "moved.txt"]);
 
-    let working = Vcs::discover_at(dir.path())
-        .unwrap()
-        .working_tree()
-        .unwrap();
+    let working = gitbutler(dir.path()).working_tree().unwrap();
 
     assert_eq!(working.columns, Columns::Single);
     assert!(working.snapshot.staged_patch.is_empty());
@@ -84,28 +84,38 @@ fn a_workspace_shows_one_column_of_changes_against_head() {
     );
 }
 
+#[cfg(unix)]
 #[test]
-fn a_single_branch_repository_but_adopted_shows_one_column() {
-    let (dir, _repo) = repo_with(&["a.txt"]);
-    adopt(dir.path());
+fn git_mode_ignores_a_gitbutler_workspace() {
+    let (dir, repo) = repo_with(&["a.txt"]);
+    enter_workspace(&repo);
     fs::write(dir.path().join("a.txt"), "edit\n").unwrap();
-    let working = Vcs::discover_at(dir.path())
+    let stubs = tempfile::tempdir().unwrap();
+    let mut vcs = Vcs::discover_at(dir.path())
         .unwrap()
-        .working_tree()
-        .unwrap();
-    assert_eq!(working.columns, Columns::Single);
+        .with_but(stub_but(stubs.path(), &fixture("but-status.json")).into_os_string());
+
+    let working = vcs.working_tree().unwrap();
+    let content = vcs.overview().unwrap();
+
+    assert_eq!(working.columns, Columns::Split);
+    assert_eq!(content.others_heading, "branches");
+    assert!(but_log(stubs.path()).is_empty());
 }
 
+#[cfg(unix)]
 #[test]
-fn a_workspace_branch_without_a_gitbutler_target_is_plain_git() {
-    let (dir, repo) = repo_with(&["a.txt"]);
-    move_to_workspace_branch(&repo);
+fn gitbutler_mode_reads_a_repository_gitbutler_never_touched_through_but() {
+    let (dir, _repo) = repo_with(&["a.txt"]);
     fs::write(dir.path().join("a.txt"), "edit\n").unwrap();
-    let working = Vcs::discover_at(dir.path())
-        .unwrap()
-        .working_tree()
-        .unwrap();
-    assert_eq!(working.columns, Columns::Split);
+    let stubs = tempfile::tempdir().unwrap();
+    let mut vcs = stubbed(dir.path(), stubs.path(), "but-status.json");
+
+    let working = vcs.working_tree().unwrap();
+    let _ = vcs.overview();
+
+    assert_eq!(working.columns, Columns::Single);
+    assert_eq!(but_log(stubs.path()), ["status", "branch list"]);
 }
 
 #[test]
@@ -126,7 +136,7 @@ fn staging_in_a_workspace_leaves_the_index_alone() {
     fs::write(dir.path().join("a.txt"), "edit\n").unwrap();
     fs::write(dir.path().join("new.txt"), "new\n").unwrap();
     let index_before = fs::read(repo.git_dir().join("index")).unwrap();
-    let writer = Writer::at(dir.path());
+    let writer = Writer::at(dir.path(), Backend::GitButler);
 
     let one = writer.toggle_stage(vec![PathBuf::from("a.txt")]).unwrap();
     let all = writer.toggle_stage_all().unwrap();
@@ -144,10 +154,10 @@ fn a_workspace_offers_one_discard() {
     let (dir, repo) = repo_with(&["a.txt"]);
     enter_workspace(&repo);
     fs::write(dir.path().join("a.txt"), "edit\n").unwrap();
-    let vcs = Vcs::discover_at(dir.path()).unwrap();
+    let vcs = gitbutler(dir.path());
 
     let placeholders = Vcs::discard_placeholders(Some(&vcs));
-    let pending = Writer::at(dir.path())
+    let pending = Writer::at(dir.path(), Backend::GitButler)
         .discard(vec![PathBuf::from("a.txt")])
         .unwrap();
 
@@ -158,25 +168,6 @@ fn a_workspace_offers_one_discard() {
     assert_eq!(choices[0].kind, DiscardKind::All);
     assert!(choices[0].available);
     assert!(choices[0].description.contains("but undo"));
-}
-
-#[test]
-fn a_discard_read_before_entering_a_workspace_is_refused() {
-    let (dir, repo) = repo_with(&["a.txt"]);
-    fs::write(dir.path().join("a.txt"), "edit\n").unwrap();
-    let writer = Writer::at(dir.path());
-    let pending = writer.discard(vec![PathBuf::from("a.txt")]).unwrap();
-    enter_workspace(&repo);
-
-    let error = writer
-        .complete_discard(pending, DiscardKind::All)
-        .unwrap_err();
-
-    assert!(error.contains("repository changed"), "{error}");
-    assert_eq!(
-        fs::read_to_string(dir.path().join("a.txt")).unwrap(),
-        "edit\n"
-    );
 }
 
 /// The refs `but-status-stacks.json` and `but-branch-list.json` name:
@@ -196,9 +187,7 @@ fn workspace_with_branches() -> (TempDir, TestRepo) {
 
 #[cfg(unix)]
 fn stubbed(dir: &Path, stubs: &Path, status: &str) -> Vcs {
-    Vcs::discover_at(dir)
-        .unwrap()
-        .with_but(stub_but(stubs, &fixture(status)).into_os_string())
+    gitbutler(dir).with_but(stub_but(stubs, &fixture(status)).into_os_string())
 }
 
 #[cfg(unix)]
@@ -298,31 +287,11 @@ fn the_workspace_runs_but_again_only_after_a_ref_moves() {
     );
 }
 
-#[cfg(unix)]
-#[test]
-fn the_workspace_is_read_again_after_gitbutler_lets_go_and_adopts_again() {
-    let (dir, _repo) = repo_with(&["a.txt"]);
-    adopt(dir.path());
-    let stubs = tempfile::tempdir().unwrap();
-    let mut vcs = stubbed(dir.path(), stubs.path(), "but-status.json");
-    let _ = vcs.overview();
-
-    TestRepo::open(dir.path()).git(&["config", "--unset", "gitbutler.project.targetRef"]);
-    assert_eq!(vcs.overview().unwrap().others_heading, "branches");
-    adopt(dir.path());
-    let _ = vcs.overview();
-
-    assert_eq!(
-        but_log(stubs.path()),
-        ["status", "branch list", "status", "branch list"]
-    );
-}
-
 #[test]
 fn a_workspace_without_but_reports_it_in_place_of_branches() {
     let (dir, repo) = repo_with(&["a.txt"]);
     enter_workspace(&repo);
-    let mut vcs = Vcs::discover_at(dir.path()).unwrap();
+    let mut vcs = gitbutler(dir.path());
     vcs.but = "/nonexistent/but".into();
 
     let error = vcs.overview().unwrap_err();
@@ -402,6 +371,7 @@ fn discard_in_a_workspace_runs_but_discard_with_the_selections_ids() {
     let writer = Writer {
         workdir: dir.path().to_path_buf(),
         but: stub_but(stubs.path(), &fixture("but-status.json")).into_os_string(),
+        backend: Backend::GitButler,
     };
     let targets = ["a.txt", "ren.txt", "ren2.txt"].map(PathBuf::from).to_vec();
     let pending = writer.discard(targets).unwrap();
@@ -421,6 +391,7 @@ fn discard_in_a_workspace_refuses_a_file_gitbutler_does_not_list() {
     let writer = Writer {
         workdir: dir.path().to_path_buf(),
         but: stub_but(stubs.path(), &fixture("but-status.json")).into_os_string(),
+        backend: Backend::GitButler,
     };
     let targets = ["a.txt", "kept.txt"].map(PathBuf::from).to_vec();
     let pending = writer.discard(targets).unwrap();

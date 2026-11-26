@@ -7,15 +7,15 @@ use tempfile::TempDir;
 use super::*;
 
 fn toggle_stage(dir: &Path, targets: Vec<PathBuf>) -> Result<String, String> {
-    Writer::at(dir).toggle_stage(targets)
+    Writer::at(dir, Backend::Git).toggle_stage(targets)
 }
 
 fn toggle_stage_all(dir: &Path) -> Result<String, String> {
-    Writer::at(dir).toggle_stage_all()
+    Writer::at(dir, Backend::Git).toggle_stage_all()
 }
 
 fn discard(dir: &Path, targets: Vec<PathBuf>) -> Result<PendingDiscard, String> {
-    Writer::at(dir).discard(targets)
+    Writer::at(dir, Backend::Git).discard(targets)
 }
 
 fn complete_discard(
@@ -23,7 +23,7 @@ fn complete_discard(
     pending: PendingDiscard,
     kind: DiscardKind,
 ) -> Result<String, String> {
-    Writer::at(dir).complete_discard(pending, kind)
+    Writer::at(dir, Backend::Git).complete_discard(pending, kind)
 }
 
 /// The discards a pending selection offers.

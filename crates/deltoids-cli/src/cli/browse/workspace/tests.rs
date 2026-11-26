@@ -11,8 +11,9 @@ use crate::cli::browse::mode::{AppCommand, Mode, Viewport};
 use crate::cli::browse::test_screen::{
     LEFT, PANE_HEIGHT, RIGHT, draw, left_focused, left_text, right_focused, right_text,
 };
+use crate::cli::browse::vcs::Backend;
 #[cfg(unix)]
-use crate::cli::browse::vcs::test_support::{fixture as but_fixture, stub_but};
+use crate::cli::browse::vcs::test_support::{adopt, fixture as but_fixture, stub_but};
 use crate::test_git::TestRepo;
 
 /// A repo on `main` with two commits, a `feature` branch forked from
@@ -93,7 +94,10 @@ fn reload(workspace: &mut Workspace) {
 }
 
 fn workspace(dir: &Path) -> Workspace {
-    Workspace::new(FilesMode::discover_at(dir, &Theme::default(), 60))
+    Workspace::new(
+        FilesMode::discover_at(dir, &Theme::default(), 60, Backend::Git),
+        Backend::Git,
+    )
 }
 
 fn press(workspace: &mut Workspace, keys: &[KeyCode]) {
@@ -341,9 +345,9 @@ fn a_review_on_a_clean_tree_takes_the_column_until_esc() {
 fn the_startup_placeholder_opens_on_the_changes_once_built() {
     let dir = fixture();
     let theme = Theme::default();
-    let mut workspace = Workspace::new(FilesMode::empty(&theme, 60));
+    let mut workspace = Workspace::new(FilesMode::empty(&theme, 60), Backend::Git);
 
-    workspace.adopt_files(FilesMode::discover_at(dir.path(), &theme, 60));
+    workspace.adopt_files(FilesMode::discover_at(dir.path(), &theme, 60, Backend::Git));
 
     assert_eq!(focused_panel(&mut workspace), Some('1'));
     assert!(left_text(&mut workspace).contains("feature"));
@@ -1094,19 +1098,15 @@ fn a_commit_review_shows_the_header_and_a_summary_then_follows_its_file_tree() {
     assert!(diff.contains("fn feature()"), "{diff}");
 }
 
-#[cfg(unix)]
-fn enter_gitbutler(dir: &Path) {
-    crate::cli::browse::vcs::test_support::adopt(dir);
-}
-
 /// A workspace whose branches panel runs a `but` stand-in answering
 /// `status` with the JSON at `status`.
 #[cfg(unix)]
 fn gitbutler_workspace(dir: &Path, stubs: &Path, status: &Path) -> Workspace {
     let but = stub_but(stubs, status).into_os_string();
     Workspace::with_but(
-        FilesMode::discover_at(dir, &Theme::default(), 60),
+        FilesMode::discover_at(dir, &Theme::default(), 60, Backend::GitButler),
         Some(but),
+        Backend::GitButler,
     )
 }
 
@@ -1132,7 +1132,7 @@ fn panel_lines(workspace: &mut Workspace, n: char) -> Vec<String> {
 #[test]
 fn a_gitbutler_workspace_panel_reads_like_but_status() {
     let dir = fixture();
-    enter_gitbutler(dir.path());
+    adopt(dir.path());
     let stubs = tempfile::tempdir().unwrap();
     let mut workspace = gitbutler_workspace(
         dir.path(),
@@ -1194,7 +1194,6 @@ fn a_gitbutler_workspace_panel_reads_like_but_status() {
 #[test]
 fn the_cursor_skips_rows_that_are_not_branches_or_commits() {
     let dir = fixture();
-    enter_gitbutler(dir.path());
     let stubs = tempfile::tempdir().unwrap();
     let mut workspace = gitbutler_workspace(
         dir.path(),
@@ -1255,7 +1254,6 @@ fn write_status(dir: &Path, stacks: &[&[String]]) -> std::path::PathBuf {
 #[test]
 fn a_commit_row_previews_its_diff_and_enter_reviews_it_in_files() {
     let dir = fixture();
-    enter_gitbutler(dir.path());
     let stubs = tempfile::tempdir().unwrap();
     let status = feature_status(dir.path());
     let mut workspace = gitbutler_workspace(dir.path(), stubs.path(), &status);
@@ -1285,7 +1283,6 @@ fn a_commit_row_previews_its_diff_and_enter_reviews_it_in_files() {
 /// `abcd add feature`.
 #[cfg(unix)]
 fn reword_feature(dir: &Path, stubs: &Path) -> Workspace {
-    enter_gitbutler(dir);
     let status = feature_status(dir);
     let mut workspace = gitbutler_workspace(dir, stubs, &status);
     show(&mut workspace, '2');
@@ -1350,7 +1347,6 @@ fn an_unchanged_or_empty_message_writes_nothing() {
 #[test]
 fn double_clicking_a_workspace_commit_reviews_it_in_files() {
     let dir = fixture();
-    enter_gitbutler(dir.path());
     let stubs = tempfile::tempdir().unwrap();
     let status = feature_status(dir.path());
     let mut workspace = gitbutler_workspace(dir.path(), stubs.path(), &status);
@@ -1443,7 +1439,6 @@ fn stacked_status(dir: &Path) -> std::path::PathBuf {
 /// on `upper`, its first row.
 #[cfg(unix)]
 fn stacked_workspace(dir: &Path, stubs: &Path) -> Workspace {
-    enter_gitbutler(dir);
     let status = stacked_status(dir);
     let mut workspace = gitbutler_workspace(dir, stubs, &status);
     show(&mut workspace, '2');

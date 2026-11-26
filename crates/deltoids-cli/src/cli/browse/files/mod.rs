@@ -57,7 +57,7 @@ use super::mode::{AppCommand, BackgroundWork, DrawBudget, Mode, Viewport};
 use super::pane;
 use super::panel;
 use super::status::{ListArea, Section};
-use super::vcs::{PendingDiscard, Vcs};
+use super::vcs::{Backend, PendingDiscard, Vcs};
 
 mod action_menu;
 #[cfg(test)]
@@ -240,8 +240,13 @@ impl FilesMode {
     /// race renders a neutral, reloadable "Loading…" state that self-heals
     /// on the first successful tick. `initial_diff_width` seeds the diff
     /// cache for the first frame.
-    pub(super) fn discover(theme: &Theme, initial_diff_width: usize) -> Self {
-        Self::discover_at(std::path::Path::new("."), theme, initial_diff_width)
+    pub(super) fn discover(theme: &Theme, initial_diff_width: usize, backend: Backend) -> Self {
+        Self::discover_at(
+            std::path::Path::new("."),
+            theme,
+            initial_diff_width,
+            backend,
+        )
     }
 
     /// [`Self::discover`] from the repository enclosing `path`.
@@ -249,10 +254,11 @@ impl FilesMode {
         path: &std::path::Path,
         theme: &Theme,
         initial_diff_width: usize,
+        backend: Backend,
     ) -> Self {
         // Not a repo: degrade to the static empty state so the TUI still
         // opens.
-        let Some(vcs) = Vcs::discover_at(path) else {
+        let Some(vcs) = Vcs::discover_at(path).map(|vcs| vcs.with_backend(backend)) else {
             return Self::empty(theme, initial_diff_width);
         };
         let servers = vcs
@@ -1627,7 +1633,8 @@ fn handle_key_event(state: &mut FilesMode, key: KeyEvent, height: usize) -> AppC
 
 impl Mode for FilesMode {
     fn build(&mut self, theme: &Theme, diff_width: usize) {
-        *self = Self::discover(theme, diff_width);
+        let backend = self.vcs.as_ref().map_or(Backend::Git, Vcs::backend);
+        *self = Self::discover(theme, diff_width, backend);
     }
 
     fn background(&mut self, active: bool) -> BackgroundWork {
@@ -2900,7 +2907,7 @@ mod tests {
     fn a_new_watcher_restarts_the_language_servers_that_watch_files() {
         let dir = tempfile::tempdir().unwrap();
         let _repo = init_repo(dir.path());
-        let mut state = FilesMode::discover_at(dir.path(), &Theme::default(), 80);
+        let mut state = FilesMode::discover_at(dir.path(), &Theme::default(), 80, Backend::Git);
         let (lsp, record) = crate::lsp::fake::lsp(
             dir.path(),
             serde_json::json!({}),

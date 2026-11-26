@@ -16,14 +16,6 @@ use super::{Base, Branch, OverviewContent, Stack, StatusCommit};
 /// The `but` executable `Vcs` runs, looked up on `PATH`.
 pub(super) const BUT: &str = "but";
 
-/// Whether GitButler manages the repository: `but` records a target in
-/// the repository's config when it adopts it, and keeps it on any branch,
-/// including single-branch mode and after `but teardown`.
-pub(super) fn manages(repo: &git::Repo) -> bool {
-    repo.local_config_string("gitbutler.project.targetRef")
-        .is_some()
-}
-
 /// The working tree as GitButler shows it: one column of uncommitted
 /// changes against `HEAD`, each file's change taken against `HEAD` too.
 pub(super) fn uncommitted(snapshot: WorkingTreeSnapshot) -> WorkingTreeSnapshot {

@@ -37,11 +37,12 @@ The diff shows staged and unstaged changes separately. When the selection
 has both, the diff title reads "Staged - Unstaged" and s (or Tab in the main
 view) switches between them.
 
-In a GitButler workspace, the Status panel follows GitButler: it shows every
-uncommitted change in one column (GitButler has no staging, so Space and a
-change nothing), then each applied stack and the unapplied branches, and
-discard runs `but discard`, so `but undo` brings changes back. Any other
-repository works as plain git.
+In GitButler mode, set with `vcs = "gitbutler"` under [tui] in config.toml,
+the Status panel follows GitButler: it shows every uncommitted change in one
+column (GitButler has no staging, so Space and a change nothing), then each
+applied stack and the unapplied branches, and discard runs `but discard`, so
+`but undo` brings changes back. Without it, every repository works as plain
+git.
 
 Review comments, with a diff in the main view focused (0):
 - c:               comment on the diff line under the cursor

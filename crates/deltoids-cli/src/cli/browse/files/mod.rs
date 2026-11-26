@@ -394,8 +394,7 @@ impl FilesMode {
     /// Where the working tree's repository lives, for opening it again
     /// (history reads it on its own handle). `None` without a repo.
     pub(super) fn repo_dir(&self) -> Option<PathBuf> {
-        let repo = self.vcs.as_ref()?.repo();
-        Some(repo.workdir().unwrap_or(repo.git_dir()).to_path_buf())
+        self.vcs.as_ref().map(Vcs::repo_dir)
     }
 
     /// A note after the changes section's `[uncommitted]` header when it

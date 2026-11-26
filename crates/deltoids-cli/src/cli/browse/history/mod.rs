@@ -246,6 +246,14 @@ impl History {
 
     /// Start building the selected commit's preview, unless it is already
     /// there. Never waits for the build.
+    /// The review of `snapshot`, sharing this list's language servers
+    /// and reviewed marks.
+    pub(in crate::cli::browse) fn review(&self, snapshot: Snapshot) -> SnapshotPanel {
+        SnapshotPanel::review(self.vcs.repo_dir(), snapshot)
+            .with_servers(self.servers.clone())
+            .with_review_marks(self.review_marks.clone())
+    }
+
     fn ensure_preview(&mut self) {
         let Some(selected) = self.selected_commit().cloned() else {
             self.preview = None;

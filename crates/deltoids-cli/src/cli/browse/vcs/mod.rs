@@ -196,6 +196,14 @@ impl Vcs {
         &self.repo
     }
 
+    /// The working tree, or the git directory of a bare repository.
+    pub(in crate::cli::browse) fn repo_dir(&self) -> PathBuf {
+        self.repo
+            .workdir()
+            .unwrap_or(self.repo.git_dir())
+            .to_path_buf()
+    }
+
     fn backend(&self) -> Backend {
         Backend::of(&self.repo)
     }

@@ -109,6 +109,10 @@ impl StatusPanel {
         &mut self.changes
     }
 
+    pub(super) fn branches(&self) -> Option<&History> {
+        self.branches.as_ref()
+    }
+
     pub(super) fn branches_mut(&mut self) -> Option<&mut History> {
         self.branches.as_mut()
     }

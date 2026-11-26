@@ -631,6 +631,24 @@ fn enter_on_a_branch_lists_its_commits_and_enter_reviews_one_in_files() {
 }
 
 #[test]
+fn enter_on_a_commit_reviews_it_after_the_changes_fail_to_read() {
+    let dir = fixture();
+    let mut workspace = workspace(dir.path());
+    *workspace.status.changes_mut() =
+        FilesMode::error(&Theme::default(), 60, "failed to read".into());
+    assert!(left_text(&mut workspace).contains("(failed to read)"));
+
+    show(&mut workspace, '2');
+    press(&mut workspace, &[KeyCode::Char('j'), KeyCode::Enter]);
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let files = panel(&mut workspace, '1');
+    let short = feature_tip(dir.path());
+    assert!(files.contains(&format!("Commit {short}")), "{files}");
+    assert!(files.contains("feature.rs"), "{files}");
+}
+
+#[test]
 fn esc_leaves_the_focused_main_view_before_reaching_the_top() {
     let dir = fixture();
     let mut workspace = workspace(dir.path());

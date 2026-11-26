@@ -106,14 +106,10 @@ impl Workspace {
             return;
         };
         if !self.review.as_ref().is_some_and(|r| r.shows(&snapshot)) {
-            let changes = self.status.changes();
-            let Some(dir) = changes.repo_dir() else {
+            let Some(branches) = self.status.branches() else {
                 return;
             };
-            let review = SnapshotPanel::review(dir, snapshot)
-                .with_servers(changes.servers())
-                .with_review_marks(changes.review_marks());
-            self.review = Some(review);
+            self.review = Some(branches.review(snapshot));
         }
         self.focus(false);
     }

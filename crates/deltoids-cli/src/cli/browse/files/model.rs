@@ -592,108 +592,75 @@ pub(super) struct ResolvedFile {
 /// A file with a side that can't be resolved gets empty contents and an
 /// [`FileBody::Unreadable`] body: its reason from `unreadable` (display
 /// path → reason), else the missing blob's message.
-pub(super) fn resolve_bodies(
+fn resolve_bodies(
     parsed: GitDiff,
     repo: Option<&git::Repo>,
     unreadable: &BTreeMap<String, String>,
 ) -> (Vec<ResolvedFile>, Vec<FileBody>) {
     let mut files = Vec::with_capacity(parsed.files.len());
     let mut bodies = Vec::with_capacity(parsed.files.len());
-    let mut push = |resolved: ResolvedFile, body: Option<FileBody>| {
-        bodies.push(body.unwrap_or_else(|| precompute_body(&resolved)));
-        files.push(resolved);
-    };
-
-    for file in parsed.files {
-        // Symlink changes are decided straight from the parsed diff and
-        // never touch the ODB or the working tree (reading a link would
-        // follow it to the target), so skip content resolution — they
-        // can never register as a missing blob.
-        if SymlinkView::from_file_diff(&file).is_some() {
-            push(
-                ResolvedFile {
-                    file,
-                    before: String::new(),
-                    after: String::new(),
-                },
-                None,
-            );
-            continue;
-        }
-
-        // Binary changes are decided straight from the parsed diff too:
-        // they have no text diff to show. Skip content resolution entirely,
-        // unless a content filter (git-crypt) hides text behind the
-        // binary-looking stored blob.
-        if crate::sidebar::file_metadata(&file).binary {
-            let mut file = file;
-            let (before, after) = match repo.and_then(|repo| filtered_text(&file, repo)) {
-                Some(text) => {
-                    file.preamble
-                        .retain(|line| !crate::sidebar::is_binary_marker(line));
-                    text
-                }
-                None => (String::new(), String::new()),
-            };
-            push(
-                ResolvedFile {
-                    file,
-                    before,
-                    after,
-                },
-                None,
-            );
-            continue;
-        }
-
-        // Submodule (gitlink) changes name a *commit* OID, not a blob, so
-        // content resolution would fail (not a blob, and the path is a
-        // directory in the working tree) and blank the whole panel. Decide
-        // straight from the parsed diff, exactly like symlinks/binaries.
-        if crate::sidebar::file_metadata(&file).is_submodule {
-            push(
-                ResolvedFile {
-                    file,
-                    before: String::new(),
-                    after: String::new(),
-                },
-                None,
-            );
-            continue;
-        }
-
-        let resolved = content::retrieve(&file, repo);
-        // When both sides are missing, the before side's hash is named.
-        let sides = side_or_missing(resolved.before)
-            .and_then(|before| Ok((before, side_or_missing(resolved.after)?)));
-        match sides {
-            Ok((before, after)) => push(
-                ResolvedFile {
-                    file,
-                    before,
-                    after,
-                },
-                None,
-            ),
+    for mut file in parsed.files {
+        let (before, after, body) = match contents(&mut file, repo) {
+            Ok((before, after)) => (before, after, None),
             Err(hash) => {
                 let path = display_path(&file);
                 let reason = unreadable
                     .get(path)
                     .cloned()
                     .unwrap_or_else(|| missing_blob_message(&hash, path));
-                push(
-                    ResolvedFile {
-                        file,
-                        before: String::new(),
-                        after: String::new(),
-                    },
-                    Some(FileBody::Unreadable(reason)),
-                );
+                let body = FileBody::Unreadable(reason);
+                (String::new(), String::new(), Some(body))
             }
-        }
+        };
+        let resolved = ResolvedFile {
+            file,
+            before,
+            after,
+        };
+        bodies.push(body.unwrap_or_else(|| precompute_body(&resolved)));
+        files.push(resolved);
+    }
+    (files, bodies)
+}
+
+/// The before and after text of `file`, or the hash of a blob that can't
+/// be resolved. When both sides are missing, the before side's hash is
+/// named.
+fn contents(file: &mut FileDiff, repo: Option<&git::Repo>) -> Result<(String, String), String> {
+    // Symlink changes are decided straight from the parsed diff and
+    // never touch the ODB or the working tree (reading a link would
+    // follow it to the target), so skip content resolution — they
+    // can never register as a missing blob.
+    if SymlinkView::from_file_diff(file).is_some() {
+        return Ok(Default::default());
     }
 
-    (files, bodies)
+    // Binary changes are decided straight from the parsed diff too:
+    // they have no text diff to show. Skip content resolution entirely,
+    // unless a content filter (git-crypt) hides text behind the
+    // binary-looking stored blob.
+    if crate::sidebar::file_metadata(file).binary {
+        let Some(text) = repo.and_then(|repo| filtered_text(file, repo)) else {
+            return Ok(Default::default());
+        };
+        file.preamble
+            .retain(|line| !crate::sidebar::is_binary_marker(line));
+        return Ok(text);
+    }
+
+    // Submodule (gitlink) changes name a *commit* OID, not a blob, so
+    // content resolution would fail (not a blob, and the path is a
+    // directory in the working tree) and blank the whole panel. Decide
+    // straight from the parsed diff, exactly like symlinks/binaries.
+    if crate::sidebar::file_metadata(file).is_submodule {
+        return Ok(Default::default());
+    }
+
+    let resolved = content::retrieve(file, repo);
+    Ok((
+        side_or_missing(resolved.before)?,
+        side_or_missing(resolved.after)?,
+    ))
 }
 
 /// The text of one side, empty when absent, or the hash of its missing

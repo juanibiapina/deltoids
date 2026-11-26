@@ -74,9 +74,10 @@ pub(super) enum ReloadOutcome {
     /// The tree was stable (diff unchanged); nothing rebuilt.
     Unchanged,
     /// The snapshot read failed (a damaged `HEAD`, or a status walk that
-    /// hit an unreadable file); the current view is kept untouched and the next scheduled tick will retry. Carries
-    /// the error message so a still-loading startup can surface it if the
-    /// failure persists past its window.
+    /// hit an unreadable file); the current view is kept untouched and the
+    /// next scheduled tick will retry. Carries the error message so a
+    /// still-loading startup can surface it if the failure persists past
+    /// its window.
     Failed(String),
 }
 
@@ -404,8 +405,9 @@ mod tests {
 
     #[test]
     fn apply_reload_failed_keeps_model_and_last_input() {
-        // A failed snapshot read must keep the current view: no model swap, no last_input
-        // change, and a Failed outcome so the caller can retry.
+        // A failed snapshot read must keep the current view: no model
+        // swap, no last_input change, and a Failed outcome so the caller
+        // can retry.
         let m1 = model_of(&["a.txt", "b.txt"]);
         let mut state = make_state(&m1.files);
         let mut model = model_of(&["a.txt", "b.txt"]);

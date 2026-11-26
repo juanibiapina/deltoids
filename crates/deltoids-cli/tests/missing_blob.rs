@@ -53,7 +53,7 @@ fn init_repo_with_file(path: &Path, file_name: &str, content: &str) -> String {
     git(path, &["rev-parse", &format!("HEAD:{file_name}")], "")
 }
 
-fn run_deltoids(cwd: &Path, stdin: &str) -> Output {
+fn run_deltoids(cwd: &Path, stdin: &[u8]) -> Output {
     let bin = env!("CARGO_BIN_EXE_deltoids");
     let mut child = Command::new(bin)
         .current_dir(cwd)
@@ -62,12 +62,7 @@ fn run_deltoids(cwd: &Path, stdin: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .as_mut()
-        .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
+    child.stdin.as_mut().unwrap().write_all(stdin).unwrap();
     child.wait_with_output().unwrap()
 }
 
@@ -91,7 +86,7 @@ fn fails_with_clear_error_when_index_blob_is_missing() {
           world\n",
     );
 
-    let output = run_deltoids(path, &diff);
+    let output = run_deltoids(path, diff.as_bytes());
 
     assert!(
         !output.status.success(),
@@ -154,7 +149,7 @@ fn succeeds_for_working_tree_diff_with_synthetic_hash() {
           world\n",
     );
 
-    let output = run_deltoids(path, &diff);
+    let output = run_deltoids(path, diff.as_bytes());
 
     assert!(
         output.status.success(),
@@ -170,5 +165,48 @@ fn succeeds_for_working_tree_diff_with_synthetic_hash() {
     assert!(
         stdout.contains("HELLO"),
         "expected updated content in rendered diff, got:\n{stdout}",
+    );
+}
+
+#[test]
+fn renders_non_utf8_text_with_replacement_chars() {
+    let dir = tempdir().unwrap();
+    let path = dir.path();
+    git(path, &["init", "-q"], "");
+    // Invalid UTF-8 (0xb3) but no NUL, so git treats the file as text.
+    std::fs::write(path.join("a.txt"), b"one\nbad \xb3 byte\nthree\n").unwrap();
+    git(path, &["add", "a.txt"], "");
+    git(path, &["commit", "-q", "-m", "init"], "");
+    std::fs::write(path.join("a.txt"), b"one\nbad \xb3 byte\nTHREE\n").unwrap();
+
+    let diff = Command::new("git")
+        .args(["diff"])
+        .current_dir(path)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(diff.status.success(), "git diff failed");
+    assert!(
+        std::str::from_utf8(&diff.stdout).is_err(),
+        "the diff itself must hold the invalid byte"
+    );
+
+    let output = run_deltoids(path, &diff.stdout);
+
+    assert!(
+        output.status.success(),
+        "expected success, got {:?}\nstderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr),
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains('\u{FFFD}'),
+        "expected U+FFFD, got:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("THREE"),
+        "expected the edit, got:\n{stdout}"
     );
 }

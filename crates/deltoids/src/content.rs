@@ -12,10 +12,14 @@
 //! (git-crypt, transcrypt, any clean/smudge filter) resolve to their
 //! working-tree-equivalent plaintext and render like any other file. On
 //! non-filtered files this is byte-identical to the raw blob content.
+//!
+//! Text that is not valid UTF-8 is decoded lossily: each invalid byte
+//! sequence becomes U+FFFD, as `git diff` shows it in a UTF-8 terminal.
+//! Blob hashes are checked against the raw bytes before decoding.
 
 use std::fs;
 
-use crate::git::{Repo, blob_hash_matches, is_null_hash};
+use crate::git::{Repo, blob_hash_matches, decode_lossy, is_null_hash};
 use crate::parse::FileDiff;
 use crate::reverse;
 
@@ -75,8 +79,8 @@ pub fn retrieve(file: &FileDiff, repo: Option<&Repo>) -> FileContent {
 
 fn retrieve_after(file: &FileDiff, repo: Option<&Repo>) -> SideContent {
     let Some(hash) = file.new_hash.as_deref() else {
-        return match fs::read_to_string(&file.new_path) {
-            Ok(content) => SideContent::Resolved(content),
+        return match fs::read(&file.new_path) {
+            Ok(bytes) => SideContent::Resolved(decode_lossy(bytes)),
             Err(_) => SideContent::Absent,
         };
     };
@@ -91,10 +95,10 @@ fn retrieve_after(file: &FileDiff, repo: Option<&Repo>) -> SideContent {
         return SideContent::Resolved(content);
     }
 
-    if let Ok(content) = fs::read_to_string(&file.new_path)
-        && blob_hash_matches(&content, hash)
+    if let Ok(bytes) = fs::read(&file.new_path)
+        && blob_hash_matches(&bytes, hash)
     {
-        return SideContent::Resolved(content);
+        return SideContent::Resolved(decode_lossy(bytes));
     }
 
     SideContent::Missing {
@@ -122,7 +126,7 @@ fn retrieve_before(file: &FileDiff, repo: Option<&Repo>, after: Option<&str>) ->
 
     if let Some(after) = after {
         let reconstructed = reverse::reconstruct_before(after, file);
-        if blob_hash_matches(&reconstructed, hash) {
+        if blob_hash_matches(reconstructed.as_bytes(), hash) {
             return SideContent::Resolved(reconstructed);
         }
     }

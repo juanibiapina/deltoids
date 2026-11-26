@@ -221,9 +221,12 @@ impl Repo {
     /// A working-tree text the last [`Self::working_tree_snapshot`] read
     /// resolves as it was read, without conversions.
     ///
-    /// Returns `None` if the hash is null, the blob is not in the ODB, a
-    /// filter fails, or the result is not valid UTF-8. Failing soft lets
-    /// callers fall through to other resolution paths.
+    /// Bytes that are not valid UTF-8 become U+FFFD, as `git diff` shows
+    /// them in a UTF-8 terminal.
+    ///
+    /// Returns `None` if the hash is null, the blob is not in the ODB, or
+    /// a filter fails. Failing soft lets callers fall through to other
+    /// resolution paths.
     pub fn blob_filtered(&self, hash: &str, path: &str) -> Option<String> {
         if is_null_hash(hash) {
             return None;
@@ -241,7 +244,7 @@ impl Repo {
             .ok()?;
         let mut out = Vec::new();
         converted.read_to_end(&mut out).ok()?;
-        String::from_utf8(out).ok()
+        Some(decode_lossy(out))
     }
 
     /// Unified diff of the working tree against `HEAD`, as patch text
@@ -277,7 +280,7 @@ impl Repo {
         let (snapshot, overlay) = snapshot::read(&self.repo)?;
         let texts = overlay
             .into_iter()
-            .filter_map(|(id, data)| Some((id, String::from_utf8(data).ok()?)))
+            .map(|(id, data)| (id, decode_lossy(data)))
             .collect();
         *self.worktree_texts.borrow_mut() = texts;
         Ok(snapshot)
@@ -379,12 +382,19 @@ pub fn is_null_hash(hash: &str) -> bool {
     !hash.is_empty() && hash.chars().all(|c| c == '0')
 }
 
-/// Check whether `content` hashes to the git blob OID `expected`.
+/// Decode `bytes` as UTF-8, replacing each invalid sequence with U+FFFD.
+/// Valid input is moved without a copy.
+pub(crate) fn decode_lossy(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
+/// Check whether the raw bytes `content` hash to the git blob OID
+/// `expected`.
 ///
 /// Accepts full (40-char) and abbreviated hashes. Returns `false` if
 /// hashing fails or the hashes don't match.
-pub fn blob_hash_matches(content: &str, expected: &str) -> bool {
-    let Ok(oid) = blob_id(content.as_bytes()) else {
+pub fn blob_hash_matches(content: &[u8], expected: &str) -> bool {
+    let Ok(oid) = blob_id(content) else {
         return false;
     };
     let oid_str = oid.to_string();
@@ -1130,7 +1140,7 @@ mod tests {
         // working-tree plaintext verifies against it.
         let new_hash = file.new_hash.as_deref().expect("new_hash present");
         assert!(
-            blob_hash_matches("hello\nplanet\n", new_hash),
+            blob_hash_matches(b"hello\nplanet\n", new_hash),
             "new_hash {new_hash} should match working-tree plaintext"
         );
     }
@@ -1190,13 +1200,13 @@ mod tests {
     #[test]
     fn blob_hash_matches_full_and_abbreviated() {
         // git blob hash of "hello\n"
-        let content = "hello\n";
+        let content = b"hello\n";
         let full = "ce013625030ba8dba906f756967f9e9ca394464a";
         assert!(blob_hash_matches(content, full));
         assert!(blob_hash_matches(content, &full[..7]));
         assert!(blob_hash_matches(content, &full[..11]));
         assert!(!blob_hash_matches(content, "deadbeef"));
-        assert!(!blob_hash_matches("other\n", full));
+        assert!(!blob_hash_matches(b"other\n", full));
     }
 
     #[test]

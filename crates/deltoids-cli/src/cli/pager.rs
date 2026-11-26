@@ -82,11 +82,12 @@ impl std::error::Error for DiffError {}
 const DEFAULT_WIDTH: usize = 120;
 
 pub fn run(_args: Args) -> ExitCode {
-    let mut input = String::new();
-    if let Err(e) = io::stdin().read_to_string(&mut input) {
+    let mut bytes = Vec::new();
+    if let Err(e) = io::stdin().read_to_end(&mut bytes) {
         eprintln!("deltoids: failed to read stdin: {e}");
         return ExitCode::from(1);
     }
+    let input = String::from_utf8_lossy(&bytes);
 
     if input.is_empty() {
         return ExitCode::SUCCESS;

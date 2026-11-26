@@ -599,8 +599,7 @@ pub(super) fn resolve(
         }
 
         // Binary changes are decided straight from the parsed diff too:
-        // their blobs are not valid UTF-8, so resolving them would fail
-        // and blank the whole panel. Skip content resolution entirely,
+        // they have no text diff to show. Skip content resolution entirely,
         // unless a content filter (git-crypt) hides text behind the
         // binary-looking stored blob.
         if crate::sidebar::file_metadata(&file).binary {
@@ -878,6 +877,38 @@ mod tests {
             (0, 0),
             "binary file shows no +/- counts"
         );
+    }
+
+    #[test]
+    fn build_model_shows_non_utf8_text_with_replacement_chars() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo(dir.path());
+        // Invalid UTF-8 (0xb3) but no NUL, so git treats both as text.
+        // The contents differ so each side has its own blob.
+        std::fs::write(dir.path().join("staged.txt"), b"bad \xb3 one\n").unwrap();
+        std::fs::write(dir.path().join("unstaged.txt"), b"bad \xb3 two\n").unwrap();
+        stage_all(&repo);
+        commit_index(&repo, "init");
+
+        std::fs::write(dir.path().join("staged.txt"), b"bad \xb3 one\nmore\n").unwrap();
+        stage_all(&repo);
+        std::fs::write(dir.path().join("unstaged.txt"), b"bad \xb3 two\nmore\n").unwrap();
+
+        let wrapper = git::Repo::discover_at(dir.path()).unwrap();
+        let snapshot = wrapper.working_tree_snapshot().unwrap();
+        let model = build_model(&snapshot.patch, Some(&wrapper), stage_map(snapshot.stages))
+            .expect("non-UTF-8 text must not error");
+
+        assert_eq!(model.files.len(), 2, "both files must survive");
+        for (file, body) in model.files.iter().zip(&model.bodies) {
+            let path = display_path(&file.file);
+            assert!(
+                matches!(body, FileBody::Diff(_)),
+                "{path}: expected a text diff"
+            );
+            assert!(file.before.contains('\u{FFFD}'), "{path}: before");
+            assert!(file.after.contains('\u{FFFD}'), "{path}: after");
+        }
     }
 
     /// Commit `secret.txt` behind a reversible content filter whose

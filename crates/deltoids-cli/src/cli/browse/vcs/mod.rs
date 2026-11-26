@@ -235,8 +235,7 @@ impl Vcs {
     /// The checked-out branch as a stack of its commits since its base
     /// ([`git::Repo::branch_base`]), and the other local branches below.
     /// Without a base, every local branch in one list.
-    fn local_overview(&mut self) -> Result<OverviewContent, String> {
-        self.workspace_cache = None;
+    fn local_overview(&self) -> Result<OverviewContent, String> {
         let mut others: Vec<Branch> = self
             .repo
             .local_branches()?

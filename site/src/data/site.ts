@@ -7,7 +7,7 @@ export const SITE = {
   domain: "deltoids.dev",
   url: "https://deltoids.dev",
   reviewUrl: "https://review.deltoids.dev",
-  version: "0.20.0",
+  version: "0.21.0",
   license: "MIT",
   tagline: "Diffs for the agentic era.",
   description:
@@ -64,13 +64,13 @@ export const REVIEW_FEATURES: ReviewFeature[] = [
     href: "/docs/tui/history/",
   },
   {
-    keys: "but",
+    keys: "vcs",
     title: "GitButler workspaces",
-    body: "See stacks, branches, and commits like `but status`. Discards go through `but`, so `but undo` brings them back.",
+    body: "Set `vcs = \"gitbutler\"` to see stacks, branches, and commits like `but status`. Discards go through `but`, so `but undo` brings them back.",
     href: "/docs/tui/history/#gitbutler",
   },
   {
-    keys: "f / F",
+    keys: "f",
     title: "Review guidance",
     body: "TypeSafe's Jev tags each change and marks the ones that need care. Hide tests, comments, and imports.",
     href: "/docs/tui/guidance/",

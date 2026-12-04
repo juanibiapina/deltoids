@@ -63,8 +63,10 @@ later.
 
 Set `vcs = "gitbutler"` under `[tui]` in
 [`config.toml`](/docs/configuration/#tui) to give every repository a
-GitButler view. In a repository that GitButler does not know yet,
-deltoids runs `but status`, which adds the repository to GitButler.
+GitButler view. To give only one repository a GitButler view, run
+`git config deltoids.tui.vcs gitbutler` in it (see the Configuration
+page). In a repository that GitButler does not know yet, deltoids runs
+`but status`, which adds the repository to GitButler.
 
 - The Status panel shows each stack's branches with their commits, like
   `but status`, and ends at the common base. A branch's log stops at the

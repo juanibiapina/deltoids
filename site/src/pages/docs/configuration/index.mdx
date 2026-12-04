@@ -43,10 +43,26 @@ The `[tui]` section configures `deltoids tui` and `deltoids pr`.
 [tui]
 # Esc quits once there is nothing left to back out of (default: true).
 quit_on_esc = false
-# How deltoids tui reads and writes every repository: "git" (default)
-# or "gitbutler". deltoids pr ignores it.
+# How deltoids tui reads and writes a repository that has no
+# deltoids.tui.vcs key: "git" (default) or "gitbutler". deltoids pr
+# ignores it.
 vcs = "gitbutler"
 ```
+
+To set the mode for one repository, run this in that repository:
+
+```sh
+git config deltoids.tui.vcs gitbutler
+```
+
+The value is `git` or `gitbutler`. The repository key wins over `vcs`
+under `[tui]`, which wins over the default `git`. Only the repository's
+own config counts (`.git/config`, which linked worktrees share). A key in
+your global or system git config has no effect. A key set with
+`git config --worktree` or in a file that `.git/config` includes
+(`include` or `includeIf`) has no effect either. `deltoids pr` ignores
+the key too, and `deltoids tui` ignores an invalid value and reads the
+key once, at start.
 
 ## Custom commands
 

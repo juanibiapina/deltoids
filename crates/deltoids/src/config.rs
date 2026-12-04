@@ -151,11 +151,22 @@ impl Theme {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load() -> Self {
         let (explicit, overlay) = read_user_theme_config().unwrap_or_default();
-        let mode = load_color_mode(explicit);
-        let mut theme = resolve_theme(mode, &overlay);
-        theme.syntax_theme_name = resolve_syntax_theme_from(overlay.syntax_theme.as_deref(), mode);
-        theme
+        theme_from_config(explicit, &overlay, detect_color_mode)
     }
+}
+
+/// [`Theme::load`] without the file read and the terminal query: `detect`
+/// runs only when the config sets no explicit mode.
+#[cfg(not(target_arch = "wasm32"))]
+fn theme_from_config(
+    explicit: Option<ColorMode>,
+    overlay: &ThemeConfig,
+    detect: impl FnOnce() -> Option<ColorMode>,
+) -> Theme {
+    let mode = load_color_mode(explicit, detect);
+    let mut theme = resolve_theme(mode, overlay);
+    theme.syntax_theme_name = resolve_syntax_theme_from(overlay.syntax_theme.as_deref(), mode);
+    theme
 }
 
 /// The selected syntax-theme name for [`Theme::load`]: the `[theme]
@@ -182,11 +193,14 @@ fn read_user_theme_config() -> Option<(Option<ColorMode>, ThemeConfig)> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn load_color_mode(explicit: Option<ColorMode>) -> ColorMode {
+fn load_color_mode(
+    explicit: Option<ColorMode>,
+    detect: impl FnOnce() -> Option<ColorMode>,
+) -> ColorMode {
     if let Some(mode) = explicit {
         mode
     } else {
-        resolve_color_mode(None, detect_color_mode())
+        resolve_color_mode(None, detect())
     }
 }
 
@@ -226,9 +240,9 @@ impl SyntaxAssets {
     pub fn load() -> Self {
         let syntax_set = SYNTAX_SET.get_or_init(bundled_syntax_set);
 
-        let syntax_theme = SYNTAX_THEME.get_or_init(|| {
+        let syntax_theme = syntax_theme_in(&SYNTAX_THEME, || {
             let (explicit, _) = read_user_theme_config().unwrap_or_default();
-            registry_theme(default_syntax_theme_name(load_color_mode(explicit)))
+            load_color_mode(explicit, detect_color_mode)
         });
 
         Self {
@@ -243,7 +257,7 @@ impl SyntaxAssets {
     pub fn load() -> Self {
         let syntax_set = SYNTAX_SET.get_or_init(bundled_syntax_set);
 
-        let syntax_theme = SYNTAX_THEME.get_or_init(|| registry_theme(DEFAULT_DARK_SYNTAX_THEME));
+        let syntax_theme = syntax_theme_in(&SYNTAX_THEME, || ColorMode::Dark);
 
         Self {
             syntax_set,
@@ -255,6 +269,15 @@ impl SyntaxAssets {
         name.and_then(|name| self.syntax_set.find_syntax_by_name(name))
             .unwrap_or_else(|| self.syntax_set.find_syntax_plain_text())
     }
+}
+
+/// The default syntax theme of `mode` in `slot`. Only the first call fills
+/// the slot, so `mode` runs at most once.
+fn syntax_theme_in(
+    slot: &OnceLock<SyntectTheme>,
+    mode: impl FnOnce() -> ColorMode,
+) -> &SyntectTheme {
+    slot.get_or_init(|| registry_theme(default_syntax_theme_name(mode())))
 }
 
 // ---------------------------------------------------------------------------

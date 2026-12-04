@@ -17,7 +17,7 @@
 //! take the cursor and focus.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
@@ -77,6 +77,16 @@ impl Workspace {
             Some(review) => review,
             None => &self.status,
         }
+    }
+
+    /// Build the working tree and the branches of the repository enclosing `path`.
+    fn open_at(&mut self, path: &Path, theme: &Theme, diff_width: usize) {
+        self.adopt_files(FilesMode::discover_at(
+            path,
+            theme,
+            diff_width,
+            self.backend,
+        ));
     }
 
     /// Replace the startup placeholder with the built working tree.
@@ -160,7 +170,7 @@ impl Mode for Workspace {
     }
 
     fn build(&mut self, theme: &Theme, diff_width: usize) {
-        self.adopt_files(FilesMode::discover(theme, diff_width, self.backend));
+        self.open_at(Path::new("."), theme, diff_width);
     }
 
     fn draw(

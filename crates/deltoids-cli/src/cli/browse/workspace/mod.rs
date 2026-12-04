@@ -43,7 +43,8 @@ pub(super) struct Workspace {
     main_rect: Rect,
     /// The `but` program the branches run, when not the one on `PATH`.
     but: Option<OsString>,
-    /// Git or GitButler mode, for the working tree and the branches.
+    /// The `vcs` setting under `[tui]`. The repository that the build
+    /// finds runs in this mode, and the branches follow that repository.
     backend: Backend,
 }
 
@@ -53,7 +54,7 @@ impl Workspace {
     }
 
     fn with_but(files: FilesMode, but: Option<OsString>, backend: Backend) -> Self {
-        let branches = open_branches(&files, but.clone(), backend);
+        let branches = open_branches(&files, but.clone());
         Self {
             status: StatusPanel::new(files, branches),
             review: None,
@@ -91,7 +92,7 @@ impl Workspace {
 
     /// Replace the startup placeholder with the built working tree.
     fn adopt_files(&mut self, files: FilesMode) {
-        let branches = open_branches(&files, self.but.clone(), self.backend);
+        let branches = open_branches(&files, self.but.clone());
         self.status.replace(files, branches);
         self.focus(false);
     }
@@ -137,8 +138,10 @@ impl Workspace {
     }
 }
 
-/// The branches of the working tree's repository; `None` outside one.
-fn open_branches(files: &FilesMode, but: Option<OsString>, backend: Backend) -> Option<History> {
+/// The branches of the working tree's repository, in the mode of that
+/// repository; `None` outside one.
+fn open_branches(files: &FilesMode, but: Option<OsString>) -> Option<History> {
+    let backend = files.backend()?;
     let servers = files.servers();
     let marks = files.review_marks();
     files

@@ -353,6 +353,46 @@ fn the_startup_placeholder_opens_on_the_changes_once_built() {
     assert!(left_text(&mut workspace).contains("feature"));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_repo_opens_in_the_configured_gitbutler_mode() {
+    let dir = fixture();
+    adopt(dir.path());
+    let stubs = tempfile::tempdir().unwrap();
+    let but = stub_but(stubs.path(), &but_fixture("but-status-stacks.json")).into_os_string();
+    let theme = Theme::default();
+    let mut workspace =
+        Workspace::with_but(FilesMode::empty(&theme, 60), Some(but), Backend::GitButler);
+
+    workspace.open_at(dir.path(), &theme, 60);
+
+    show(&mut workspace, '2');
+    let lines = panel_lines(&mut workspace, '2');
+    assert!(
+        lines.iter().any(|l| l.contains("(common base")),
+        "{lines:#?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_gitbutler_repo_opens_in_the_configured_git_mode() {
+    let dir = fixture();
+    adopt(dir.path());
+    let theme = Theme::default();
+    let mut workspace = Workspace::new(FilesMode::empty(&theme, 60), Backend::Git);
+
+    workspace.open_at(dir.path(), &theme, 60);
+
+    show(&mut workspace, '2');
+    let lines = panel_lines(&mut workspace, '2');
+    assert!(lines.iter().any(|l| l == "branches"), "{lines:#?}");
+    assert!(
+        !lines.iter().any(|l| l.contains("(common base")),
+        "{lines:#?}"
+    );
+}
+
 #[test]
 fn edits_reach_the_language_servers_while_the_terminal_is_unfocused() {
     use crate::lsp::fake;

@@ -1,6 +1,7 @@
 //! The shell's settings from the shared `config.toml`: custom key
 //! commands and the `[tui]` section (`quit_on_esc`, and `vcs`, which picks
-//! Git or GitButler mode for the whole session).
+//! Git or GitButler mode). The `deltoids.tui.vcs` key in the local git
+//! config of a repository sets the mode for that repository only.
 //!
 //! Custom key commands are user-configured keybindings that run a shell
 //! command against the currently-selected file. They come from the
@@ -20,6 +21,7 @@
 use std::path::Path;
 
 use serde::Deserialize;
+use serde::de::{self, value::StrDeserializer};
 
 use super::vcs::Backend;
 
@@ -44,7 +46,8 @@ pub(super) struct ShellConfig {
     pub(super) commands: Vec<CustomCommand>,
     /// Whether `Esc` quits once there is nothing left to back out of.
     pub(super) quit_on_esc: bool,
-    /// Git or GitButler mode, for every repository the TUI opens.
+    /// Git or GitButler mode, for each repository that does not set
+    /// `deltoids.tui.vcs` in its own git config.
     pub(super) backend: Backend,
 }
 
@@ -110,6 +113,25 @@ fn parse_config(text: &str) -> ShellConfig {
         quit_on_esc: config.tui.quit_on_esc,
         backend: config.tui.vcs,
     }
+}
+
+/// The git config key that sets the mode for one repository.
+const REPO_VCS_KEY: &str = "deltoids.tui.vcs";
+
+/// The mode for `repo`: `deltoids.tui.vcs` in the repository's own git
+/// config, else `global`, the `vcs` setting under `[tui]`.
+pub(super) fn repo_backend(repo: &deltoids::git::Repo, global: Backend) -> Backend {
+    resolve_backend(global, repo.local_config_string(REPO_VCS_KEY).as_deref())
+}
+
+/// `repo_value` when it names a mode, as `vcs` does under `[tui]`, else
+/// `global`.
+fn resolve_backend(global: Backend, repo_value: Option<&str>) -> Backend {
+    repo_value
+        .and_then(|value| {
+            Backend::deserialize(StrDeserializer::<de::value::Error>::new(value)).ok()
+        })
+        .unwrap_or(global)
 }
 
 /// Narrow raw `[[commands]]` tables to single-key custom commands.
@@ -185,6 +207,43 @@ mod tests {
         assert_eq!(parse_config("[tui]").backend, Backend::Git);
         assert_eq!(parse_config("not = valid = toml").backend, Backend::Git);
         assert_eq!(parse_config("[tui]\nvcs = \"svn\"").backend, Backend::Git);
+    }
+
+    #[test]
+    fn a_repo_vcs_value_beats_the_global_mode() {
+        assert_eq!(
+            resolve_backend(Backend::Git, Some("gitbutler")),
+            Backend::GitButler
+        );
+        assert_eq!(
+            resolve_backend(Backend::GitButler, Some("git")),
+            Backend::Git
+        );
+    }
+
+    #[test]
+    fn without_a_repo_vcs_value_the_global_mode_stays() {
+        assert_eq!(resolve_backend(Backend::Git, None), Backend::Git);
+        assert_eq!(
+            resolve_backend(Backend::GitButler, None),
+            Backend::GitButler
+        );
+    }
+
+    #[test]
+    fn an_invalid_repo_vcs_value_keeps_the_global_mode() {
+        for value in ["svn", "GitButler", ""] {
+            assert_eq!(
+                resolve_backend(Backend::GitButler, Some(value)),
+                Backend::GitButler,
+                "{value:?}"
+            );
+            assert_eq!(
+                resolve_backend(Backend::Git, Some(value)),
+                Backend::Git,
+                "{value:?}"
+            );
+        }
     }
 
     #[test]

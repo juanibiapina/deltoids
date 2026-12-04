@@ -3,9 +3,10 @@
 //!
 //! [`Vcs`] answers every question the panels ask (the working tree's
 //! changes, the branch list, a branch's commits) and hands out a
-//! [`Writer`] for stage and discard. The shell picks its [`Backend`] once,
-//! from `vcs` under `[tui]` in `config.toml`, and every repository the
-//! TUI opens runs in that mode.
+//! [`Writer`] for stage and discard. The TUI picks the [`Backend`] once,
+//! when it finds the repository: from `deltoids.tui.vcs` in the local git
+//! config of that repository (global and system git config do not count),
+//! else from `vcs` under `[tui]` in `config.toml`.
 //!
 //! - Git: staged and unstaged columns, local branches, and writes through
 //!   the index and the git CLI ([`git_writes`]).
@@ -60,8 +61,9 @@ fn first_line(stderr: &[u8]) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The mode the TUI runs every repository in: `vcs = "git"` (the
-/// default) or `vcs = "gitbutler"` under `[tui]` in `config.toml`.
+/// The mode the TUI runs a repository in: `vcs = "git"` (the default)
+/// or `vcs = "gitbutler"` under `[tui]` in `config.toml`, or the same
+/// value in `deltoids.tui.vcs` in the local git config of the repository.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(in crate::cli::browse) enum Backend {

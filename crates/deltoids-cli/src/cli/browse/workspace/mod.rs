@@ -44,7 +44,8 @@ pub(super) struct Workspace {
     /// The `but` program the branches run, when not the one on `PATH`.
     but: Option<OsString>,
     /// The `vcs` setting under `[tui]`. The repository that the build
-    /// finds runs in this mode, and the branches follow that repository.
+    /// finds runs in this mode, unless its own git config sets
+    /// `deltoids.tui.vcs`. The branches follow that repository.
     backend: Backend,
 }
 

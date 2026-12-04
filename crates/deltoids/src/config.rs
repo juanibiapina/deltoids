@@ -148,22 +148,29 @@ impl Theme {
     ///
     /// Per-field hex overrides in the same `[theme]` section then patch the
     /// chosen palette.
+    ///
+    /// The mode also sets the default syntax theme, as
+    /// [`SyntaxAssets::load_for_mode`] does. So after this call,
+    /// [`SyntaxAssets::load`] sends no second terminal query.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load() -> Self {
         let (explicit, overlay) = read_user_theme_config().unwrap_or_default();
-        theme_from_config(explicit, &overlay, detect_color_mode)
+        theme_from_config(&SYNTAX_THEME, explicit, &overlay, detect_color_mode)
     }
 }
 
 /// [`Theme::load`] without the file read and the terminal query: `detect`
-/// runs only when the config sets no explicit mode.
+/// runs only when the config sets no explicit mode. The mode also fills the
+/// `syntax_theme` slot when it is empty.
 #[cfg(not(target_arch = "wasm32"))]
 fn theme_from_config(
+    syntax_theme: &OnceLock<SyntectTheme>,
     explicit: Option<ColorMode>,
     overlay: &ThemeConfig,
     detect: impl FnOnce() -> Option<ColorMode>,
 ) -> Theme {
     let mode = load_color_mode(explicit, detect);
+    syntax_theme_in(syntax_theme, || mode);
     let mut theme = resolve_theme(mode, overlay);
     theme.syntax_theme_name = resolve_syntax_theme_from(overlay.syntax_theme.as_deref(), mode);
     theme
@@ -235,15 +242,14 @@ impl SyntaxAssets {
     /// Load the bundled syntaxes and the default syntax theme.
     ///
     /// The theme follows `[theme] mode` (or terminal detection when mode is
-    /// `auto`): Monokai Extended for dark, GitHub for light.
+    /// `auto`): Monokai Extended for dark, GitHub for light. When
+    /// [`Theme::load`] or [`SyntaxAssets::load_for_mode`] ran first, the
+    /// theme of that mode stays, and no terminal query runs.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load() -> Self {
         let syntax_set = SYNTAX_SET.get_or_init(bundled_syntax_set);
 
-        let syntax_theme = syntax_theme_in(&SYNTAX_THEME, || {
-            let (explicit, _) = read_user_theme_config().unwrap_or_default();
-            load_color_mode(explicit, detect_color_mode)
-        });
+        let syntax_theme = syntax_theme_from_config(&SYNTAX_THEME, detect_color_mode);
 
         Self {
             syntax_set,
@@ -265,6 +271,20 @@ impl SyntaxAssets {
         }
     }
 
+    /// Load the bundled syntaxes and the default syntax theme of `mode`,
+    /// with no terminal query.
+    ///
+    /// The first load in the process sets the default syntax theme, and each
+    /// later load returns it. When you know the mode, call this before the
+    /// first [`SyntaxAssets::load`]. Then no load queries the terminal, which
+    /// matters in raw mode, where the reply arrives as input.
+    pub fn load_for_mode(mode: ColorMode) -> Self {
+        Self {
+            syntax_set: SYNTAX_SET.get_or_init(bundled_syntax_set),
+            syntax_theme: syntax_theme_in(&SYNTAX_THEME, || mode),
+        }
+    }
+
     pub fn syntax_for_name(&self, name: Option<&str>) -> &'static SyntaxReference {
         name.and_then(|name| self.syntax_set.find_syntax_by_name(name))
             .unwrap_or_else(|| self.syntax_set.find_syntax_plain_text())
@@ -278,6 +298,19 @@ fn syntax_theme_in(
     mode: impl FnOnce() -> ColorMode,
 ) -> &SyntectTheme {
     slot.get_or_init(|| registry_theme(default_syntax_theme_name(mode())))
+}
+
+/// [`SyntaxAssets::load`] without the terminal query: when `slot` is empty,
+/// read the config mode, and run `detect` only for `auto`.
+#[cfg(not(target_arch = "wasm32"))]
+fn syntax_theme_from_config(
+    slot: &OnceLock<SyntectTheme>,
+    detect: impl FnOnce() -> Option<ColorMode>,
+) -> &SyntectTheme {
+    syntax_theme_in(slot, || {
+        let (explicit, _) = read_user_theme_config().unwrap_or_default();
+        load_color_mode(explicit, detect)
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -534,6 +567,63 @@ pub fn rgb_to_ansi_bg(r: u8, g: u8, b: u8) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn syntax_assets_after_theme_load_send_no_terminal_query() {
+        let slot = OnceLock::new();
+        theme_from_config(&slot, None, &ThemeConfig::default(), || {
+            Some(ColorMode::Light)
+        });
+
+        let later_queries = Cell::new(0);
+        syntax_theme_from_config(&slot, || {
+            later_queries.set(later_queries.get() + 1);
+            None
+        });
+
+        assert_eq!(later_queries.get(), 0);
+    }
+
+    #[test]
+    fn syntax_assets_use_the_mode_that_theme_load_found() {
+        let slot = OnceLock::new();
+        let theme = theme_from_config(&slot, None, &ThemeConfig::default(), || {
+            Some(ColorMode::Light)
+        });
+
+        // A lost second reply falls back to dark.
+        let assets_theme = syntax_theme_from_config(&slot, || None);
+
+        assert_eq!(
+            assets_theme.settings,
+            theme_by_name(Some(&theme.syntax_theme_name)).settings
+        );
+    }
+
+    #[test]
+    fn fixed_mode_sends_no_terminal_query() {
+        for mode in [ColorMode::Light, ColorMode::Dark] {
+            let slot = OnceLock::new();
+            let queries = Cell::new(0);
+            let detect = || {
+                queries.set(queries.get() + 1);
+                None
+            };
+
+            theme_from_config(&slot, Some(mode), &ThemeConfig::default(), detect);
+            syntax_theme_from_config(&slot, detect);
+
+            assert_eq!(queries.get(), 0, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn assets_loaded_for_a_mode_are_shared_with_later_loads() {
+        let for_mode = SyntaxAssets::load_for_mode(ColorMode::Dark).syntax_theme;
+
+        assert!(std::ptr::eq(for_mode, SyntaxAssets::load().syntax_theme));
+    }
 
     #[test]
     fn parse_hex_color_parses_with_hash() {

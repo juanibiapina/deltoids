@@ -11,7 +11,7 @@ use std::process::Command;
 use deltoids::git::{self, FileStageStatus, StageChange, WorkingTreeSnapshot};
 use serde::Deserialize;
 
-use super::{Base, Branch, OverviewContent, Stack, StatusCommit};
+use super::{Base, Branch, Checks, OverviewContent, PullRequest, Stack, StatusCommit};
 
 /// The `but` executable `Vcs` runs, looked up on `PATH`.
 pub(super) const BUT: &str = "but";
@@ -106,6 +106,42 @@ struct StatusBranch {
     name: String,
     #[serde(default)]
     commits: Vec<StatusCommitJson>,
+    /// The pull request as `but` shows it: `(#31)`. This and `ci` take
+    /// any JSON value. Another shape of `reviewId` loses the pull request,
+    /// and another shape of `ci` loses only the CI state.
+    #[serde(default)]
+    review_id: serde_json::Value,
+    /// A [`Ci`] when the branch has a pull request.
+    #[serde(default)]
+    ci: serde_json::Value,
+}
+
+/// The CI checks of a pull request, by title.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Ci {
+    #[serde(default)]
+    pending_check_titles: Vec<String>,
+    #[serde(default)]
+    passing_check_titles: Vec<String>,
+    #[serde(default)]
+    failing_check_titles: Vec<String>,
+}
+
+impl Ci {
+    /// A failing check outweighs a pending one, and a pending check a
+    /// passing one. `None` when no check reports.
+    fn checks(&self) -> Option<Checks> {
+        if !self.failing_check_titles.is_empty() {
+            Some(Checks::Failing)
+        } else if !self.pending_check_titles.is_empty() {
+            Some(Checks::Pending)
+        } else if !self.passing_check_titles.is_empty() {
+            Some(Checks::Passing)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -182,6 +218,14 @@ pub(super) fn unapplied(program: &OsStr, repo: &git::Repo) -> Result<Vec<Branch>
 
 /// An applied branch with the commits `but status` lists for it.
 fn stacked(repo: &git::Repo, branch: StatusBranch) -> Branch {
+    let checks = serde_json::from_value::<Ci>(branch.ci)
+        .ok()
+        .and_then(|ci| ci.checks());
+    let pr = branch
+        .review_id
+        .as_str()
+        .and_then(pr_number)
+        .map(|number| PullRequest { number, checks });
     let commits: Vec<StatusCommit> = branch.commits.into_iter().map(commit).collect();
     let mut row = match commits.first() {
         Some(tip) => Branch {
@@ -193,13 +237,24 @@ fn stacked(repo: &git::Repo, branch: StatusBranch) -> Branch {
             time: tip.commit.time,
             commits: Vec::new(),
             truncated: false,
+            pr: None,
             base: None,
         },
         None => row(repo, branch.name, None, true),
     };
     row.id = Some(branch.cli_id);
     row.commits = commits;
+    row.pr = pr;
     row
+}
+
+/// The number of the pull request a `reviewId` such as `(#31)` names.
+fn pr_number(review_id: &str) -> Option<u64> {
+    let digits = review_id.strip_prefix("(#")?.strip_suffix(')')?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 fn commit(json: StatusCommitJson) -> StatusCommit {
@@ -231,6 +286,7 @@ fn row(repo: &git::Repo, name: String, time: Option<i64>, current: bool) -> Bran
         current,
         commits: Vec::new(),
         truncated: false,
+        pr: None,
         rev,
         base: None,
     }

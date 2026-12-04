@@ -18,6 +18,7 @@ pub(in crate::cli::browse) fn branch(name: &str) -> Branch {
         time: 0,
         commits: Vec::new(),
         truncated: false,
+        pr: None,
         base: None,
         rev: format!("refs/heads/{name}"),
     }

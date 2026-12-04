@@ -2,12 +2,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use deltoids::git::StageChange;
+#[cfg(unix)]
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 #[cfg(unix)]
 use super::super::test_support::stub_but;
 use super::super::test_support::{adopt, but_log, fixture};
 use super::super::{Backend, Base, Columns, DiscardKind, Vcs, Writer};
+#[cfg(unix)]
+use super::super::{Checks, PullRequest};
 use crate::test_git::TestRepo;
 
 fn commit_all(repo: &TestRepo, message: &str) {
@@ -268,6 +272,129 @@ fn the_base_carries_upstream_lag() {
     let base = vcs.overview().unwrap().base.unwrap();
 
     assert_eq!(base.behind, 1);
+}
+
+/// Each applied lane's name and pull request, from a stubbed `but status`
+/// that answers with `status`.
+#[cfg(unix)]
+fn lane_prs(status: &Path) -> Vec<(String, Option<PullRequest>)> {
+    let (dir, repo) = repo_with(&["a.txt"]);
+    enter_workspace(&repo);
+    let stubs = tempfile::tempdir().unwrap();
+    let mut vcs = gitbutler(dir.path()).with_but(stub_but(stubs.path(), status).into_os_string());
+    vcs.overview()
+        .unwrap()
+        .stacks
+        .into_iter()
+        .flat_map(|stack| stack.branches)
+        .map(|branch| (branch.name, branch.pr))
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lane_knows_the_pull_request_the_cache_of_but_holds() {
+    let lanes = lane_prs(&fixture("but-status-review.json"));
+
+    assert_eq!(
+        lanes,
+        [
+            ("feat-tui-repo-config".to_string(), None),
+            (
+                "fix-tui-terminal-query".to_string(),
+                Some(PullRequest {
+                    number: 31,
+                    checks: None,
+                })
+            ),
+        ]
+    );
+}
+
+/// `but-status-review.json` with the `reviewId` and `ci` of the lane
+/// `fix-tui-terminal-query` replaced, written into `dir`.
+#[cfg(unix)]
+fn review_status(dir: &Path, review_id: Value, ci: Value) -> PathBuf {
+    let text = fs::read_to_string(fixture("but-status-review.json")).unwrap();
+    let mut status: Value = serde_json::from_str(&text).unwrap();
+    let lane = &mut status["stacks"][1]["branches"][0];
+    assert_eq!(lane["name"], "fix-tui-terminal-query");
+    lane["reviewId"] = review_id;
+    lane["ci"] = ci;
+    let path = dir.join("status.json");
+    fs::write(&path, status.to_string()).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn the_check_titles_give_the_ci_state_of_a_pull_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = [
+        (json!({"passingCheckTitles": ["build"]}), Checks::Passing),
+        (
+            json!({"pendingCheckTitles": ["lint"], "passingCheckTitles": ["build"]}),
+            Checks::Pending,
+        ),
+        (
+            json!({
+                "failingCheckTitles": ["test"],
+                "pendingCheckTitles": ["lint"],
+                "passingCheckTitles": ["build"],
+                "conclusion": "unknown"
+            }),
+            Checks::Failing,
+        ),
+    ];
+    for (ci, expected) in cases {
+        let status = review_status(dir.path(), json!("(#31)"), ci.clone());
+
+        let lanes = lane_prs(&status);
+
+        let expected = Some(PullRequest {
+            number: 31,
+            checks: Some(expected),
+        });
+        assert_eq!(lanes[1].1, expected, "{ci}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_malformed_ci_keeps_the_pull_request_without_a_ci_state() {
+    let dir = tempfile::tempdir().unwrap();
+    for ci in [json!("green"), json!({"failingCheckTitles": "test"})] {
+        let status = review_status(dir.path(), json!("(#31)"), ci.clone());
+
+        let lanes = lane_prs(&status);
+
+        let expected = Some(PullRequest {
+            number: 31,
+            checks: None,
+        });
+        assert_eq!(lanes[1].1, expected, "{ci}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_malformed_review_id_gives_no_pull_request_and_keeps_the_lanes() {
+    let dir = tempfile::tempdir().unwrap();
+    let ci = json!({"passingCheckTitles": ["build"]});
+    for review_id in [json!("(#abc)"), json!("#31"), json!("(#)"), json!(31)] {
+        let status = review_status(dir.path(), review_id.clone(), ci.clone());
+
+        let lanes = lane_prs(&status);
+
+        assert_eq!(
+            lanes,
+            [
+                ("feat-tui-repo-config".to_string(), None),
+                ("fix-tui-terminal-query".to_string(), None),
+            ],
+            "{review_id}"
+        );
+    }
 }
 
 #[cfg(unix)]

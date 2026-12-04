@@ -149,10 +149,28 @@ pub(in crate::cli::browse) struct Branch {
     pub(in crate::cli::browse) commits: Vec<StatusCommit>,
     /// Whether the stack lists only the newest of the branch's commits.
     pub(in crate::cli::browse) truncated: bool,
+    /// The lane's pull request, as the cache of `but` holds it.
+    pub(in crate::cli::browse) pr: Option<PullRequest>,
     /// The ref [`Vcs::commits`] walks.
     rev: String,
     /// Where [`Vcs::commits`] stops: the workspace's base in GitButler.
     base: Option<String>,
+}
+
+/// A pull request as `but status` reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::cli::browse) struct PullRequest {
+    pub(in crate::cli::browse) number: u64,
+    /// `None` when no check reports.
+    pub(in crate::cli::browse) checks: Option<Checks>,
+}
+
+/// The state of a pull request's CI checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::cli::browse) enum Checks {
+    Passing,
+    Pending,
+    Failing,
 }
 
 /// A repository the TUI reads and writes.
@@ -249,6 +267,7 @@ impl Vcs {
                 time: branch.time,
                 commits: Vec::new(),
                 truncated: false,
+                pr: None,
                 base: None,
             })
             .collect();
@@ -309,6 +328,7 @@ impl Vcs {
             time: tip.time,
             commits: Vec::new(),
             truncated: false,
+            pr: None,
             rev: "HEAD".into(),
             base: None,
         })

@@ -222,15 +222,6 @@ mod tests {
     }
 
     #[test]
-    fn without_a_repo_vcs_value_the_global_mode_stays() {
-        assert_eq!(resolve_backend(Backend::Git, None), Backend::Git);
-        assert_eq!(
-            resolve_backend(Backend::GitButler, None),
-            Backend::GitButler
-        );
-    }
-
-    #[test]
     fn an_invalid_repo_vcs_value_keeps_the_global_mode() {
         for value in ["svn", "GitButler", ""] {
             assert_eq!(

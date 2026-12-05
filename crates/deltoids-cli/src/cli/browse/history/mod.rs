@@ -621,7 +621,7 @@ impl History {
             LandKey::Run {
                 branch,
                 whole_stack,
-            } => self.start_job(move |writer| writer.land(&branch, whole_stack)),
+            } => self.start_job(move |writer| writer.land(&branch, whole_stack).map(|()| None)),
         }
         AppCommand::Continue
     }
@@ -639,7 +639,7 @@ impl History {
             MoveKey::Stay => {}
             MoveKey::Close => self.move_popup = None,
             MoveKey::Run { commit, lane } => {
-                self.start_job(move |writer| writer.move_commit(&commit, &lane));
+                self.start_job(move |writer| writer.move_commit(&commit, &lane).map(|()| None));
             }
         }
         AppCommand::Continue
@@ -647,7 +647,7 @@ impl History {
 
     /// Run `work` with the writer of this repository on the worker job.
     /// Nothing for a bare repository, which has no writer.
-    fn start_job(&mut self, work: impl FnOnce(Writer) -> Result<(), String> + Send + 'static) {
+    fn start_job(&mut self, work: impl FnOnce(Writer) -> job::Outcome + Send + 'static) {
         if let Some(writer) = self.vcs.writer() {
             self.job = Some(Job::start(move || work(writer)));
         }
@@ -662,7 +662,7 @@ impl History {
         };
         self.job = None;
         match result {
-            Ok(()) => {
+            Ok(_) => {
                 self.land = None;
                 self.move_popup = None;
                 self.refresh();

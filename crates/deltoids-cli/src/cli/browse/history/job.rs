@@ -2,14 +2,18 @@
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
+/// What the work gave: on success, a warning to show when it has one,
+/// or else why it failed.
+pub(super) type Outcome = Result<Option<String>, String>;
+
 /// Work that runs on a worker thread, and its result once it comes.
 pub(super) struct Job {
-    receiver: Receiver<Result<(), String>>,
+    receiver: Receiver<Outcome>,
 }
 
 impl Job {
     /// Run `work` on a new worker thread.
-    pub(super) fn start(work: impl FnOnce() -> Result<(), String> + Send + 'static) -> Self {
+    pub(super) fn start(work: impl FnOnce() -> Outcome + Send + 'static) -> Self {
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = sender.send(work());
@@ -19,7 +23,7 @@ impl Job {
 
     /// The result, once the work ended. `None` while it runs. A worker
     /// that stopped with no result gives an error.
-    pub(super) fn poll(&self) -> Option<Result<(), String>> {
+    pub(super) fn poll(&self) -> Option<Outcome> {
         match self.receiver.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Empty) => None,

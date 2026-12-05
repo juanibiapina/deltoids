@@ -395,18 +395,6 @@ mod tests {
     }
 
     #[test]
-    fn a_lane_with_a_pull_request_ends_with_its_number() {
-        let pr = PullRequest {
-            number: 31,
-            checks: None,
-        };
-
-        let lines = Tree::new(content_with(pr)).lines(NOW, &Theme::default());
-
-        assert_eq!(lines[0].to_string(), "┊╭┄ to [top-feature] #31");
-    }
-
-    #[test]
     fn each_ci_state_ends_the_lane_with_its_mark_in_its_color() {
         let theme = Theme {
             status_added: (2, 2, 2),

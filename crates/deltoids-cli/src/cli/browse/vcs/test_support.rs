@@ -101,3 +101,36 @@ pub(in crate::cli::browse) fn but_log(dir: &Path) -> Vec<String> {
         .map(str::to_string)
         .collect()
 }
+
+/// Wrap the [`stub_but`] stand-in in `dir` so that it answers
+/// `config target` with a target on `origin/main`. Its remote is
+/// `remote_url`, or none for a local target. A `merge` fails with the
+/// text of `merge-error` in `dir` on stderr when that file exists. Each
+/// other command goes to the stand-in, so a `merge` logs its arguments
+/// and exits 0 with no output, as `but merge --json` does on success.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn stub_land(dir: &Path, remote_url: Option<&str>) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("but");
+    let inner = dir.join("but-inner");
+    let target = dir.join("target.json");
+    fs::rename(&script, &inner).unwrap();
+    let json = serde_json::json!({
+        "branch": "origin/main",
+        "remote_url": remote_url,
+        "sha": "0000000000000000000000000000000000000000",
+    });
+    fs::write(&target, json.to_string()).unwrap();
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncase \"$4\" in\n  config)\n    shift 3\n    echo \"$*\" >> '{log}'\n    cat '{target}' ;;\n  merge)\n    [ -f '{error}' ] || exec '{inner}' \"$@\"\n    shift 3\n    echo \"$*\" >> '{log}'\n    cat '{error}' >&2\n    exit 1 ;;\n  *) exec '{inner}' \"$@\" ;;\nesac\n",
+            log = dir.join("but.log").display(),
+            target = target.display(),
+            error = dir.join("merge-error").display(),
+            inner = inner.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+}

@@ -52,6 +52,9 @@ enum Row {
 pub(super) struct Tree {
     /// Stacked branches top to bottom, then the others.
     branches: Vec<Branch>,
+    /// How many branches the stack of each stacked branch holds, by the
+    /// index of the branch.
+    stack_sizes: Vec<usize>,
     base: Option<Base>,
     /// The base as a branch, for its log and commit list.
     base_branch: Option<Branch>,
@@ -63,6 +66,7 @@ impl Tree {
     pub(super) fn new(content: OverviewContent) -> Self {
         let mut tree = Self {
             branches: Vec::new(),
+            stack_sizes: Vec::new(),
             base_branch: content.base.as_ref().map(Base::branch),
             base: content.base,
             heading: content.others_heading,
@@ -92,6 +96,7 @@ impl Tree {
     /// A stack's branches, each with its commits, closed by `├╯` and a
     /// spacer.
     fn push_stack(&mut self, stack: Stack) {
+        let size = stack.branches.len();
         for (position, branch) in stack.branches.into_iter().enumerate() {
             if position > 0 {
                 self.rows.push(Row::Connector("┊│"));
@@ -99,6 +104,7 @@ impl Tree {
             let notch = if position == 0 { '╭' } else { '├' };
             self.push_branch(branch, Some(notch));
         }
+        self.stack_sizes.resize(self.branches.len(), size);
         self.rows.push(Row::Connector("├╯"));
         self.rows.push(Row::Connector("┊"));
     }
@@ -169,6 +175,18 @@ impl Tree {
         match self.rows.get(row)? {
             Row::Commit { branch, commit, .. } => {
                 Some(&self.branches.get(*branch)?.commits.get(*commit)?.commit)
+            }
+            _ => None,
+        }
+    }
+
+    /// The branch on `row`, or the branch of the commit on `row`, with
+    /// the number of branches in its stack: 1 outside the stacks.
+    pub(super) fn lane(&self, row: usize) -> Option<(&Branch, usize)> {
+        match self.rows.get(row)? {
+            Row::Branch { index, .. } | Row::Commit { branch: index, .. } => {
+                let size = self.stack_sizes.get(*index).copied().unwrap_or(1);
+                Some((self.branches.get(*index)?, size))
             }
             _ => None,
         }

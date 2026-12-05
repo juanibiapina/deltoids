@@ -521,6 +521,23 @@ impl Vcs {
         }
     }
 
+    /// Where a land of a lane goes, as `but config target` reports it.
+    /// Read at each call, because `but` can set the remote of the target
+    /// at any time.
+    pub(in crate::cli::browse) fn land_target(&self) -> Result<LandTarget, String> {
+        let workdir = self
+            .repo
+            .workdir()
+            .ok_or("GitButler needs a working tree to land")?;
+        gitbutler::target(&self.but, workdir)
+    }
+
+    /// The command that lands `branch`, as a user types it.
+    pub(in crate::cli::browse) fn land_command(branch: &str, whole_stack: bool) -> String {
+        let args = gitbutler::merge_args(branch, whole_stack);
+        format!("{} {}", gitbutler::BUT, args.join(" "))
+    }
+
     /// The discard menu's rows before a selection is read: this kind of
     /// repository's choices, none available yet.
     pub(in crate::cli::browse) fn discard_placeholders(vcs: Option<&Self>) -> Vec<DiscardChoice> {
@@ -648,7 +665,17 @@ impl PendingDiscard {
     }
 }
 
-/// Stage and discard on one working tree, in the mode of the [`Vcs`]
+/// The branch that a GitButler lane lands on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::cli::browse) struct LandTarget {
+    /// The target branch, such as `origin/main`.
+    pub(in crate::cli::browse) branch: String,
+    /// The URL of the remote that a land pushes to. `None` when a land
+    /// stays local.
+    pub(in crate::cli::browse) remote: Option<String>,
+}
+
+/// Stage, discard and land on one working tree, in the mode of the [`Vcs`]
 /// that handed it out.
 #[derive(Debug, Clone)]
 pub(in crate::cli::browse) struct Writer {
@@ -741,6 +768,19 @@ impl Writer {
                 gitbutler::discard(&self.but, &self.workdir, &pending.state.change_paths())?;
                 Ok("Discarded with GitButler (but undo brings them back)".into())
             }
+        }
+    }
+
+    /// Land the GitButler lane `branch` on the target, with the lanes
+    /// under it when `whole_stack`. Git mode has no lanes to land.
+    pub(in crate::cli::browse) fn land(
+        &self,
+        branch: &str,
+        whole_stack: bool,
+    ) -> Result<(), String> {
+        match self.backend {
+            Backend::Git => Err("Only GitButler lands lanes".into()),
+            Backend::GitButler => gitbutler::land(&self.but, &self.workdir, branch, whole_stack),
         }
     }
 }

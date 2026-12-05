@@ -16,12 +16,15 @@
 //! view previews the selected commit's diff. `Esc` steps back up to the
 //! branches, keeping the selection. A double click on a branch or commit
 //! does what `Enter` does on it. `r` on a commit opens
-//! [`reword::RewordPopup`] over the main view to edit its message.
+//! [`reword::RewordPopup`] over the main view to edit its message. `m`
+//! on a GitButler lane, or on one of its commits, opens
+//! [`land::LandPopup`], which runs `but merge` once the user confirms.
 //!
 //! The lists are a snapshot; [`History::refresh`] re-reads them and keeps
 //! each selection on the same branch or commit.
 
 use std::collections::HashMap;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -44,11 +47,13 @@ use super::vcs::{Branch, PullRequest, Vcs};
 use crate::pull_request::PullRequestInfo;
 
 mod cursor;
+mod land;
 mod log_view;
 mod reword;
 mod tree;
 
 use cursor::Cursor;
+use land::{LandKey, LandPopup};
 use log_view::LogView;
 use reword::{RewordKey, RewordPopup};
 use tree::{Key, Tree};
@@ -159,6 +164,10 @@ pub(super) struct History {
     review_marks: ReviewMarks,
     /// The open reword popup, which owns every key.
     reword: Option<RewordPopup>,
+    /// The open land popup, which owns every key.
+    land: Option<LandPopup>,
+    /// The land that runs on a worker thread, until its result comes.
+    land_job: Option<Receiver<Result<(), String>>>,
 }
 
 impl History {
@@ -203,6 +212,8 @@ impl History {
             servers: None,
             review_marks: ReviewMarks::default(),
             reword: None,
+            land: None,
+            land_job: None,
         }
     }
 
@@ -540,6 +551,85 @@ impl History {
         self.reword = self.selected_commit().map(RewordPopup::open);
     }
 
+    /// `m`: open the land popup on the selected lane, or on the lane of
+    /// the selected commit. Nothing on a branch outside the applied
+    /// stacks.
+    fn open_land(&mut self) {
+        let Some((branch, stack_size)) = self.selected_lane() else {
+            return;
+        };
+        let name = branch.name.clone();
+        let target = self.vcs.land_target();
+        self.land = Some(LandPopup::open(&name, stack_size > 1, target));
+    }
+
+    /// The applied lane of the selected row on the branches screen, with
+    /// the number of lanes in its stack.
+    fn selected_lane(&self) -> Option<(&Branch, usize)> {
+        if self.screen != Screen::Branches {
+            return None;
+        }
+        let tree = self.tree.as_ref().ok()?;
+        tree.lane(self.branch_cursor.selected)
+            .filter(|(branch, _)| branch.id.is_some())
+    }
+
+    /// A key for the open land popup. While a land runs, the popup
+    /// takes no key.
+    fn land_key(&mut self, key: KeyCode) -> AppCommand {
+        if self.land_job.is_some() {
+            return AppCommand::Continue;
+        }
+        let Some(popup) = self.land.as_mut() else {
+            return AppCommand::Continue;
+        };
+        match popup.handle_key(key) {
+            LandKey::Stay => {}
+            LandKey::Close => self.land = None,
+            LandKey::Run {
+                branch,
+                whole_stack,
+            } => {
+                let Some(writer) = self.vcs.writer() else {
+                    return AppCommand::Continue;
+                };
+                let (sender, receiver) = mpsc::channel();
+                self.land_job = Some(receiver);
+                std::thread::spawn(move || {
+                    let _ = sender.send(writer.land(&branch, whole_stack));
+                });
+            }
+        }
+        AppCommand::Continue
+    }
+
+    /// Take the result of the land, when it came. A land closes the popup
+    /// and reads the branches again. A failure shows in the popup.
+    /// Returns whether a result came.
+    fn collect_land(&mut self) -> bool {
+        let Some(receiver) = &self.land_job else {
+            return false;
+        };
+        let result = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Err("The land stopped with no result".into()),
+        };
+        self.land_job = None;
+        match result {
+            Ok(()) => {
+                self.land = None;
+                self.refresh();
+            }
+            Err(error) => {
+                if let Some(popup) = self.land.as_mut() {
+                    popup.fail(error);
+                }
+            }
+        }
+        true
+    }
+
     /// A key for the open reword popup. A save re-reads the branches at
     /// once, so the new message shows without waiting for the watcher.
     fn reword_key(&mut self, key: KeyEvent) -> AppCommand {
@@ -684,6 +774,9 @@ impl Panel for History {
         if let Some(popup) = self.reword.as_mut() {
             popup.draw(frame, area, theme);
         }
+        if let Some(popup) = self.land.as_ref() {
+            popup.draw(frame, area, theme);
+        }
     }
 
     fn focus_main(&mut self, main: bool) {
@@ -695,6 +788,9 @@ impl Panel for History {
     }
 
     fn handle_key(&mut self, key: KeyCode, height: usize) -> AppCommand {
+        if self.land.is_some() {
+            return self.land_key(key);
+        }
         if self.reword.is_some() {
             return self.reword_key(KeyEvent::from(key));
         }
@@ -714,6 +810,7 @@ impl Panel for History {
             KeyCode::Esc => self.screen = Screen::Branches,
             KeyCode::Enter => self.open_selected(),
             KeyCode::Char('r') => self.open_reword(),
+            KeyCode::Char('m') => self.open_land(),
             // Shift+J/K scroll the preview, as they scroll the diff from
             // the Files panel.
             KeyCode::Char('J' | 'K') => return self.forward_key(key, height),
@@ -759,14 +856,22 @@ impl Panel for History {
     }
 
     fn background(&mut self, active: bool) -> BackgroundWork {
-        self.preview()
+        let landed = self.collect_land();
+        let mut work = self
+            .preview()
             .map_or_else(BackgroundWork::default, |preview| {
                 preview.background(active)
-            })
+            });
+        work.changed |= landed;
+        work.pending |= self.land_job.is_some();
+        work
     }
 
     fn reserves_key(&self, key: KeyCode) -> bool {
         if key == KeyCode::Char('r') && !self.main_focused && self.selected_commit().is_some() {
+            return true;
+        }
+        if key == KeyCode::Char('m') && !self.main_focused && self.selected_lane().is_some() {
             return true;
         }
         self.preview_ref()
@@ -775,7 +880,9 @@ impl Panel for History {
     }
 
     fn captures_text_input(&self) -> bool {
-        self.reword.is_some() || self.preview_ref().is_some_and(Panel::captures_text_input)
+        self.reword.is_some()
+            || self.land.is_some()
+            || self.preview_ref().is_some_and(Panel::captures_text_input)
     }
 
     fn report_copy(&mut self, result: Result<(), String>) {

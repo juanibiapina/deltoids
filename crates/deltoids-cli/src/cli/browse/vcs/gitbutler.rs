@@ -432,6 +432,44 @@ pub(super) fn reword(
     .map(drop)
 }
 
+/// The arguments of the `but merge` that lands `branch` on the target,
+/// with the lanes under it when `whole_stack`. `--yes` because the user
+/// confirmed it: without a terminal, `but` refuses a land that pushes.
+pub(super) fn merge_args(branch: &str, whole_stack: bool) -> Vec<&str> {
+    let mut args = vec!["merge", branch, "--yes"];
+    if whole_stack {
+        args.push("--whole-stack");
+    }
+    args
+}
+
+/// Land `branch` on the target with [`merge_args`]. `but` refuses what
+/// cannot land, and its message is the error.
+pub(super) fn land(
+    program: &OsStr,
+    workdir: &Path,
+    branch: &str,
+    whole_stack: bool,
+) -> Result<(), String> {
+    run(program, workdir, &merge_args(branch, whole_stack)).map(drop)
+}
+
+/// The target branch from `but config target`, and the URL of its
+/// remote. A target with no remote lands locally.
+pub(super) fn target(program: &OsStr, workdir: &Path) -> Result<super::LandTarget, String> {
+    #[derive(Deserialize)]
+    struct Target {
+        branch: String,
+        #[serde(default)]
+        remote_url: Option<String>,
+    }
+    let target: Target = parse(&run(program, workdir, &["config", "target"])?)?;
+    Ok(super::LandTarget {
+        branch: target.branch,
+        remote: target.remote_url,
+    })
+}
+
 /// Run `but -C <workdir> --json <args>` and return its stdout.
 fn run(program: &OsStr, workdir: &Path, args: &[&str]) -> Result<String, String> {
     run_with_input(program, workdir, args, None)

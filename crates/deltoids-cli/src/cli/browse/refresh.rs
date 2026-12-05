@@ -8,6 +8,7 @@
 //! dirty, and the main loop reloads it later.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::{Duration, Instant};
 
 use deltoids::git;
 
@@ -28,9 +29,45 @@ impl ChangeState {
     }
 }
 
+/// The timer of `[tui] refresh_interval`. Each due tick compares the state
+/// of the repository with the state of the last tick.
+pub(super) struct RefreshTimer {
+    every: Duration,
+    next_at: Option<Instant>,
+    last: Option<ChangeState>,
+}
+
+impl RefreshTimer {
+    pub(super) fn new(every: Duration) -> Self {
+        Self {
+            every,
+            next_at: None,
+            last: None,
+        }
+    }
+
+    /// When the interval since the last due tick has passed, read `state`
+    /// and tell whether it differs from the last state. The first tick
+    /// only records a baseline.
+    pub(super) fn tick(&mut self, now: Instant, state: impl FnOnce() -> ChangeState) -> bool {
+        if self.next_at.is_some_and(|at| now < at) {
+            return false;
+        }
+        self.next_at = Some(now + self.every);
+        let state = Some(state());
+        let last = std::mem::replace(&mut self.last, state);
+        last.is_some() && last != state
+    }
+
+    /// Keep `state` as the last state, so that the next tick compares with
+    /// it.
+    pub(super) fn record(&mut self, state: ChangeState) {
+        self.last = Some(state);
+    }
+}
+
 /// The state of `repo`: its refs, and with `scan_tree` also the status
 /// letters, the size and the modified time of each changed path.
-#[cfg_attr(not(test), expect(dead_code, reason = "the modes with a repo call it"))]
 pub(super) fn repo_state(repo: &git::Repo, scan_tree: bool) -> u64 {
     let mut hasher = DefaultHasher::new();
     repo.refs_fingerprint().hash(&mut hasher);
@@ -67,6 +104,37 @@ mod tests {
         test_repo.commit("first");
         let repo = Repo::discover_at(dir).unwrap();
         (test_repo, repo)
+    }
+
+    fn state(repo: u64) -> ChangeState {
+        ChangeState::new(0, Some(repo))
+    }
+
+    #[test]
+    fn a_due_tick_on_a_changed_state_asks_for_a_reload() {
+        let start = Instant::now();
+        let mut timer = RefreshTimer::new(Duration::from_secs(2));
+        timer.tick(start, || state(1));
+        assert!(timer.tick(start + Duration::from_secs(2), || state(2)));
+    }
+
+    #[test]
+    fn the_first_tick_records_a_baseline_and_asks_for_no_reload() {
+        let mut timer = RefreshTimer::new(Duration::from_secs(2));
+        assert!(!timer.tick(Instant::now(), || state(1)));
+    }
+
+    #[test]
+    fn a_tick_before_the_interval_ends_reads_no_state() {
+        let start = Instant::now();
+        let mut timer = RefreshTimer::new(Duration::from_secs(2));
+        timer.tick(start, || state(1));
+        let mut reads = 0;
+        let changed = timer.tick(start + Duration::from_millis(1999), || {
+            reads += 1;
+            state(2)
+        });
+        assert_eq!((changed, reads), (false, 0));
     }
 
     #[test]

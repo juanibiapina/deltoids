@@ -719,3 +719,136 @@ fn a_watcher_event_queued_without_focus_changes_the_refresh_state_and_reloads_no
     }
     assert_eq!(files.borrow().reloads, 0);
 }
+
+/// A shell whose refresh timer is due on every tick.
+fn timed_shell() -> Shell {
+    let mut shell = shell();
+    shell.refresh_timer = Some(refresh::RefreshTimer::new(Duration::ZERO));
+    shell.take_draw_budget();
+    shell
+}
+
+/// One pass of the loop for the timer: a tick, then a reload when due.
+fn tick(shell: &mut Shell, mode: &mut RecordingMode) {
+    shell.tick_refresh(mode);
+    shell
+        .reload_if_due(mode, Viewport::default(), &Theme::default())
+        .unwrap();
+}
+
+#[test]
+fn a_timer_tick_on_a_changed_repo_reloads_and_draws_one_frame_with_or_without_focus() {
+    for focused in [None, Some(true), Some(false)] {
+        let (mut mode, files) = one_mode();
+        let mut shell = timed_shell();
+        shell.focused = focused;
+        files.borrow_mut().repo_state = Some(1);
+        tick(&mut shell, &mut mode);
+        files.borrow_mut().repo_state = Some(2);
+        tick(&mut shell, &mut mode);
+        assert_eq!(files.borrow().reloads, 1, "focus: {focused:?}");
+        assert!(shell.needs_redraw(), "focus: {focused:?}");
+        shell.take_draw_budget();
+        assert!(!shell.needs_redraw(), "focus: {focused:?}");
+    }
+}
+
+#[test]
+fn a_timer_tick_on_an_unchanged_repo_neither_reloads_nor_draws() {
+    for focused in [None, Some(false)] {
+        let (mut mode, files) = one_mode();
+        let mut shell = timed_shell();
+        shell.focused = focused;
+        files.borrow_mut().repo_state = Some(1);
+        for _ in 0..3 {
+            tick(&mut shell, &mut mode);
+        }
+        assert_eq!(files.borrow().scans.len(), 3, "focus: {focused:?}");
+        assert_eq!(files.borrow().reloads, 0, "focus: {focused:?}");
+        assert!(!shell.needs_redraw(), "focus: {focused:?}");
+    }
+}
+
+#[test]
+fn a_timer_reload_with_nothing_new_to_show_leaves_no_frame_without_focus() {
+    let (mut mode, files) = one_mode();
+    let mut shell = timed_shell();
+    shell.focused = Some(false);
+    files.borrow_mut().repo_state = Some(1);
+    tick(&mut shell, &mut mode);
+    let resize = || vec![Event::Resize(120, 40)];
+    shell
+        .apply_events(&mut mode, resize(), Viewport::default())
+        .unwrap();
+    files.borrow_mut().repo_state = Some(2);
+    files.borrow_mut().stable_reads = 1;
+    tick(&mut shell, &mut mode);
+    assert_eq!(files.borrow().reloads, 1);
+    assert!(!shell.needs_redraw(), "a resize before the reload");
+    shell
+        .apply_events(&mut mode, resize(), Viewport::default())
+        .unwrap();
+    assert!(!shell.needs_redraw(), "a resize after the reload");
+}
+
+#[test]
+fn with_the_refresh_timer_on_focus_and_keys_still_reload_a_dirty_mode() {
+    for input in [Event::FocusGained, Event::Key(key(KeyCode::Char('j')))] {
+        let (mut mode, files) = one_mode();
+        let mut shell = timed_shell();
+        shell.focused = Some(false);
+        files.borrow_mut().repo_state = Some(1);
+        tick(&mut shell, &mut mode);
+        shell.dirty_since = Some(Instant::now());
+        shell
+            .apply_events(&mut mode, vec![input.clone()], Viewport::default())
+            .unwrap();
+        tick(&mut shell, &mut mode);
+        assert_eq!(files.borrow().reloads, 1, "{input:?}");
+    }
+}
+
+#[test]
+fn after_a_watcher_reload_the_next_timer_tick_reloads_nothing() {
+    let (mut mode, files) = one_mode();
+    let (mut shell, _watcher, dir) = watched_shell();
+    shell.refresh_timer = Some(refresh::RefreshTimer::new(Duration::ZERO));
+    files.borrow_mut().repo_state = Some(1);
+    shell.tick_refresh(&mut mode);
+    std::fs::write(dir.path().join("a.txt"), "two\n").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while files.borrow().reloads == 0 {
+        assert!(Instant::now() < deadline, "the watcher did not reload");
+        std::thread::sleep(Duration::from_millis(10));
+        shell.drain_watchers(&mut mode);
+        shell
+            .reload_if_due(&mut mode, Viewport::default(), &Theme::default())
+            .unwrap();
+    }
+    tick(&mut shell, &mut mode);
+    assert_eq!(files.borrow().reloads, 1);
+}
+
+#[test]
+fn without_a_refresh_interval_no_tick_reads_or_reloads_the_repo() {
+    let (mut mode, files) = one_mode();
+    let mut shell = shell();
+    shell.take_draw_budget();
+    shell.focused = Some(false);
+    for repo_state in [1, 2] {
+        files.borrow_mut().repo_state = Some(repo_state);
+        tick(&mut shell, &mut mode);
+    }
+    assert_eq!(files.borrow().scans, Vec::<bool>::new());
+    assert_eq!(files.borrow().reloads, 0);
+    assert!(!shell.needs_redraw());
+}
+
+#[test]
+fn the_refresh_timer_waits_for_the_build() {
+    let (mut mode, files) = one_mode();
+    let mut shell = timed_shell();
+    shell.built = false;
+    shell.tick_refresh(&mut mode);
+    assert_eq!(files.borrow().scans, Vec::<bool>::new());
+}

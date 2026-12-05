@@ -314,6 +314,10 @@ impl Mode for Workspace {
     fn selected_path(&self) -> Option<PathBuf> {
         self.panel_ref().selected_path()
     }
+
+    fn change_state(&self, scan_tree: bool) -> Option<u64> {
+        self.status.changes().change_state(scan_tree)
+    }
 }
 
 #[cfg(test)]

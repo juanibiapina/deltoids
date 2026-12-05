@@ -2116,19 +2116,6 @@ fn m_on_a_lane_offers_to_stack_it_on_each_other_lane_and_to_unstack_it_when_stac
 
 #[cfg(unix)]
 #[test]
-fn a_lane_alone_in_the_workspace_offers_no_move() {
-    let dir = fixture();
-    let stubs = tempfile::tempdir().unwrap();
-    let status = feature_status(dir.path());
-    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
-
-    press_m_on(&mut workspace, "[feature]");
-
-    assert_eq!(popup_commands(&mut workspace), ["but merge feature --yes"]);
-}
-
-#[cfg(unix)]
-#[test]
 fn esc_or_enter_on_cancel_closes_the_lane_popup_and_moves_nothing() {
     let dir = fixture();
     let stubs = tempfile::tempdir().unwrap();

@@ -517,7 +517,7 @@ pub(super) fn remove_lane(
     tip: Option<&str>,
 ) -> Result<Option<String>, String> {
     let status: Status = parse(&run(program, workdir, &["status"])?)?;
-    unchanged_lane(&status, branch, tip)?;
+    unchanged_lane(&status, branch, tip, 'd')?;
     run_with_warnings(program, workdir, &removal_args(removal, branch))
 }
 
@@ -538,12 +538,17 @@ pub(super) fn remove_commit(
 
 /// Check that `status` lists the lane `branch` with `tip` as its newest
 /// commit, or with no commit when `tip` is `None`. Else the error says
-/// that nothing ran.
-fn unchanged_lane(status: &Status, branch: &str, tip: Option<&str>) -> Result<(), String> {
+/// that nothing ran, and to press `key` again for a lane that changed.
+fn unchanged_lane(
+    status: &Status,
+    branch: &str,
+    tip: Option<&str>,
+    key: char,
+) -> Result<(), String> {
     let lane = listed_lane(status, branch)?;
     if lane.commits.first().map(|commit| commit.commit_id.as_str()) != tip {
         return Err(format!(
-            "The lane {branch} changed since the popup opened. Nothing ran. Press d again."
+            "The lane {branch} changed since the popup opened. Nothing ran. Press {key} again."
         ));
     }
     Ok(())

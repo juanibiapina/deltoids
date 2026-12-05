@@ -46,6 +46,7 @@ use super::status::{self, Section};
 use super::vcs::{Branch, PullRequest, Vcs};
 use crate::pull_request::PullRequestInfo;
 
+mod choice;
 mod cursor;
 mod land;
 mod log_view;

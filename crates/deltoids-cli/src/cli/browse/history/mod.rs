@@ -16,9 +16,13 @@
 //! view previews the selected commit's diff. `Esc` steps back up to the
 //! branches, keeping the selection. A double click on a branch or commit
 //! does what `Enter` does on it. `r` on a commit opens
-//! [`reword::RewordPopup`] over the main view to edit its message. `m`
-//! on a GitButler lane, or on one of its commits, opens
-//! [`land::LandPopup`], which runs `but merge` once the user confirms.
+//! [`reword::RewordPopup`] over the main view to edit its message. In
+//! GitButler mode, `m` on an applied lane opens [`land::LandPopup`],
+//! which runs `but merge` once the user confirms. `m` on a commit of an
+//! applied lane opens [`move_commit::MovePopup`], which lists the other
+//! applied lanes. Once the user confirms, it runs `but move <commit>
+//! -b <lane>`. The commit goes on top of that lane. `m` does nothing
+//! on a branch outside the applied stacks, or in Git mode.
 //!
 //! The lists are a snapshot; [`History::refresh`] re-reads them and keeps
 //! each selection on the same branch or commit.
@@ -50,6 +54,7 @@ mod cursor;
 mod job;
 mod land;
 mod log_view;
+mod move_commit;
 mod reword;
 mod tree;
 
@@ -57,6 +62,7 @@ use cursor::Cursor;
 use job::Job;
 use land::{LandKey, LandPopup};
 use log_view::LogView;
+use move_commit::{MoveKey, MovePopup};
 use reword::{RewordKey, RewordPopup};
 use tree::{Key, Tree};
 
@@ -168,7 +174,10 @@ pub(super) struct History {
     reword: Option<RewordPopup>,
     /// The open land popup, which owns every key.
     land: Option<LandPopup>,
-    /// The land that runs on a worker thread, until its result comes.
+    /// The open move popup, which owns every key.
+    move_popup: Option<MovePopup>,
+    /// The land or move that runs on a worker thread, until its result
+    /// comes.
     job: Option<Job>,
 }
 
@@ -215,6 +224,7 @@ impl History {
             review_marks: ReviewMarks::default(),
             reword: None,
             land: None,
+            move_popup: None,
             job: None,
         }
     }
@@ -553,13 +563,26 @@ impl History {
         self.reword = self.selected_commit().map(RewordPopup::open);
     }
 
-    /// `m`: open the land popup on the selected lane, or on the lane of
-    /// the selected commit. Nothing on a branch outside the applied
-    /// stacks.
-    fn open_land(&mut self) {
+    /// `m`: open the land popup on the selected applied lane. On a commit
+    /// of an applied lane, open the move popup, which lists the other
+    /// applied lanes. Nothing on a branch outside the applied stacks.
+    fn open_lane_action(&mut self) {
         let Some((branch, stack_size)) = self.selected_lane() else {
             return;
         };
+        if let Some(commit) = self.tree_commit() {
+            let lanes = self.tree.as_ref().map_or_else(
+                |_| Vec::new(),
+                |tree| {
+                    tree.applied_lanes()
+                        .filter(|lane| *lane != branch.name)
+                        .map(str::to_string)
+                        .collect()
+                },
+            );
+            self.move_popup = Some(MovePopup::open(commit, lanes));
+            return;
+        }
         let name = branch.name.clone();
         let target = self.vcs.land_target();
         self.land = Some(LandPopup::open(&name, stack_size > 1, target));
@@ -596,6 +619,25 @@ impl History {
         AppCommand::Continue
     }
 
+    /// A key for the open move popup. While a move runs, the popup takes
+    /// no key.
+    fn move_key(&mut self, key: KeyCode) -> AppCommand {
+        if self.job.is_some() {
+            return AppCommand::Continue;
+        }
+        let Some(popup) = self.move_popup.as_mut() else {
+            return AppCommand::Continue;
+        };
+        match popup.handle_key(key) {
+            MoveKey::Stay => {}
+            MoveKey::Close => self.move_popup = None,
+            MoveKey::Run { commit, lane } => {
+                self.start_job(move |writer| writer.move_commit(&commit, &lane));
+            }
+        }
+        AppCommand::Continue
+    }
+
     /// Run `work` with the writer of this repository on the worker job.
     /// Nothing for a bare repository, which has no writer.
     fn start_job(&mut self, work: impl FnOnce(Writer) -> Result<(), String> + Send + 'static) {
@@ -604,9 +646,9 @@ impl History {
         }
     }
 
-    /// Take the result of the land, when it came. A land closes the popup
-    /// and reads the branches again. A failure shows in the popup.
-    /// Returns whether a result came.
+    /// Take the result of the land or the move, when it came. Success
+    /// closes the popup and reads the branches again. A failure shows in
+    /// the popup. Returns whether a result came.
     fn collect_job(&mut self) -> bool {
         let Some(result) = self.job.as_ref().and_then(Job::poll) else {
             return false;
@@ -615,10 +657,13 @@ impl History {
         match result {
             Ok(()) => {
                 self.land = None;
+                self.move_popup = None;
                 self.refresh();
             }
             Err(error) => {
                 if let Some(popup) = self.land.as_mut() {
+                    popup.fail(error);
+                } else if let Some(popup) = self.move_popup.as_mut() {
                     popup.fail(error);
                 }
             }
@@ -773,6 +818,9 @@ impl Panel for History {
         if let Some(popup) = self.land.as_ref() {
             popup.draw(frame, area, theme);
         }
+        if let Some(popup) = self.move_popup.as_ref() {
+            popup.draw(frame, area, theme);
+        }
     }
 
     fn focus_main(&mut self, main: bool) {
@@ -786,6 +834,9 @@ impl Panel for History {
     fn handle_key(&mut self, key: KeyCode, height: usize) -> AppCommand {
         if self.land.is_some() {
             return self.land_key(key);
+        }
+        if self.move_popup.is_some() {
+            return self.move_key(key);
         }
         if self.reword.is_some() {
             return self.reword_key(KeyEvent::from(key));
@@ -806,7 +857,7 @@ impl Panel for History {
             KeyCode::Esc => self.screen = Screen::Branches,
             KeyCode::Enter => self.open_selected(),
             KeyCode::Char('r') => self.open_reword(),
-            KeyCode::Char('m') => self.open_land(),
+            KeyCode::Char('m') => self.open_lane_action(),
             // Shift+J/K scroll the preview, as they scroll the diff from
             // the Files panel.
             KeyCode::Char('J' | 'K') => return self.forward_key(key, height),
@@ -878,6 +929,7 @@ impl Panel for History {
     fn captures_text_input(&self) -> bool {
         self.reword.is_some()
             || self.land.is_some()
+            || self.move_popup.is_some()
             || self.preview_ref().is_some_and(Panel::captures_text_input)
     }
 

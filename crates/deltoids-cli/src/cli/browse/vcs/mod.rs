@@ -532,6 +532,13 @@ impl Vcs {
         gitbutler::target(&self.but, workdir)
     }
 
+    /// The command that moves `commit` (a full commit id) to the top of
+    /// `lane`, as a user types it.
+    pub(in crate::cli::browse) fn move_command(commit: &str, lane: &str) -> String {
+        let args = gitbutler::move_args(commit, lane);
+        format!("{} {}", gitbutler::BUT, args.join(" "))
+    }
+
     /// The command that lands `branch`, as a user types it.
     pub(in crate::cli::browse) fn land_command(branch: &str, whole_stack: bool) -> String {
         let args = gitbutler::merge_args(branch, whole_stack);
@@ -781,6 +788,19 @@ impl Writer {
         match self.backend {
             Backend::Git => Err("Only GitButler lands lanes".into()),
             Backend::GitButler => gitbutler::land(&self.but, &self.workdir, branch, whole_stack),
+        }
+    }
+
+    /// Move `commit` (a full commit id) to the top of the GitButler lane
+    /// `lane`. Git mode has no lanes.
+    pub(in crate::cli::browse) fn move_commit(
+        &self,
+        commit: &str,
+        lane: &str,
+    ) -> Result<(), String> {
+        match self.backend {
+            Backend::Git => Err("Only GitButler moves commits between lanes".into()),
+            Backend::GitButler => gitbutler::move_commit(&self.but, &self.workdir, commit, lane),
         }
     }
 }

@@ -192,6 +192,14 @@ impl Tree {
         }
     }
 
+    /// The names of the applied lanes, top to bottom.
+    pub(super) fn applied_lanes(&self) -> impl Iterator<Item = &str> {
+        self.branches
+            .iter()
+            .filter(|branch| branch.id.is_some())
+            .map(|branch| branch.name.as_str())
+    }
+
     pub(super) fn key(&self, row: usize) -> Option<Key> {
         match self.rows.get(row)? {
             Row::Base => Some(Key::Base),

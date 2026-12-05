@@ -23,7 +23,9 @@ impl Job {
         match self.receiver.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Err("The land stopped with no result".into())),
+            Err(TryRecvError::Disconnected) => {
+                Some(Err("The action stopped with no result".into()))
+            }
         }
     }
 }

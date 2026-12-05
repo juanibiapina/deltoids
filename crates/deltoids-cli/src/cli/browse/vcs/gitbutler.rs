@@ -443,6 +443,22 @@ pub(super) fn merge_args(branch: &str, whole_stack: bool) -> Vec<&str> {
     args
 }
 
+/// The arguments of the `but move` that puts `commit` on top of `lane`.
+pub(super) fn move_args<'a>(commit: &'a str, lane: &'a str) -> Vec<&'a str> {
+    vec!["move", commit, "-b", lane]
+}
+
+/// Move `commit` (a full commit id) to the top of `lane` with
+/// [`move_args`].
+pub(super) fn move_commit(
+    program: &OsStr,
+    workdir: &Path,
+    commit: &str,
+    lane: &str,
+) -> Result<(), String> {
+    run_telling_all(program, workdir, &move_args(commit, lane)).map(drop)
+}
+
 /// Land `branch` on the target with [`merge_args`]. `but` refuses what
 /// cannot land, and its message is the error.
 pub(super) fn land(
@@ -488,6 +504,35 @@ fn run_with_input(
         return Ok(stdout);
     }
     Err(failure(&stdout, &String::from_utf8_lossy(&output.stderr)))
+}
+
+/// [`run`], but a failure gives the whole message of `but`, as
+/// [`whole_failure`] reads it.
+fn run_telling_all(program: &OsStr, workdir: &Path, args: &[&str]) -> Result<String, String> {
+    let output = spawn(program, workdir, args, None)?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    if output.status.success() {
+        return Ok(stdout);
+    }
+    Err(whole_failure(
+        &stdout,
+        &String::from_utf8_lossy(&output.stderr),
+    ))
+}
+
+/// The whole message of a failed `but` run: each non-empty line of
+/// stderr, one line each. `but` writes the error, a hint and details on
+/// lines of their own. With nothing on stderr, [`failure`] gives it.
+fn whole_failure(stdout: &str, stderr: &str) -> String {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return failure(stdout, stderr);
+    }
+    lines.join("\n")
 }
 
 /// Run `but -C <workdir> --json <args>` to its end, with `input` on

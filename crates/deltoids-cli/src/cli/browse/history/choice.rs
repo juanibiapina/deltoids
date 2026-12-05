@@ -26,6 +26,8 @@ pub(super) struct ChoicePopup {
     intro: Vec<String>,
     /// The rows under "Cancel".
     choices: Vec<String>,
+    /// A line for each choice, shown under the rows while it is selected.
+    details: Vec<String>,
     /// The selected row: 0 for "Cancel", then each choice.
     selected: usize,
     /// Why the last action failed, until the next key.
@@ -49,9 +51,16 @@ impl ChoicePopup {
             title,
             intro,
             choices,
+            details: Vec::new(),
             selected: 0,
             error: None,
         }
+    }
+
+    /// Show `details[i]` under the rows while choice `i` is selected.
+    pub(super) fn with_details(mut self, details: Vec<String>) -> Self {
+        self.details = details;
+        self
     }
 
     /// `j`/`k` move between the rows, `Enter` chooses the selected row
@@ -99,10 +108,20 @@ impl ChoicePopup {
             };
             lines.extend(wrapped(row, marker, width, style));
         }
+        let detail = self
+            .selected
+            .checked_sub(1)
+            .and_then(|i| self.details.get(i));
+        if let Some(detail) = detail {
+            lines.push(Line::default());
+            lines.extend(wrapped(detail, "", width, Style::default()));
+        }
         if let Some(error) = &self.error {
             lines.push(Line::default());
             let red = Style::default().fg(rgb_to_color(theme.status_deleted));
-            lines.extend(wrapped(error, "", width, red));
+            for line in error.lines() {
+                lines.extend(wrapped(line, "", width, red));
+            }
         }
         let height = u16::try_from(lines.len())
             .unwrap_or(u16::MAX)

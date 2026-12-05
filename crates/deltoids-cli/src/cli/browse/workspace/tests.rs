@@ -1838,16 +1838,134 @@ fn esc_or_enter_on_cancel_closes_the_land_popup_and_runs_nothing() {
 
 #[cfg(unix)]
 #[test]
-fn m_on_a_commit_row_offers_to_land_the_lane_of_the_commit() {
+fn m_on_a_commit_row_offers_to_move_the_commit_to_another_lane() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let commit = TestRepo::open(dir.path()).rev("upper");
+
+    press_m_on(&mut workspace, "u2 finish upper");
+    press(&mut workspace, &[KeyCode::Down]);
+
+    let popup = words(&right_text(&mut workspace));
+    assert!(popup.contains("Cancel feature empty"), "{popup}");
+    assert!(
+        popup.contains(&format!("but move {commit} -b feature")),
+        "{popup}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_on_a_lane_moves_the_commit_by_its_full_id_and_reads_the_workspace_again() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let commit = TestRepo::open(dir.path()).rev("upper");
+    press_m_on(&mut workspace, "u2 finish upper");
+    // What `but status` shows after the move.
+    write_status(dir.path(), &[]);
+    TestRepo::open(dir.path()).git(&["branch", "moved"]);
+
+    press(&mut workspace, &[KeyCode::Down, KeyCode::Enter]);
+
+    let branches = left_text(&mut workspace);
+    assert_eq!(moves(stubs.path()), [format!("move {commit} -b feature")]);
+    assert!(!workspace.captures_text_input());
+    assert!(!branches.contains("[upper]"), "{branches}");
+}
+
+#[cfg(unix)]
+#[test]
+fn esc_or_enter_on_cancel_closes_the_move_popup_and_runs_nothing() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+
+    for keys in [&[KeyCode::Esc][..], &[KeyCode::Enter]] {
+        press_m_on(&mut workspace, "u2 finish upper");
+        press(&mut workspace, keys);
+        right_text(&mut workspace);
+        assert!(!workspace.captures_text_input(), "{keys:?}");
+    }
+
+    assert_eq!(moves(stubs.path()), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn with_no_other_lane_the_move_popup_says_so_and_offers_only_cancel() {
     let dir = fixture();
     let stubs = tempfile::tempdir().unwrap();
     let status = feature_status(dir.path());
     let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
-
     press_m_on(&mut workspace, "abcd add feature");
 
-    let popup = right_text(&mut workspace);
-    assert!(popup.contains("but merge feature --yes"), "{popup}");
+    let popup = words(&right_text(&mut workspace));
+    assert!(popup.contains("No other lane to move it to"), "{popup}");
+    assert!(popup.contains("Cancel ╰"), "{popup}");
+
+    press(&mut workspace, &[KeyCode::Down, KeyCode::Enter]);
+    right_text(&mut workspace);
+    assert!(!workspace.captures_text_input());
+    assert_eq!(moves(stubs.path()), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_refused_move_keeps_the_popup_open_with_every_line_of_the_error() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let error = "Error: Cannot move this commit\n\nHint: Move the commit above it first\n";
+    fs::write(stubs.path().join("move-error"), error).unwrap();
+    press_m_on(&mut workspace, "u2 finish upper");
+
+    press(&mut workspace, &[KeyCode::Down, KeyCode::Enter]);
+
+    let popup = words(&right_text(&mut workspace));
+    assert_eq!(moves(stubs.path()).len(), 1);
+    assert!(workspace.captures_text_input());
+    assert!(
+        popup.contains("Error: Cannot move this commit Hint: Move the commit above it first"),
+        "{popup}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn m_on_a_commit_does_nothing_in_git_mode() {
+    let dir = based_fixture();
+    let mut workspace = workspace(dir.path());
+    show(&mut workspace, '2');
+
+    press_m_on(&mut workspace, "shout greeting");
+
+    assert!(!workspace.captures_text_input());
+    assert!(!workspace.reserves_key(KeyCode::Char('m')));
+}
+
+/// The `move` command lines that the stand-in in `stubs` ran.
+#[cfg(unix)]
+fn moves(stubs: &Path) -> Vec<String> {
+    crate::cli::browse::vcs::test_support::but_log(stubs)
+        .into_iter()
+        .filter(|line| line.starts_with("move"))
+        .collect()
+}
+
+/// The words of `text` one space apart, without the side borders and the
+/// selection marker of a popup.
+#[cfg(unix)]
+fn words(text: &str) -> String {
+    text.split(|c: char| c.is_whitespace() || c == '│' || c == '›')
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(unix)]

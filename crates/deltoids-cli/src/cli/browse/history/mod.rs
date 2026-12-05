@@ -18,7 +18,7 @@
 //! does what `Enter` does on it. `r` on a commit opens
 //! [`reword::RewordPopup`] over the main view to edit its message. In
 //! GitButler mode, `r` on an applied lane opens the same popup to rename
-//! the lane. `m` on an applied lane opens [`command::LandPopup`]. Once the
+//! the lane. `m` on an applied lane opens [`command::CommandPopup`]. Once the
 //! user confirms, it runs `but merge` on the lane, or `but move` to stack
 //! the lane above another lane or take it out of its stack. `m` on a
 //! commit of an applied lane opens [`move_commit::MovePopup`], which
@@ -60,7 +60,7 @@ mod move_commit;
 mod reword;
 mod tree;
 
-use command::{LandKey, LandPopup, LaneAction};
+use command::{CommandKey, CommandPopup, LaneAction};
 use cursor::Cursor;
 use job::Job;
 use log_view::LogView;
@@ -174,8 +174,8 @@ pub(super) struct History {
     review_marks: ReviewMarks,
     /// The open reword popup, which owns every key.
     reword: Option<RewordPopup>,
-    /// The open land popup, which owns every key.
-    land: Option<LandPopup>,
+    /// The open command popup, which owns every key.
+    land: Option<CommandPopup>,
     /// The open move popup, which owns every key.
     move_popup: Option<MovePopup>,
     /// The land or move that runs on a worker thread, until its result
@@ -571,7 +571,7 @@ impl History {
         }
     }
 
-    /// `m`: open the land popup on the selected applied lane, which also
+    /// `m`: open the command popup on the selected applied lane, which also
     /// offers to stack it above each other applied lane. On a commit
     /// of an applied lane, open the move popup, which lists the other
     /// applied lanes. Nothing on a branch outside the applied stacks.
@@ -594,7 +594,7 @@ impl History {
         }
         let name = branch.name.clone();
         let target = self.vcs.land_target();
-        self.land = Some(LandPopup::open(&name, stack_size > 1, lanes, target));
+        self.land = Some(CommandPopup::open(&name, stack_size > 1, lanes, target));
     }
 
     /// The applied lane of the selected row on the branches screen, with
@@ -608,9 +608,9 @@ impl History {
             .filter(|(branch, _)| branch.id.is_some())
     }
 
-    /// A key for the open land popup. While a land runs, the popup
+    /// A key for the open command popup. While a land runs, the popup
     /// takes no key.
-    fn land_key(&mut self, key: KeyCode) -> AppCommand {
+    fn command_key(&mut self, key: KeyCode) -> AppCommand {
         if self.job.is_some() {
             return AppCommand::Continue;
         }
@@ -618,9 +618,9 @@ impl History {
             return AppCommand::Continue;
         };
         match popup.handle_key(key) {
-            LandKey::Stay => {}
-            LandKey::Close => self.land = None,
-            LandKey::Run { branch, action } => self.start_job(move |writer| match action {
+            CommandKey::Stay => {}
+            CommandKey::Close => self.land = None,
+            CommandKey::Run { branch, action } => self.start_job(move |writer| match action {
                 LaneAction::Land { whole_stack } => {
                     writer.land(&branch, whole_stack).map(|()| None)
                 }
@@ -690,7 +690,7 @@ impl History {
     /// Open the popup of the selected lane again, on the branches as
     /// read now, and show `warning` in it. When the selection is no
     /// longer a lane, `ran`, the popup that ran the move, shows it.
-    fn show_warning(&mut self, warning: String, ran: Option<LandPopup>) {
+    fn show_warning(&mut self, warning: String, ran: Option<CommandPopup>) {
         if self.tree_commit().is_none() {
             self.open_lane_action();
         }
@@ -864,7 +864,7 @@ impl Panel for History {
 
     fn handle_key(&mut self, key: KeyCode, height: usize) -> AppCommand {
         if self.land.is_some() {
-            return self.land_key(key);
+            return self.command_key(key);
         }
         if self.move_popup.is_some() {
             return self.move_key(key);

@@ -1,4 +1,4 @@
-//! The land popup: `m` on a GitButler lane shows the `but merge`
+//! The command popup: `m` on a GitButler lane shows the `but merge`
 //! commands that land it, and where the land goes. It also shows the
 //! `but move` commands that stack the lane above another lane, or take
 //! it out of its stack.
@@ -12,7 +12,7 @@ use deltoids::Theme;
 use super::super::vcs::{LandTarget, Vcs};
 use super::choice::{ChoiceKey, ChoicePopup};
 
-pub(super) struct LandPopup {
+pub(super) struct CommandPopup {
     branch: String,
     /// The actions under "Cancel".
     actions: Vec<LaneAction>,
@@ -31,7 +31,7 @@ pub(super) enum LaneAction {
 }
 
 /// What a key did to the popup.
-pub(super) enum LandKey {
+pub(super) enum CommandKey {
     /// Keep the popup open.
     Stay,
     /// Close it and run nothing.
@@ -40,7 +40,7 @@ pub(super) enum LandKey {
     Run { branch: String, action: LaneAction },
 }
 
-impl LandPopup {
+impl CommandPopup {
     /// The popup for `branch`, with "Cancel" selected. A lane that
     /// shares its stack can also land the whole stack, or leave the
     /// stack. Each lane of `others` gives a choice to stack `branch`
@@ -74,11 +74,11 @@ impl LandPopup {
 
     /// `j`/`k` move between the rows, `Enter` runs the selected command
     /// or cancels, and `Esc` cancels.
-    pub(super) fn handle_key(&mut self, key: KeyCode) -> LandKey {
+    pub(super) fn handle_key(&mut self, key: KeyCode) -> CommandKey {
         match self.choice.handle_key(key) {
-            ChoiceKey::Stay => LandKey::Stay,
-            ChoiceKey::Close => LandKey::Close,
-            ChoiceKey::Choose(index) => LandKey::Run {
+            ChoiceKey::Stay => CommandKey::Stay,
+            ChoiceKey::Close => CommandKey::Close,
+            ChoiceKey::Choose(index) => CommandKey::Run {
                 branch: self.branch.clone(),
                 action: self.actions[index].clone(),
             },

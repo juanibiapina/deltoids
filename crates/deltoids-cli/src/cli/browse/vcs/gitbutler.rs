@@ -490,7 +490,19 @@ pub(super) fn move_lane(
     branch: &str,
     base: Option<&str>,
 ) -> Result<Option<String>, String> {
-    let output = spawn(program, workdir, &move_lane_args(branch, base), None)?;
+    run_with_warnings(program, workdir, &move_lane_args(branch, base))
+}
+
+/// Run `but -C <workdir> --json <args>`. A failed exit gives the whole
+/// message of `but`, as [`whole_failure`] reads it, and a failed start
+/// gives the error of [`spawn`]. A success gives the `warning:` lines
+/// of stderr, as [`warnings`] reads them.
+fn run_with_warnings(
+    program: &OsStr,
+    workdir: &Path,
+    args: &[&str],
+) -> Result<Option<String>, String> {
+    let output = spawn(program, workdir, args, None)?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
         return Err(whole_failure(

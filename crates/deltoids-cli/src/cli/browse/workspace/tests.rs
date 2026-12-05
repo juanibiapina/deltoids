@@ -1242,6 +1242,44 @@ fn a_lane_with_a_pull_request_shows_its_number_and_a_lane_without_looks_as_befor
 
 #[cfg(unix)]
 #[test]
+fn a_lane_with_a_pull_request_shows_its_title_once_but_gives_it() {
+    use crate::cli::browse::vcs::test_support::stub_but_reviewing;
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let review = but_fixture("but-branch-show-review.json");
+    let but = stub_but_reviewing(
+        stubs.path(),
+        &but_fixture("but-status-review.json"),
+        &[("fix-tui-terminal-query", &review)],
+    );
+    let mut workspace = Workspace::with_but(
+        FilesMode::discover_at(dir.path(), &Theme::default(), 60, Backend::GitButler),
+        Some(but.into_os_string()),
+        Backend::GitButler,
+    );
+    show(&mut workspace, '2');
+
+    let start = std::time::Instant::now();
+    let lane = loop {
+        let lines = panel_lines(&mut workspace, '2');
+        let lane = lines
+            .into_iter()
+            .find(|l| l.contains("[fix-tui-terminal-query]"));
+        let waited = start.elapsed() > std::time::Duration::from_secs(5);
+        if waited || lane.as_ref().is_some_and(|l| l.contains(':')) {
+            break lane;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+
+    assert_eq!(
+        lane.as_deref(),
+        Some("┊╭┄ fi [fix-tui-terminal-query] #31: Q")
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn the_cursor_skips_rows_that_are_not_branches_or_commits() {
     let dir = fixture();
     let stubs = tempfile::tempdir().unwrap();

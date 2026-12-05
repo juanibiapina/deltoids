@@ -225,7 +225,12 @@ fn stacked(repo: &git::Repo, branch: StatusBranch) -> Branch {
         .review_id
         .as_str()
         .and_then(pr_number)
-        .map(|number| PullRequest { number, checks });
+        .map(|number| PullRequest {
+            number,
+            checks,
+            title: None,
+            url: None,
+        });
     let commits: Vec<StatusCommit> = branch.commits.into_iter().map(commit).collect();
     let mut row = match commits.first() {
         Some(tip) => Branch {
@@ -255,6 +260,30 @@ fn pr_number(review_id: &str) -> Option<u64> {
         return None;
     }
     digits.parse().ok()
+}
+
+#[derive(Deserialize)]
+struct BranchShow {
+    #[serde(default)]
+    reviews: Vec<Review>,
+}
+
+/// A pull request as `but branch show --review` gives it.
+#[derive(Debug, Clone, Deserialize)]
+pub(super) struct Review {
+    pub(super) number: u64,
+    #[serde(default)]
+    pub(super) title: Option<String>,
+    #[serde(default)]
+    pub(super) url: Option<String>,
+}
+
+/// The pull request of `lane`, from `but branch show <lane> --review`.
+/// `None` when the read fails or names no pull request.
+pub(super) fn review(program: &OsStr, workdir: &Path, lane: &str) -> Option<Review> {
+    let json = run(program, workdir, &["branch", "show", lane, "--review"]).ok()?;
+    let shown: BranchShow = parse(&json).ok()?;
+    shown.reviews.into_iter().next()
 }
 
 fn commit(json: StatusCommitJson) -> StatusCommit {

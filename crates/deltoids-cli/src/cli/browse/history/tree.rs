@@ -223,6 +223,7 @@ struct Styles {
     muted: Style,
     passing: Style,
     failing: Style,
+    pr_number: Style,
 }
 
 impl Styles {
@@ -235,6 +236,7 @@ impl Styles {
             muted: fg(theme.muted),
             passing: fg(theme.status_added),
             failing: fg(theme.status_deleted),
+            pr_number: Style::default().add_modifier(Modifier::BOLD),
         }
     }
 }
@@ -262,9 +264,14 @@ fn stacked_branch_line(branch: &Branch, notch: char, style: &Styles) -> Line<'st
     Line::from(spans)
 }
 
-/// ` #31 ✓`: the number, then `✓`, `✗` or `…` when a check reports.
+/// ` #31 ✓: Fix it`: the number with its digits in bold, then `✓`, `✗`
+/// or `…` when a check reports, then the title when `but` gave one. The
+/// mark comes before the title, so a long title clips first.
 fn pr_badge(pr: &PullRequest, style: &Styles) -> Vec<Span<'static>> {
-    let mut spans = vec![Span::raw(format!(" #{}", pr.number))];
+    let mut spans = vec![
+        Span::raw(" #"),
+        Span::styled(pr.number.to_string(), style.pr_number),
+    ];
     if let Some(checks) = pr.checks {
         let (mark, color) = match checks {
             Checks::Passing => ("✓", style.passing),
@@ -273,6 +280,9 @@ fn pr_badge(pr: &PullRequest, style: &Styles) -> Vec<Span<'static>> {
         };
         spans.push(Span::raw(" "));
         spans.push(Span::styled(mark, color));
+    }
+    if let Some(title) = &pr.title {
+        spans.push(Span::raw(format!(": {title}")));
     }
     spans
 }
@@ -413,6 +423,8 @@ mod tests {
             let pr = PullRequest {
                 number: 31,
                 checks: Some(checks),
+                title: None,
+                url: None,
             };
             let lines = Tree::new(content_with(pr)).lines(NOW, &theme);
 
@@ -426,20 +438,46 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_narrow_sidebar_clips_the_badge_before_the_lane_name() {
-        let pr = PullRequest {
+    /// A passing pull request #31 titled `title`.
+    fn titled(title: &str) -> PullRequest {
+        PullRequest {
             number: 31,
             checks: Some(Checks::Passing),
+            title: Some(title.into()),
+            url: Some("https://github.com/o/r/pull/31".into()),
+        }
+    }
+
+    #[test]
+    fn a_titled_pull_request_shows_its_title_after_the_number_in_bold() {
+        let lines = Tree::new(content_with(titled("Fix it"))).lines(NOW, &Theme::default());
+
+        let row = &lines[0];
+        assert_eq!(row.to_string(), "┊╭┄ to [top-feature] #31 ✓: Fix it");
+        let bold: Vec<&str> = row
+            .spans
+            .iter()
+            .filter(|span| span.style.add_modifier.contains(Modifier::BOLD))
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(bold, ["to", "31"]);
+    }
+
+    #[test]
+    fn a_narrow_sidebar_clips_the_title_then_the_badge_before_the_lane_name() {
+        let lines = Tree::new(content_with(titled("Fix it"))).lines(NOW, &Theme::default());
+        let clipped = |width| {
+            let area = Rect::new(0, 0, width, 1);
+            let mut buffer = Buffer::empty(area);
+            Paragraph::new(vec![lines[0].clone()]).render(area, &mut buffer);
+            (0..width)
+                .map(|x| buffer[(x, 0)].symbol())
+                .collect::<String>()
         };
-        let lines = Tree::new(content_with(pr)).lines(NOW, &Theme::default());
-        let area = Rect::new(0, 0, 24, 1);
-        let mut buffer = Buffer::empty(area);
 
-        Paragraph::new(vec![lines[0].clone()]).render(area, &mut buffer);
-
-        let row: String = (0..area.width).map(|x| buffer[(x, 0)].symbol()).collect();
-        assert_eq!(row, "┊╭┄ to [top-feature] #31");
+        assert_eq!(clipped(30), "┊╭┄ to [top-feature] #31 ✓: Fi");
+        assert_eq!(clipped(24), "┊╭┄ to [top-feature] #31");
+        assert_eq!(clipped(20), "┊╭┄ to [top-feature]");
     }
 
     #[test]

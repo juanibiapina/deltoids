@@ -477,7 +477,7 @@ impl Panel for StatusPanel {
         let mut work = self.changes.background(active);
         if let Some(branches) = self.branches.as_mut() {
             let more = branches.background(active);
-            work.changed |= more.changed;
+            work.changed |= more.changed | branches.show_reviews();
             work.pending |= more.pending;
         }
         work

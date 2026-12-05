@@ -211,6 +211,16 @@ impl History {
         }
     }
 
+    /// Re-read the branches once the pull request titles arrive. `true`
+    /// when they did, so the lanes need a new frame.
+    pub(super) fn show_reviews(&mut self) -> bool {
+        let arrived = self.vcs.poll_reviews();
+        if arrived {
+            self.refresh();
+        }
+        arrived
+    }
+
     fn branch_count(&self) -> usize {
         self.tree.as_ref().map_or(0, Tree::len)
     }

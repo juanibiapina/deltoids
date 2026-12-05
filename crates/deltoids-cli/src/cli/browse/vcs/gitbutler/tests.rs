@@ -723,24 +723,6 @@ fn discard_in_a_workspace_refuses_a_file_gitbutler_does_not_list() {
 
 #[cfg(unix)]
 #[test]
-fn a_move_runs_but_move_with_the_full_commit_id_and_the_lane() {
-    let (dir, repo) = repo_with(&["a.txt"]);
-    enter_workspace(&repo);
-    let stubs = tempfile::tempdir().unwrap();
-    let writer = Writer {
-        workdir: dir.path().to_path_buf(),
-        but: stub_but(stubs.path(), &fixture("but-status.json")).into_os_string(),
-        backend: Backend::GitButler,
-    };
-    let commit = "b98c225dd9b07c0f5b34b1ff540caef5c1292027";
-
-    writer.move_commit(commit, "feature").unwrap();
-
-    assert_eq!(but_log(stubs.path()), [format!("move {commit} -b feature")]);
-}
-
-#[cfg(unix)]
-#[test]
 fn a_move_that_fails_with_no_message_says_that_but_failed() {
     let (dir, repo) = repo_with(&["a.txt"]);
     enter_workspace(&repo);

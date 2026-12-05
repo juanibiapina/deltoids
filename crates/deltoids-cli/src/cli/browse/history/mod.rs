@@ -607,7 +607,7 @@ impl History {
     /// Take the result of the land, when it came. A land closes the popup
     /// and reads the branches again. A failure shows in the popup.
     /// Returns whether a result came.
-    fn collect_land(&mut self) -> bool {
+    fn collect_job(&mut self) -> bool {
         let Some(result) = self.job.as_ref().and_then(Job::poll) else {
             return false;
         };
@@ -852,7 +852,7 @@ impl Panel for History {
     }
 
     fn background(&mut self, active: bool) -> BackgroundWork {
-        let landed = self.collect_land();
+        let landed = self.collect_job();
         let mut work = self
             .preview()
             .map_or_else(BackgroundWork::default, |preview| {

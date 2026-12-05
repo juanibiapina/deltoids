@@ -177,4 +177,11 @@ pub(crate) trait Mode {
     /// directory-only selection with no file underneath). Custom
     /// commands expand their `{{filename}}` against this.
     fn selected_path(&self) -> Option<PathBuf>;
+
+    /// A cheap state of the repository for the refresh timer, or `None`
+    /// for a static source. `scan_tree` asks for the working tree too,
+    /// because no watcher reports its edits.
+    fn change_state(&self, _scan_tree: bool) -> Option<u64> {
+        None
+    }
 }

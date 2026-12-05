@@ -25,6 +25,10 @@ struct Recorder {
     watch_failures: usize,
     reserve_actions: bool,
     refresh_requested: bool,
+    /// The state that `change_state` reports for the repository.
+    repo_state: Option<u64>,
+    /// The `scan_tree` argument of each `change_state` call.
+    scans: Vec<bool>,
 }
 
 struct RecordingMode {
@@ -122,6 +126,12 @@ impl Mode for RecordingMode {
 
     fn selected_path(&self) -> Option<PathBuf> {
         self.selected.clone()
+    }
+
+    fn change_state(&self, scan_tree: bool) -> Option<u64> {
+        let mut rec = self.rec.borrow_mut();
+        rec.scans.push(scan_tree);
+        rec.repo_state
     }
 }
 
@@ -644,5 +654,68 @@ fn watcher_failure_is_visible_and_installation_retries_without_scanning() {
     shell.drain_watchers(&mut mode);
     assert!(shell.watch_error.is_none());
     assert!(shell.armed);
+    assert_eq!(files.borrow().reloads, 0);
+}
+
+/// A shell with a running watcher on a repository that tracks `a.txt`,
+/// kept in the returned directory.
+fn watched_shell() -> (Shell, watch::ChangeWatcher, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let test_repo = crate::test_git::TestRepo::init(dir.path());
+    std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+    test_repo.stage_all();
+    test_repo.commit("first");
+    let repo = deltoids::git::Repo::discover_at(dir.path()).unwrap();
+    let watcher = watch::ChangeWatcher::start(&repo, None).unwrap().unwrap();
+    let mut shell = shell();
+    shell.armed = true;
+    shell.receiver = Some(watcher.receiver());
+    (shell, watcher, dir)
+}
+
+#[test]
+fn the_refresh_check_scans_the_tree_only_while_no_watcher_runs() {
+    let (mut mode, files) = one_mode();
+    shell().change_state(&mut mode);
+    let (mut watched, _watcher, _dir) = watched_shell();
+    watched.change_state(&mut mode);
+    assert_eq!(files.borrow().scans, vec![true, false]);
+}
+
+#[test]
+fn two_refresh_checks_of_a_quiet_repo_give_the_same_state() {
+    let (mut mode, files) = one_mode();
+    files.borrow_mut().repo_state = Some(7);
+    let (mut shell, _watcher, _dir) = watched_shell();
+    let first = shell.change_state(&mut mode);
+    assert_eq!(shell.change_state(&mut mode), first);
+    assert_eq!(files.borrow().reloads, 0);
+}
+
+#[test]
+fn a_watcher_error_taken_by_the_refresh_check_shows_on_screen() {
+    let (mut mode, _) = one_mode();
+    let (mut shell, watcher, _dir) = watched_shell();
+    shell.take_draw_budget();
+    drop(watcher);
+    shell.change_state(&mut mode);
+    assert!(shell.watch_error.is_some());
+    assert!(shell.needs_redraw());
+}
+
+#[test]
+fn a_watcher_event_queued_without_focus_changes_the_refresh_state_and_reloads_nothing() {
+    let (mut mode, files) = one_mode();
+    let (mut shell, _watcher, dir) = watched_shell();
+    shell.focused = Some(false);
+    for (name, text) in [("a.txt", "two\n"), ("new.txt", "new\n")] {
+        let before = shell.change_state(&mut mode);
+        std::fs::write(dir.path().join(name), text).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while shell.change_state(&mut mode) == before {
+            assert!(Instant::now() < deadline, "{name} was not seen");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
     assert_eq!(files.borrow().reloads, 0);
 }

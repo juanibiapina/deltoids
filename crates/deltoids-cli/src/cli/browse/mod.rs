@@ -63,6 +63,7 @@ mod mode;
 mod pane;
 mod panel;
 mod pull_request;
+mod refresh;
 mod scroll;
 mod settings;
 mod sidebar_width;
@@ -84,6 +85,7 @@ use files::FilesMode;
 use help::{HelpKey, HelpPopup};
 use mode::{AppCommand, CustomRun, DrawBudget, Mode, Viewport};
 use pull_request::PullRequestMode;
+use refresh::ChangeState;
 use sidebar_width::Preference;
 use terminal::TerminalSession;
 use theme_picker::{PickerAction, ThemePicker};
@@ -378,6 +380,8 @@ struct Shell {
     watch_error: Option<String>,
     watch_retry_at: Option<Instant>,
     watch_retry_delay: Duration,
+    /// The number of watcher batches that asked for a reload.
+    watch_changes: u64,
     reload_retry_at: Option<Instant>,
     refresh_now: bool,
     reload_error: Option<String>,
@@ -424,6 +428,7 @@ impl Shell {
             watch_error: None,
             watch_retry_at: None,
             watch_retry_delay: DEBOUNCE_DELAY,
+            watch_changes: 0,
             reload_retry_at: None,
             refresh_now: false,
             reload_error: None,
@@ -549,7 +554,22 @@ impl Shell {
         let paths: Vec<_> = batch.paths.into_iter().collect();
         if batch.rescan || (!paths.is_empty() && mode.should_reload(&paths)) {
             self.dirty_since.get_or_insert_with(Instant::now);
+            self.watch_changes += 1;
         }
+    }
+
+    /// Take the pending watcher batch, with focus or without, and read the
+    /// state that the refresh timer compares with its last tick. The tree
+    /// gets a full scan only while no watcher runs.
+    ///
+    /// The check reloads nothing. As in the loop, the drain can install a
+    /// failed watcher again, and a batch it takes marks the mode dirty for
+    /// the next reload.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the refresh timer calls it"))]
+    fn change_state(&mut self, mode: &mut impl Mode) -> ChangeState {
+        self.drain_watcher_visibly(mode);
+        let scan_tree = self.receiver.is_none();
+        ChangeState::new(self.watch_changes, mode.change_state(scan_tree))
     }
 
     /// The draw budget for the current frame: `Full` when input has

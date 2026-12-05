@@ -13,7 +13,9 @@ use deltoids::render_tui::rgb_to_color;
 use deltoids::{Theme, git};
 
 use super::branch_row;
-use crate::cli::browse::vcs::{Base, Branch, OverviewContent, Stack, StatusCommit};
+use crate::cli::browse::vcs::{
+    Base, Branch, Checks, OverviewContent, PullRequest, Stack, StatusCommit,
+};
 
 /// What a selection holds on to across refreshes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,6 +221,8 @@ struct Styles {
     branch: Style,
     commit_id: Style,
     muted: Style,
+    passing: Style,
+    failing: Style,
 }
 
 impl Styles {
@@ -229,6 +233,8 @@ impl Styles {
             branch: fg(theme.status_added),
             commit_id: fg(theme.status_typechange),
             muted: fg(theme.muted),
+            passing: fg(theme.status_added),
+            failing: fg(theme.status_deleted),
         }
     }
 }
@@ -250,7 +256,25 @@ fn stacked_branch_line(branch: &Branch, notch: char, style: &Styles) -> Line<'st
         spans.push(Span::raw(" "));
         spans.push(Span::styled("(no commits)", style.muted));
     }
+    if let Some(pr) = &branch.pr {
+        spans.extend(pr_badge(pr, style));
+    }
     Line::from(spans)
+}
+
+/// ` #31 ✓`: the number, then `✓`, `✗` or `…` when a check reports.
+fn pr_badge(pr: &PullRequest, style: &Styles) -> Vec<Span<'static>> {
+    let mut spans = vec![Span::raw(format!(" #{}", pr.number))];
+    if let Some(checks) = pr.checks {
+        let (mark, color) = match checks {
+            Checks::Passing => ("✓", style.passing),
+            Checks::Failing => ("✗", style.failing),
+            Checks::Pending => ("…", style.muted),
+        };
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(mark, color));
+    }
+    spans
 }
 
 /// `┴ 3917b63 (common base, origin/main) 2026-10-14 init`.
@@ -287,7 +311,10 @@ fn commit_line(commit: &StatusCommit, id_width: usize, style: &Styles) -> Line<'
 
 #[cfg(test)]
 mod tests {
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
     use ratatui::style::Color;
+    use ratatui::widgets::{Paragraph, Widget};
 
     use super::*;
     use crate::cli::browse::vcs::test_support::branch;
@@ -358,6 +385,73 @@ mod tests {
         let lines = Tree::new(content).lines(NOW, &Theme::default());
 
         assert!(!lines.iter().any(|line| line.to_string().contains("+0")));
+    }
+
+    /// [`content`] with `pr` on its lane `top-feature`.
+    fn content_with(pr: PullRequest) -> OverviewContent {
+        let mut content = content();
+        content.stacks[0].branches[0].pr = Some(pr);
+        content
+    }
+
+    #[test]
+    fn a_lane_with_a_pull_request_ends_with_its_number() {
+        let pr = PullRequest {
+            number: 31,
+            checks: None,
+        };
+
+        let lines = Tree::new(content_with(pr)).lines(NOW, &Theme::default());
+
+        assert_eq!(lines[0].to_string(), "┊╭┄ to [top-feature] #31");
+    }
+
+    #[test]
+    fn each_ci_state_ends_the_lane_with_its_mark_in_its_color() {
+        let theme = Theme {
+            status_added: (2, 2, 2),
+            status_deleted: (3, 3, 3),
+            muted: (5, 5, 5),
+            ..Theme::default()
+        };
+        let rgb = |(r, g, b)| Some(Color::Rgb(r, g, b));
+        let marks = [
+            (Checks::Passing, "✓", theme.status_added),
+            (Checks::Failing, "✗", theme.status_deleted),
+            (Checks::Pending, "…", theme.muted),
+        ];
+
+        for (checks, mark, color) in marks {
+            let pr = PullRequest {
+                number: 31,
+                checks: Some(checks),
+            };
+            let lines = Tree::new(content_with(pr)).lines(NOW, &theme);
+
+            let row = &lines[0];
+            assert_eq!(
+                row.to_string(),
+                format!("┊╭┄ to [top-feature] #31 {mark}"),
+                "{checks:?}"
+            );
+            assert_eq!(fg_of(row, mark), rgb(color), "{checks:?}");
+        }
+    }
+
+    #[test]
+    fn a_narrow_sidebar_clips_the_badge_before_the_lane_name() {
+        let pr = PullRequest {
+            number: 31,
+            checks: Some(Checks::Passing),
+        };
+        let lines = Tree::new(content_with(pr)).lines(NOW, &Theme::default());
+        let area = Rect::new(0, 0, 24, 1);
+        let mut buffer = Buffer::empty(area);
+
+        Paragraph::new(vec![lines[0].clone()]).render(area, &mut buffer);
+
+        let row: String = (0..area.width).map(|x| buffer[(x, 0)].symbol()).collect();
+        assert_eq!(row, "┊╭┄ to [top-feature] #31");
     }
 
     #[test]

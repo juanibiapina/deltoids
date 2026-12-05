@@ -418,6 +418,30 @@ fn the_branches_panel_lists_local_branches_checked_out_first() {
 }
 
 #[test]
+fn a_git_mode_branch_row_ends_with_the_branch_name() {
+    let dir = fixture();
+    let mut workspace = workspace(dir.path());
+    show(&mut workspace, '2');
+
+    let lines = panel_lines(&mut workspace, '2');
+    let row = |name: &str| {
+        lines
+            .iter()
+            .find(|l| l.contains(name) && !l.contains("add "))
+            .cloned()
+    };
+
+    assert!(
+        row("main").is_some_and(|r| r.ends_with(" * main")),
+        "{lines:#?}"
+    );
+    assert!(
+        row("feature").is_some_and(|r| r.ends_with("   feature")),
+        "{lines:#?}"
+    );
+}
+
+#[test]
 fn enter_lists_a_branch_commits_newest_first() {
     let dir = fixture();
     let mut workspace = workspace(dir.path());
@@ -1187,6 +1211,32 @@ fn a_gitbutler_workspace_panel_reads_like_but_status() {
         tail[..],
         "{}",
         bottom.join("\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lane_with_a_pull_request_shows_its_number_and_a_lane_without_looks_as_before() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = gitbutler_workspace(
+        dir.path(),
+        stubs.path(),
+        &but_fixture("but-status-review.json"),
+    );
+    show(&mut workspace, '2');
+
+    let lines = panel_lines(&mut workspace, '2');
+    let lanes: Vec<&String> = lines.iter().filter(|l| l.starts_with("┊╭┄")).collect();
+
+    assert_eq!(
+        lanes,
+        [
+            "┊╭┄ at [feat-tui-repo-config]",
+            "┊╭┄ fi [fix-tui-terminal-query] #31",
+        ],
+        "{}",
+        lines.join("\n")
     );
 }
 

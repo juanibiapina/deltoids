@@ -17,7 +17,7 @@
 //! take the cursor and focus.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Frame;
@@ -43,7 +43,9 @@ pub(super) struct Workspace {
     main_rect: Rect,
     /// The `but` program the branches run, when not the one on `PATH`.
     but: Option<OsString>,
-    /// Git or GitButler mode, for the working tree and the branches.
+    /// The `vcs` setting under `[tui]`. The repository that the build
+    /// finds runs in this mode, unless its own git config sets
+    /// `deltoids.tui.vcs`. The branches follow that repository.
     backend: Backend,
 }
 
@@ -53,7 +55,7 @@ impl Workspace {
     }
 
     fn with_but(files: FilesMode, but: Option<OsString>, backend: Backend) -> Self {
-        let branches = open_branches(&files, but.clone(), backend);
+        let branches = open_branches(&files, but.clone());
         Self {
             status: StatusPanel::new(files, branches),
             review: None,
@@ -79,9 +81,19 @@ impl Workspace {
         }
     }
 
+    /// Build the working tree and the branches of the repository enclosing `path`.
+    fn open_at(&mut self, path: &Path, theme: &Theme, diff_width: usize) {
+        self.adopt_files(FilesMode::discover_at(
+            path,
+            theme,
+            diff_width,
+            self.backend,
+        ));
+    }
+
     /// Replace the startup placeholder with the built working tree.
     fn adopt_files(&mut self, files: FilesMode) {
-        let branches = open_branches(&files, self.but.clone(), self.backend);
+        let branches = open_branches(&files, self.but.clone());
         self.status.replace(files, branches);
         self.focus(false);
     }
@@ -127,8 +139,10 @@ impl Workspace {
     }
 }
 
-/// The branches of the working tree's repository; `None` outside one.
-fn open_branches(files: &FilesMode, but: Option<OsString>, backend: Backend) -> Option<History> {
+/// The branches of the working tree's repository, in the mode of that
+/// repository; `None` outside one.
+fn open_branches(files: &FilesMode, but: Option<OsString>) -> Option<History> {
+    let backend = files.backend()?;
     let servers = files.servers();
     let marks = files.review_marks();
     files
@@ -160,7 +174,7 @@ impl Mode for Workspace {
     }
 
     fn build(&mut self, theme: &Theme, diff_width: usize) {
-        self.adopt_files(FilesMode::discover(theme, diff_width, self.backend));
+        self.open_at(Path::new("."), theme, diff_width);
     }
 
     fn draw(

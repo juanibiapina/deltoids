@@ -353,6 +353,137 @@ fn the_startup_placeholder_opens_on_the_changes_once_built() {
     assert!(left_text(&mut workspace).contains("feature"));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_repo_opens_in_the_configured_gitbutler_mode() {
+    let dir = fixture();
+    adopt(dir.path());
+    let stubs = tempfile::tempdir().unwrap();
+    let but = stub_but(stubs.path(), &but_fixture("but-status-stacks.json")).into_os_string();
+    let theme = Theme::default();
+    let mut workspace =
+        Workspace::with_but(FilesMode::empty(&theme, 60), Some(but), Backend::GitButler);
+
+    workspace.open_at(dir.path(), &theme, 60);
+
+    show(&mut workspace, '2');
+    let lines = panel_lines(&mut workspace, '2');
+    assert!(
+        lines.iter().any(|l| l.contains("(common base")),
+        "{lines:#?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_gitbutler_repo_opens_in_the_configured_git_mode() {
+    let dir = fixture();
+    adopt(dir.path());
+    let theme = Theme::default();
+    let mut workspace = Workspace::new(FilesMode::empty(&theme, 60), Backend::Git);
+
+    workspace.open_at(dir.path(), &theme, 60);
+
+    show(&mut workspace, '2');
+    let lines = panel_lines(&mut workspace, '2');
+    assert!(lines.iter().any(|l| l == "branches"), "{lines:#?}");
+    assert!(
+        !lines.iter().any(|l| l.contains("(common base")),
+        "{lines:#?}"
+    );
+}
+
+#[test]
+fn a_repo_key_opens_only_that_repo_in_gitbutler_mode() {
+    let keyed = fixture();
+    TestRepo::open(keyed.path()).git(&["config", "deltoids.tui.vcs", "gitbutler"]);
+    let plain = fixture();
+
+    assert_eq!(
+        opened_mode(keyed.path(), Backend::Git),
+        Some(Backend::GitButler)
+    );
+    assert_eq!(opened_mode(plain.path(), Backend::Git), Some(Backend::Git));
+}
+
+#[test]
+fn a_subdirectory_and_a_linked_worktree_read_the_repo_key() {
+    let dir = fixture();
+    let repo = TestRepo::open(dir.path());
+    repo.git(&["config", "deltoids.tui.vcs", "gitbutler"]);
+    let subdirectory = dir.path().join("nested");
+    fs::create_dir(&subdirectory).unwrap();
+    let linked = tempfile::tempdir().unwrap();
+    let worktree = linked.path().join("linked");
+    repo.git(&[
+        "worktree",
+        "add",
+        "-q",
+        worktree.to_str().unwrap(),
+        "feature",
+    ]);
+
+    assert_eq!(
+        opened_mode(&subdirectory, Backend::Git),
+        Some(Backend::GitButler)
+    );
+    assert_eq!(
+        opened_mode(&worktree, Backend::Git),
+        Some(Backend::GitButler)
+    );
+}
+
+#[test]
+fn a_global_git_config_key_leaves_the_global_mode() {
+    let dir = fixture();
+    let home = tempfile::tempdir().unwrap();
+    let global = home.path().join("gitconfig");
+    let global = global.to_str().unwrap();
+    TestRepo::open(dir.path()).run(
+        &["config", "--global", "deltoids.tui.vcs", "gitbutler"],
+        b"",
+        &[("GIT_CONFIG_GLOBAL", global)],
+    );
+    let module = module_path!().split_once("::").unwrap().1;
+
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            &format!("{module}::mode_under_the_global_git_config"),
+            "--exact",
+            "--ignored",
+        ])
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_CONFIG_COUNT")
+        .env("GIT_CONFIG_GLOBAL", global)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("DELTOIDS_TEST_REPO", dir.path())
+        .output()
+        .unwrap();
+
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(child.status.success(), "{stdout}");
+    assert!(stdout.contains("1 passed"), "{stdout}");
+}
+
+/// Half of [`a_global_git_config_key_leaves_the_global_mode`], which runs
+/// it with git's global config set to a file that holds the key.
+#[test]
+#[ignore = "a_global_git_config_key_leaves_the_global_mode runs it"]
+fn mode_under_the_global_git_config() {
+    let dir = std::env::var_os("DELTOIDS_TEST_REPO").unwrap();
+    assert_eq!(
+        opened_mode(Path::new(&dir), Backend::Git),
+        Some(Backend::Git)
+    );
+}
+
+/// The mode of the repository found at `path`, when `[tui]` sets
+/// `global`.
+fn opened_mode(path: &Path, global: Backend) -> Option<Backend> {
+    FilesMode::discover_at(path, &Theme::default(), 60, global).backend()
+}
+
 #[test]
 fn edits_reach_the_language_servers_while_the_terminal_is_unfocused() {
     use crate::lsp::fake;

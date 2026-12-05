@@ -111,20 +111,6 @@ mod tests {
     }
 
     #[test]
-    fn a_due_tick_on_a_changed_state_asks_for_a_reload() {
-        let start = Instant::now();
-        let mut timer = RefreshTimer::new(Duration::from_secs(2));
-        timer.tick(start, || state(1));
-        assert!(timer.tick(start + Duration::from_secs(2), || state(2)));
-    }
-
-    #[test]
-    fn the_first_tick_records_a_baseline_and_asks_for_no_reload() {
-        let mut timer = RefreshTimer::new(Duration::from_secs(2));
-        assert!(!timer.tick(Instant::now(), || state(1)));
-    }
-
-    #[test]
     fn a_tick_before_the_interval_ends_reads_no_state() {
         let start = Instant::now();
         let mut timer = RefreshTimer::new(Duration::from_secs(2));

@@ -461,6 +461,15 @@ pub(super) fn move_args<'a>(commit: &'a str, lane: &'a str) -> Vec<&'a str> {
     vec!["move", commit, "-b", lane]
 }
 
+/// The arguments of the `but move` that stacks the lane `branch` above
+/// the lane `base`, or with no `base` takes it out of its stack.
+pub(super) fn move_lane_args<'a>(branch: &'a str, base: Option<&'a str>) -> Vec<&'a str> {
+    match base {
+        Some(base) => vec!["move", branch, "--above", base],
+        None => vec!["move", branch, "--unstack"],
+    }
+}
+
 /// Move `commit` (a full commit id) to the top of `lane` with
 /// [`move_args`].
 pub(super) fn move_commit(
@@ -470,6 +479,37 @@ pub(super) fn move_commit(
     lane: &str,
 ) -> Result<(), String> {
     run_telling_all(program, workdir, &move_args(commit, lane), None).map(drop)
+}
+
+/// Move the lane `branch` with [`move_lane_args`]. `but` refuses what
+/// it cannot do, and its whole message is the error. A move that leaves
+/// a conflict still succeeds, and gives the `warning:` lines of `but`.
+pub(super) fn move_lane(
+    program: &OsStr,
+    workdir: &Path,
+    branch: &str,
+    base: Option<&str>,
+) -> Result<Option<String>, String> {
+    let output = spawn(program, workdir, &move_lane_args(branch, base), None)?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        return Err(whole_failure(
+            &String::from_utf8_lossy(&output.stdout),
+            &stderr,
+        ));
+    }
+    Ok(warnings(&stderr))
+}
+
+/// The `warning:` lines of `stderr`, one line each, or `None` when it
+/// has none.
+fn warnings(stderr: &str) -> Option<String> {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("warning:"))
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// Land `branch` on the target with [`merge_args`]. `but` refuses what

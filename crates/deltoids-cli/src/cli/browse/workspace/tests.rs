@@ -1768,7 +1768,7 @@ fn m_on_a_lane_shows_the_command_that_lands_it_and_the_remote_it_pushes_to() {
 
     assert!(workspace.captures_text_input());
     let popup = right_text(&mut workspace);
-    assert!(popup.contains("Land feature"), "{popup}");
+    assert!(popup.contains("Land or move feature"), "{popup}");
     assert!(popup.contains("but merge feature --yes"), "{popup}");
     assert!(!popup.contains("--whole-stack"), "{popup}");
     assert!(popup.contains(&format!("pushes to {REMOTE}")), "{popup}");
@@ -2066,6 +2066,213 @@ fn m_is_reserved_only_on_an_applied_lane_or_its_commits_in_the_side_list() {
     click(&mut workspace, 5, row);
     focus_main(&mut workspace);
     assert!(!workspace.reserves_key(KeyCode::Char('m')));
+}
+
+/// The `but merge` and `but move` rows of the open popup, in order.
+#[cfg(unix)]
+fn popup_commands(workspace: &mut Workspace) -> Vec<String> {
+    right_text(workspace)
+        .lines()
+        .filter_map(|line| {
+            let inside = line.split_once('│')?.1.rsplit_once('│')?.0;
+            let row = words(inside);
+            let command = row.starts_with("but merge") || row.starts_with("but move");
+            command.then_some(row)
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn m_on_a_lane_offers_to_stack_it_on_each_other_lane_and_to_unstack_it_when_stacked() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+
+    press_m_on(&mut workspace, "[upper]");
+    assert_eq!(
+        popup_commands(&mut workspace),
+        [
+            "but merge upper --yes",
+            "but merge upper --yes --whole-stack",
+            "but move upper --above feature",
+            "but move upper --above empty",
+            "but move upper --unstack",
+        ]
+    );
+
+    press(&mut workspace, &[KeyCode::Esc]);
+    press_m_on(&mut workspace, "[empty]");
+    assert_eq!(
+        popup_commands(&mut workspace),
+        [
+            "but merge empty --yes",
+            "but move empty --above upper",
+            "but move empty --above feature",
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lane_alone_in_the_workspace_offers_no_move() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+
+    press_m_on(&mut workspace, "[feature]");
+
+    assert_eq!(popup_commands(&mut workspace), ["but merge feature --yes"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn esc_or_enter_on_cancel_closes_the_lane_popup_and_moves_nothing() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+
+    for keys in [&[KeyCode::Esc][..], &[KeyCode::Enter]] {
+        press_m_on(&mut workspace, "[upper]");
+        press(&mut workspace, keys);
+        right_text(&mut workspace);
+        assert!(!workspace.captures_text_input(), "{keys:?}");
+    }
+
+    assert_eq!(moves(stubs.path()), Vec::<String>::new());
+    assert_eq!(merges(stubs.path()), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_on_a_stack_choice_moves_the_lane_above_the_other_and_reads_the_workspace_again() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    press_m_on(&mut workspace, "[upper]");
+    // What `but status` shows after the move.
+    write_status(dir.path(), &[]);
+    TestRepo::open(dir.path()).git(&["branch", "moved"]);
+
+    press(
+        &mut workspace,
+        &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Enter],
+    );
+
+    let branches = left_text(&mut workspace);
+    assert_eq!(moves(stubs.path()), ["move upper --above feature"]);
+    assert!(!workspace.captures_text_input());
+    assert!(!branches.contains("[upper]"), "{branches}");
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_on_the_unstack_choice_takes_the_lane_out_of_its_stack() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    press_m_on(&mut workspace, "[upper]");
+
+    press(&mut workspace, &[KeyCode::Down; 5]);
+    press(&mut workspace, &[KeyCode::Enter]);
+    right_text(&mut workspace);
+
+    assert_eq!(moves(stubs.path()), ["move upper --unstack"]);
+    assert!(!workspace.captures_text_input());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_refused_lane_move_keeps_the_popup_open_with_every_line_of_the_error() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let error = "Error: Cannot stack upper on empty\n\nHint: Unstack it first\n";
+    fs::write(stubs.path().join("move-error"), error).unwrap();
+    press_m_on(&mut workspace, "[upper]");
+
+    press(&mut workspace, &[KeyCode::Down; 4]);
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let popup = words(&right_text(&mut workspace));
+    assert_eq!(moves(stubs.path()), ["move upper --above empty"]);
+    assert!(workspace.captures_text_input());
+    assert!(
+        popup.contains("Error: Cannot stack upper on empty Hint: Unstack it first"),
+        "{popup}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lane_move_that_leaves_a_conflict_shows_the_warning_of_but_after_the_refresh() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let warning = "warning: this operation left 1 commit(s) conflicted: 1c3cfab.";
+    let stderr = format!("Moved upper\n{warning}\n");
+    fs::write(stubs.path().join("move-warning"), stderr).unwrap();
+    press_m_on(&mut workspace, "[upper]");
+    // What `but status` shows after the move: `upper` on its own.
+    let repo = TestRepo::open(dir.path());
+    let upper = status_branch(
+        "up",
+        "upper",
+        &[
+            ("u2", &repo.rev("upper"), "finish upper"),
+            ("u1", &repo.rev("upper~1"), "draft upper"),
+        ],
+    );
+    let lower = status_branch(
+        "fe",
+        "feature",
+        &[("f1", &repo.rev("feature"), "add feature")],
+    );
+    write_status(dir.path(), &[&[upper], &[lower]]);
+    repo.git(&["branch", "moved"]);
+
+    press(&mut workspace, &[KeyCode::Down; 5]);
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let popup = words(&right_text(&mut workspace));
+    assert_eq!(moves(stubs.path()), ["move upper --unstack"]);
+    assert!(workspace.captures_text_input());
+    assert!(popup.contains(warning), "{popup}");
+    assert!(!popup.contains("Moved upper"), "{popup}");
+    assert_eq!(
+        popup_commands(&mut workspace),
+        ["but merge upper --yes", "but move upper --above feature"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_warning_of_a_lane_move_shows_even_when_the_lane_is_gone_after_the_refresh() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let warning = "warning: this operation left 1 commit(s) conflicted: 1c3cfab.";
+    fs::write(stubs.path().join("move-warning"), warning).unwrap();
+    press_m_on(&mut workspace, "[upper]");
+    // What `but status` shows after the move: no lane.
+    write_status(dir.path(), &[]);
+    TestRepo::open(dir.path()).git(&["branch", "moved"]);
+
+    press(&mut workspace, &[KeyCode::Down; 5]);
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let popup = words(&right_text(&mut workspace));
+    assert_eq!(moves(stubs.path()), ["move upper --unstack"]);
+    assert!(workspace.captures_text_input());
+    assert!(popup.contains(warning), "{popup}");
 }
 
 /// The push remote in the rename tests: a fork, not the remote of the

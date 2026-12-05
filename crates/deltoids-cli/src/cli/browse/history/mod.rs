@@ -18,12 +18,13 @@
 //! does what `Enter` does on it. `r` on a commit opens
 //! [`reword::RewordPopup`] over the main view to edit its message. In
 //! GitButler mode, `r` on an applied lane opens the same popup to rename
-//! the lane. `m` on an applied lane opens [`land::LandPopup`],
-//! which runs `but merge` once the user confirms. `m` on a commit of an
-//! applied lane opens [`move_commit::MovePopup`], which lists the other
-//! applied lanes. Once the user confirms, it runs `but move <commit>
-//! -b <lane>`. The commit goes on top of that lane. `m` does nothing
-//! on a branch outside the applied stacks, or in Git mode.
+//! the lane. `m` on an applied lane opens [`land::LandPopup`]. Once the
+//! user confirms, it runs `but merge` on the lane, or `but move` to stack
+//! the lane above another lane or take it out of its stack. `m` on a
+//! commit of an applied lane opens [`move_commit::MovePopup`], which
+//! lists the other applied lanes. Once the user confirms, it runs `but
+//! move <commit> -b <lane>`. The commit goes on top of that lane. `m`
+//! does nothing on a branch outside the applied stacks, or in Git mode.
 //!
 //! The lists are a snapshot; [`History::refresh`] re-reads them and keeps
 //! each selection on the same branch or commit.
@@ -61,7 +62,7 @@ mod tree;
 
 use cursor::Cursor;
 use job::Job;
-use land::{LandKey, LandPopup};
+use land::{LandKey, LandPopup, LaneAction};
 use log_view::LogView;
 use move_commit::{MoveKey, MovePopup};
 use reword::{RewordKey, RewordPopup};
@@ -570,7 +571,8 @@ impl History {
         }
     }
 
-    /// `m`: open the land popup on the selected applied lane. On a commit
+    /// `m`: open the land popup on the selected applied lane, which also
+    /// offers to stack it above each other applied lane. On a commit
     /// of an applied lane, open the move popup, which lists the other
     /// applied lanes. Nothing on a branch outside the applied stacks.
     fn open_lane_action(&mut self) {
@@ -592,7 +594,7 @@ impl History {
         }
         let name = branch.name.clone();
         let target = self.vcs.land_target();
-        self.land = Some(LandPopup::open(&name, stack_size > 1, target));
+        self.land = Some(LandPopup::open(&name, stack_size > 1, lanes, target));
     }
 
     /// The applied lane of the selected row on the branches screen, with
@@ -618,10 +620,13 @@ impl History {
         match popup.handle_key(key) {
             LandKey::Stay => {}
             LandKey::Close => self.land = None,
-            LandKey::Run {
-                branch,
-                whole_stack,
-            } => self.start_job(move |writer| writer.land(&branch, whole_stack).map(|()| None)),
+            LandKey::Run { branch, action } => self.start_job(move |writer| match action {
+                LaneAction::Land { whole_stack } => {
+                    writer.land(&branch, whole_stack).map(|()| None)
+                }
+                LaneAction::StackAbove(base) => writer.move_lane(&branch, Some(&base)),
+                LaneAction::Unstack => writer.move_lane(&branch, None),
+            }),
         }
         AppCommand::Continue
     }
@@ -654,18 +659,22 @@ impl History {
     }
 
     /// Take the result of the land or the move, when it came. Success
-    /// closes the popup and reads the branches again. A failure shows in
-    /// the popup. Returns whether a result came.
+    /// closes the popup and reads the branches again. A warning then
+    /// shows in the popup of the lane, opened again on the new branches.
+    /// A failure shows in the popup. Returns whether a result came.
     fn collect_job(&mut self) -> bool {
         let Some(result) = self.job.as_ref().and_then(Job::poll) else {
             return false;
         };
         self.job = None;
         match result {
-            Ok(_) => {
-                self.land = None;
+            Ok(warning) => {
+                let ran = self.land.take();
                 self.move_popup = None;
                 self.refresh();
+                if let Some(warning) = warning {
+                    self.show_warning(warning, ran);
+                }
             }
             Err(error) => {
                 if let Some(popup) = self.land.as_mut() {
@@ -676,6 +685,21 @@ impl History {
             }
         }
         true
+    }
+
+    /// Open the popup of the selected lane again, on the branches as
+    /// read now, and show `warning` in it. When the selection is no
+    /// longer a lane, `ran`, the popup that ran the move, shows it.
+    fn show_warning(&mut self, warning: String, ran: Option<LandPopup>) {
+        if self.tree_commit().is_none() {
+            self.open_lane_action();
+        }
+        if self.land.is_none() {
+            self.land = ran;
+        }
+        if let Some(popup) = self.land.as_mut() {
+            popup.warn(warning);
+        }
     }
 
     /// A key for the open reword popup. A save re-reads the branches at

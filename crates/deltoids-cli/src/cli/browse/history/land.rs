@@ -1,5 +1,7 @@
 //! The land popup: `m` on a GitButler lane shows the `but merge`
-//! command that lands it, and where the land goes.
+//! commands that land it, and where the land goes. It also shows the
+//! `but move` commands that stack the lane above another lane, or take
+//! it out of its stack.
 
 use crossterm::event::KeyCode;
 use ratatui::Frame;
@@ -12,10 +14,20 @@ use super::choice::{ChoiceKey, ChoicePopup};
 
 pub(super) struct LandPopup {
     branch: String,
-    /// The commands under "Cancel", by whether each lands the whole
-    /// stack.
-    whole_stack: Vec<bool>,
+    /// The actions under "Cancel".
+    actions: Vec<LaneAction>,
     choice: ChoicePopup,
+}
+
+/// What a choice of the popup does to the lane.
+#[derive(Clone)]
+pub(super) enum LaneAction {
+    /// Land it, alone or with its whole stack.
+    Land { whole_stack: bool },
+    /// Stack it above this other lane.
+    StackAbove(String),
+    /// Take it out of its stack.
+    Unstack,
 }
 
 /// What a key did to the popup.
@@ -24,28 +36,38 @@ pub(super) enum LandKey {
     Stay,
     /// Close it and run nothing.
     Close,
-    /// Run the land of `branch`, alone or with its whole stack.
-    Run { branch: String, whole_stack: bool },
+    /// Run `action` on `branch`.
+    Run { branch: String, action: LaneAction },
 }
 
 impl LandPopup {
     /// The popup for `branch`, with "Cancel" selected. A lane that
-    /// shares its stack can also land the whole stack. `target` is
-    /// where the land goes, read when the popup opens.
-    pub(super) fn open(branch: &str, stacked: bool, target: Result<LandTarget, String>) -> Self {
-        let whole_stack = if stacked {
-            vec![false, true]
-        } else {
-            vec![false]
-        };
-        let commands = whole_stack
+    /// shares its stack can also land the whole stack, or leave the
+    /// stack. Each lane of `others` gives a choice to stack `branch`
+    /// above it. `target` is where the land goes, read when the popup
+    /// opens.
+    pub(super) fn open(
+        branch: &str,
+        stacked: bool,
+        others: Vec<String>,
+        target: Result<LandTarget, String>,
+    ) -> Self {
+        let mut actions = vec![LaneAction::Land { whole_stack: false }];
+        if stacked {
+            actions.push(LaneAction::Land { whole_stack: true });
+        }
+        actions.extend(others.into_iter().map(LaneAction::StackAbove));
+        if stacked {
+            actions.push(LaneAction::Unstack);
+        }
+        let commands = actions
             .iter()
-            .map(|&whole_stack| Vcs::land_command(branch, whole_stack))
+            .map(|action| action.command(branch))
             .collect();
-        let title = format!("Land {branch}");
+        let title = format!("Land or move {branch}");
         Self {
             branch: branch.to_string(),
-            whole_stack,
+            actions,
             choice: ChoicePopup::new(title, where_it_lands(&target), commands),
         }
     }
@@ -58,19 +80,35 @@ impl LandPopup {
             ChoiceKey::Close => LandKey::Close,
             ChoiceKey::Choose(index) => LandKey::Run {
                 branch: self.branch.clone(),
-                whole_stack: self.whole_stack[index],
+                action: self.actions[index].clone(),
             },
         }
     }
 
-    /// Show why the land failed. The popup stays open.
+    /// Show why the land or the move failed. The popup stays open.
     pub(super) fn fail(&mut self, error: String) {
         self.choice.fail(error);
+    }
+
+    /// Show a warning of a move that ran. The popup stays open.
+    pub(super) fn warn(&mut self, warning: String) {
+        self.choice.fail(warning);
     }
 
     /// Draw the popup centered over `area`.
     pub(super) fn draw(&self, frame: &mut Frame<'_>, area: Rect, theme: &Theme) {
         self.choice.draw(frame, area, theme);
+    }
+}
+
+impl LaneAction {
+    /// The command that does this action to `branch`, as a user types it.
+    fn command(&self, branch: &str) -> String {
+        match self {
+            Self::Land { whole_stack } => Vcs::land_command(branch, *whole_stack),
+            Self::StackAbove(base) => Vcs::move_lane_command(branch, Some(base)),
+            Self::Unstack => Vcs::move_lane_command(branch, None),
+        }
     }
 }
 

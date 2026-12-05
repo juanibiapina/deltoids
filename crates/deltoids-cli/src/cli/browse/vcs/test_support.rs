@@ -106,9 +106,11 @@ pub(in crate::cli::browse) fn but_log(dir: &Path) -> Vec<String> {
 /// `config target` with a target on `origin/main`. Its remote is
 /// `remote_url`, or none for a local target. A `merge` fails with the
 /// text of `merge-error` in `dir` on stderr when that file exists, and a
-/// `move` with the text of `move-error`. Each other command goes to the
-/// stand-in, so a `merge` or a `move` logs its arguments and exits 0
-/// with no output, as `but --json` does on success.
+/// `move` with the text of `move-error`. A `move` that succeeds writes
+/// the text of `move-warning` on stderr when that file exists. Each
+/// other command goes to the stand-in, which logs its arguments and
+/// exits 0 with no output. So does a `move` with no `move-warning`
+/// file, as `but --json` does on success.
 #[cfg(unix)]
 pub(in crate::cli::browse) fn stub_land(dir: &Path, remote_url: Option<&str>) {
     use std::os::unix::fs::PermissionsExt;
@@ -125,11 +127,12 @@ pub(in crate::cli::browse) fn stub_land(dir: &Path, remote_url: Option<&str>) {
     fs::write(
         &script,
         format!(
-            "#!/bin/sh\ncase \"$4\" in\n  config)\n    shift 3\n    echo \"$*\" >> '{log}'\n    cat '{target}' ;;\n  merge)\n    [ -f '{error}' ] || exec '{inner}' \"$@\"\n    shift 3\n    echo \"$*\" >> '{log}'\n    cat '{error}' >&2\n    exit 1 ;;\n  move)\n    [ -f '{move_error}' ] || exec '{inner}' \"$@\"\n    shift 3\n    echo \"$*\" >> '{log}'\n    cat '{move_error}' >&2\n    exit 1 ;;\n  *) exec '{inner}' \"$@\" ;;\nesac\n",
+            "#!/bin/sh\ncase \"$4\" in\n  config)\n    shift 3\n    echo \"$*\" >> '{log}'\n    cat '{target}' ;;\n  merge)\n    [ -f '{error}' ] || exec '{inner}' \"$@\"\n    shift 3\n    echo \"$*\" >> '{log}'\n    cat '{error}' >&2\n    exit 1 ;;\n  move)\n    [ -f '{move_error}' ] || {{ [ -f '{move_warning}' ] && cat '{move_warning}' >&2; exec '{inner}' \"$@\"; }}\n    shift 3\n    echo \"$*\" >> '{log}'\n    cat '{move_error}' >&2\n    exit 1 ;;\n  *) exec '{inner}' \"$@\" ;;\nesac\n",
             log = dir.join("but.log").display(),
             target = target.display(),
             error = dir.join("merge-error").display(),
             move_error = dir.join("move-error").display(),
+            move_warning = dir.join("move-warning").display(),
             inner = inner.display(),
         ),
     )

@@ -582,6 +582,13 @@ impl Vcs {
         format!("{} {}", gitbutler::BUT, args.join(" "))
     }
 
+    /// The command that stacks the lane `branch` above the lane `base`,
+    /// or with no `base` takes it out of its stack, as a user types it.
+    pub(in crate::cli::browse) fn move_lane_command(branch: &str, base: Option<&str>) -> String {
+        let args = gitbutler::move_lane_args(branch, base);
+        format!("{} {}", gitbutler::BUT, args.join(" "))
+    }
+
     /// The command that lands `branch`, as a user types it.
     pub(in crate::cli::browse) fn land_command(branch: &str, whole_stack: bool) -> String {
         let args = gitbutler::merge_args(branch, whole_stack);
@@ -856,6 +863,21 @@ impl Writer {
         match self.backend {
             Backend::Git => Err("Only GitButler moves commits between lanes".into()),
             Backend::GitButler => gitbutler::move_commit(&self.but, &self.workdir, commit, lane),
+        }
+    }
+
+    /// Stack the GitButler lane `branch` above the lane `base`, or with
+    /// no `base` take it out of its stack. A move that ran can give a
+    /// warning of `but`, such as a conflict it left. Git mode has no
+    /// lanes.
+    pub(in crate::cli::browse) fn move_lane(
+        &self,
+        branch: &str,
+        base: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        match self.backend {
+            Backend::Git => Err("Only GitButler moves lanes".into()),
+            Backend::GitButler => gitbutler::move_lane(&self.but, &self.workdir, branch, base),
         }
     }
 }

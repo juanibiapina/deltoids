@@ -577,16 +577,16 @@ impl History {
         let Some((branch, stack_size)) = self.selected_lane() else {
             return;
         };
+        let lanes = self.tree.as_ref().map_or_else(
+            |_| Vec::new(),
+            |tree| {
+                tree.applied_lanes()
+                    .filter(|lane| *lane != branch.name)
+                    .map(str::to_string)
+                    .collect()
+            },
+        );
         if let Some(commit) = self.tree_commit() {
-            let lanes = self.tree.as_ref().map_or_else(
-                |_| Vec::new(),
-                |tree| {
-                    tree.applied_lanes()
-                        .filter(|lane| *lane != branch.name)
-                        .map(str::to_string)
-                        .collect()
-                },
-            );
             self.move_popup = Some(MovePopup::open(commit, lanes));
             return;
         }

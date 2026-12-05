@@ -517,17 +517,7 @@ pub(super) fn remove_lane(
     tip: Option<&str>,
 ) -> Result<Option<String>, String> {
     let status: Status = parse(&run(program, workdir, &["status"])?)?;
-    let lane = status
-        .stacks
-        .iter()
-        .flat_map(|stack| &stack.branches)
-        .find(|lane| lane.name == branch)
-        .ok_or_else(|| format!("but status no longer lists the lane {branch}. Nothing ran."))?;
-    if lane.commits.first().map(|commit| commit.commit_id.as_str()) != tip {
-        return Err(format!(
-            "The lane {branch} changed since the popup opened. Nothing ran. Press d again."
-        ));
-    }
+    unchanged_lane(&status, branch, tip)?;
     run_with_warnings(program, workdir, &removal_args(removal, branch))
 }
 
@@ -555,6 +545,24 @@ pub(super) fn remove_commit(
         ));
     }
     run_with_warnings(program, workdir, &removal_args(removal, commit))
+}
+
+/// Check that `status` lists the lane `branch` with `tip` as its newest
+/// commit, or with no commit when `tip` is `None`. Else the error says
+/// that nothing ran.
+fn unchanged_lane(status: &Status, branch: &str, tip: Option<&str>) -> Result<(), String> {
+    let lane = status
+        .stacks
+        .iter()
+        .flat_map(|stack| &stack.branches)
+        .find(|lane| lane.name == branch)
+        .ok_or_else(|| format!("but status no longer lists the lane {branch}. Nothing ran."))?;
+    if lane.commits.first().map(|commit| commit.commit_id.as_str()) != tip {
+        return Err(format!(
+            "The lane {branch} changed since the popup opened. Nothing ran. Press d again."
+        ));
+    }
+    Ok(())
 }
 
 /// Run `but -C <workdir> --json <args>`. A failed exit gives the whole

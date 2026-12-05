@@ -2071,12 +2071,19 @@ fn m_is_reserved_only_on_an_applied_lane_or_its_commits_in_the_side_list() {
 /// The `but merge` and `but move` rows of the open popup, in order.
 #[cfg(unix)]
 fn popup_commands(workspace: &mut Workspace) -> Vec<String> {
+    popup_rows(workspace, &["but merge", "but move"])
+}
+
+/// The rows of the open popup that start with one of `starts`, in
+/// order.
+#[cfg(unix)]
+fn popup_rows(workspace: &mut Workspace, starts: &[&str]) -> Vec<String> {
     right_text(workspace)
         .lines()
         .filter_map(|line| {
             let inside = line.split_once('│')?.1.rsplit_once('│')?.0;
             let row = words(inside);
-            let command = row.starts_with("but merge") || row.starts_with("but move");
+            let command = starts.iter().any(|start| row.starts_with(start));
             command.then_some(row)
         })
         .collect()

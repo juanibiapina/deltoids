@@ -551,18 +551,24 @@ pub(super) fn remove_commit(
 /// commit, or with no commit when `tip` is `None`. Else the error says
 /// that nothing ran.
 fn unchanged_lane(status: &Status, branch: &str, tip: Option<&str>) -> Result<(), String> {
-    let lane = status
-        .stacks
-        .iter()
-        .flat_map(|stack| &stack.branches)
-        .find(|lane| lane.name == branch)
-        .ok_or_else(|| format!("but status no longer lists the lane {branch}. Nothing ran."))?;
+    let lane = listed_lane(status, branch)?;
     if lane.commits.first().map(|commit| commit.commit_id.as_str()) != tip {
         return Err(format!(
             "The lane {branch} changed since the popup opened. Nothing ran. Press d again."
         ));
     }
     Ok(())
+}
+
+/// The lane `branch` as `status` lists it. Else the error says that
+/// nothing ran.
+fn listed_lane<'a>(status: &'a Status, branch: &str) -> Result<&'a StatusBranch, String> {
+    status
+        .stacks
+        .iter()
+        .flat_map(|stack| &stack.branches)
+        .find(|lane| lane.name == branch)
+        .ok_or_else(|| format!("but status no longer lists the lane {branch}. Nothing ran."))
 }
 
 /// Run `but -C <workdir> --json <args>`. A failed exit gives the whole

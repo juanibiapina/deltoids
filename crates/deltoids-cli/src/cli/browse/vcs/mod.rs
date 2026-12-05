@@ -521,6 +521,49 @@ impl Vcs {
         }
     }
 
+    /// Rename the GitButler lane `branch` to `name` with `but reword`.
+    /// It refuses a name that a local branch has, or a branch on the push
+    /// remote: `but` accepts that name, and a plain `but push` of the
+    /// lane then overwrites the remote branch. Git mode has no lanes.
+    pub(in crate::cli::browse) fn rename_lane(
+        &self,
+        branch: &str,
+        name: &str,
+    ) -> Result<(), String> {
+        let workdir = match self.backend() {
+            Backend::Git => return Err("Only GitButler renames lanes".into()),
+            Backend::GitButler => self
+                .repo
+                .workdir()
+                .ok_or("GitButler needs a working tree to rename")?,
+        };
+        if self.has_ref(&format!("refs/heads/{name}")) {
+            return Err(format!("The branch {name} exists. Pick another name."));
+        }
+        let remote = gitbutler::push_remote(&self.but, workdir)?;
+        if self.has_ref(&format!("refs/remotes/{remote}/{name}")) {
+            return Err(format!(
+                "The remote branch {remote}/{name} exists. A push of this lane would overwrite it. Pick another name."
+            ));
+        }
+        gitbutler::rename(&self.but, workdir, branch, name)
+    }
+
+    /// Whether the GitButler lane `branch` was pushed, its pull request,
+    /// and the push remote: what a rename leaves on the remote.
+    pub(in crate::cli::browse) fn lane_push(&self, branch: &str) -> Result<LanePush, String> {
+        let workdir = self
+            .repo
+            .workdir()
+            .ok_or("GitButler needs a working tree to rename")?;
+        gitbutler::lane_push(&self.but, workdir, branch)
+    }
+
+    /// Whether the full ref `name` points to a commit.
+    fn has_ref(&self, name: &str) -> bool {
+        self.repo.commits(name, 1).is_ok()
+    }
+
     /// Where a land of a lane goes, as `but config target` reports it.
     /// Read at each call, because `but` can set the remote of the target
     /// at any time.
@@ -680,6 +723,18 @@ pub(in crate::cli::browse) struct LandTarget {
     /// The URL of the remote that a land pushes to. `None` when a land
     /// stays local.
     pub(in crate::cli::browse) remote: Option<String>,
+}
+
+/// What a rename of a GitButler lane leaves on its push remote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::cli::browse) struct LanePush {
+    /// The remote that `but push` pushes the lane to, such as `origin`.
+    pub(in crate::cli::browse) remote: String,
+    /// Whether the lane was pushed. Its remote branch then keeps the old
+    /// name.
+    pub(in crate::cli::browse) pushed: bool,
+    /// The pull request of the lane, such as `#31`.
+    pub(in crate::cli::browse) pr: Option<String>,
 }
 
 /// Stage, discard and land on one working tree, in the mode of the [`Vcs`]

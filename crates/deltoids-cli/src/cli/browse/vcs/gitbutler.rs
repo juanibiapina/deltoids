@@ -432,6 +432,19 @@ pub(super) fn reword(
     .map(drop)
 }
 
+/// Rename the lane `branch` to `name`, read by `but` from stdin, as
+/// [`reword`] does for a message. A failure gives the whole message of
+/// `but`.
+pub(super) fn rename(
+    program: &OsStr,
+    workdir: &Path,
+    branch: &str,
+    name: &str,
+) -> Result<(), String> {
+    let args = ["reword", branch, "-F", "-"];
+    run_telling_all(program, workdir, &args, Some(name)).map(drop)
+}
+
 /// The arguments of the `but merge` that lands `branch` on the target,
 /// with the lanes under it when `whole_stack`. `--yes` because the user
 /// confirmed it: without a terminal, `but` refuses a land that pushes.
@@ -483,6 +496,62 @@ pub(super) fn target(program: &OsStr, workdir: &Path) -> Result<super::LandTarge
     Ok(super::LandTarget {
         branch: target.branch,
         remote: target.remote_url,
+    })
+}
+
+/// The remote that `but push` pushes the lanes to, from
+/// `but config push-remote`.
+pub(super) fn push_remote(program: &OsStr, workdir: &Path) -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct PushRemote {
+        push_remote: String,
+    }
+    let remote: PushRemote = parse(&run(program, workdir, &["config", "push-remote"])?)?;
+    Ok(remote.push_remote)
+}
+
+/// Whether `but status` reports the lane `branch` as pushed, and its
+/// pull request, with the push remote.
+pub(super) fn lane_push(
+    program: &OsStr,
+    workdir: &Path,
+    branch: &str,
+) -> Result<super::LanePush, String> {
+    #[derive(Deserialize)]
+    struct Status {
+        #[serde(default)]
+        stacks: Vec<Stack>,
+    }
+    #[derive(Deserialize)]
+    struct Stack {
+        #[serde(default)]
+        branches: Vec<Lane>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Lane {
+        name: String,
+        #[serde(default)]
+        branch_status: String,
+        /// Such as `(#31)`. Any JSON value, so another shape loses only
+        /// the pull request.
+        #[serde(default)]
+        review_id: serde_json::Value,
+    }
+    let status: Status = parse(&run(program, workdir, &["status"])?)?;
+    let lane = status
+        .stacks
+        .into_iter()
+        .flat_map(|stack| stack.branches)
+        .find(|lane| lane.name == branch)
+        .ok_or_else(|| format!("but status does not list {branch}"))?;
+    Ok(super::LanePush {
+        remote: push_remote(program, workdir)?,
+        pushed: lane.branch_status != "completelyUnpushed",
+        pr: lane
+            .review_id
+            .as_str()
+            .map(|id| id.trim_matches(['(', ')']).to_string()),
     })
 }
 

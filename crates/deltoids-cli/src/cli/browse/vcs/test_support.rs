@@ -136,3 +136,27 @@ pub(in crate::cli::browse) fn stub_land(dir: &Path, remote_url: Option<&str>) {
     .unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 }
+
+/// Wrap the [`stub_but`] stand-in in `dir` so that it answers
+/// `config push-remote` with `remote`. A `reword` fails with the text
+/// of `rename-error` in `dir` on stderr when that file exists. Each
+/// other command goes to the stand-in, so a `reword` logs its arguments
+/// and saves its stdin.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn stub_rename(dir: &Path, remote: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("but");
+    let inner = dir.join("but-before-rename");
+    fs::rename(&script, &inner).unwrap();
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncase \"$4\" in\n  config)\n    shift 3\n    echo \"$*\" >> '{log}'\n    echo '{{\"push_remote\":\"{remote}\",\"explicit\":false}}' ;;\n  reword)\n    [ -f '{error}' ] || exec '{inner}' \"$@\"\n    shift 3\n    echo \"$*\" >> '{log}'\n    cat '{error}' >&2\n    exit 1 ;;\n  *) exec '{inner}' \"$@\" ;;\nesac\n",
+            log = dir.join("but.log").display(),
+            error = dir.join("rename-error").display(),
+            inner = inner.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+}

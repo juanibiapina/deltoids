@@ -17,7 +17,8 @@
 //! branches, keeping the selection. A double click on a branch or commit
 //! does what `Enter` does on it. `r` on a commit opens
 //! [`reword::RewordPopup`] over the main view to edit its message. In
-//! GitButler mode, `m` on an applied lane opens [`land::LandPopup`],
+//! GitButler mode, `r` on an applied lane opens the same popup to rename
+//! the lane. `m` on an applied lane opens [`land::LandPopup`],
 //! which runs `but merge` once the user confirms. `m` on a commit of an
 //! applied lane opens [`move_commit::MovePopup`], which lists the other
 //! applied lanes. Once the user confirms, it runs `but move <commit>
@@ -557,10 +558,16 @@ impl History {
         }
     }
 
-    /// `r`: open the reword popup on the selected commit. Nothing on a
-    /// branch row.
+    /// `r`: open the reword popup on the selected commit. On an applied
+    /// lane, open it to rename the lane. Nothing on another branch row.
     fn open_reword(&mut self) {
-        self.reword = self.selected_commit().map(RewordPopup::open);
+        if let Some(commit) = self.selected_commit() {
+            self.reword = Some(RewordPopup::open(commit));
+        } else if let Some((branch, _)) = self.selected_lane() {
+            let name = branch.name.clone();
+            let push = self.vcs.lane_push(&name);
+            self.reword = Some(RewordPopup::rename(&name, push));
+        }
     }
 
     /// `m`: open the land popup on the selected applied lane. On a commit
@@ -915,7 +922,8 @@ impl Panel for History {
     }
 
     fn reserves_key(&self, key: KeyCode) -> bool {
-        if key == KeyCode::Char('r') && !self.main_focused && self.selected_commit().is_some() {
+        let rewords = self.selected_commit().is_some() || self.selected_lane().is_some();
+        if key == KeyCode::Char('r') && !self.main_focused && rewords {
             return true;
         }
         if key == KeyCode::Char('m') && !self.main_focused && self.selected_lane().is_some() {

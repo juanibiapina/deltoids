@@ -1739,6 +1739,7 @@ const REMOTE: &str = "https://example.com/deltoids.git";
 fn land_workspace(dir: &Path, stubs: &Path, status: &Path, remote: Option<&str>) -> Workspace {
     let mut workspace = gitbutler_workspace(dir, stubs, status);
     crate::cli::browse::vcs::test_support::stub_land(stubs, remote);
+    crate::cli::browse::vcs::test_support::stub_after_run(stubs);
     show(&mut workspace, '2');
     workspace
 }
@@ -1798,6 +1799,19 @@ fn merges(stubs: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Make `but status` list `stacks` once the stand-in in `stubs` ran a
+/// `merge` or a `move`. Until then it lists what it listed before.
+#[cfg(unix)]
+fn after_the_run(dir: &Path, stubs: &Path, stacks: &[&[String]]) {
+    let status = dir.join(".git").join("but-status.json");
+    let before = fs::read_to_string(&status).unwrap();
+    let after = stubs.join("status-after-run.json");
+    fs::rename(write_status(dir, stacks), &after).unwrap();
+    fs::write(&status, before).unwrap();
+    let script = format!("cp '{}' '{}'\n", after.display(), status.display());
+    fs::write(stubs.join("run-after"), script).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn enter_on_the_command_lands_the_lane_by_its_name_and_reads_the_workspace_again() {
@@ -1807,7 +1821,7 @@ fn enter_on_the_command_lands_the_lane_by_its_name_and_reads_the_workspace_again
     let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
     press_m_on(&mut workspace, "[feature]");
     // What `but status` shows after the land.
-    write_status(dir.path(), &[]);
+    after_the_run(dir.path(), stubs.path(), &[]);
     TestRepo::open(dir.path()).git(&["branch", "landed"]);
 
     press(&mut workspace, &[KeyCode::Down, KeyCode::Enter]);
@@ -1866,7 +1880,7 @@ fn enter_on_a_lane_moves_the_commit_by_its_full_id_and_reads_the_workspace_again
     let commit = TestRepo::open(dir.path()).rev("upper");
     press_m_on(&mut workspace, "u2 finish upper");
     // What `but status` shows after the move.
-    write_status(dir.path(), &[]);
+    after_the_run(dir.path(), stubs.path(), &[]);
     TestRepo::open(dir.path()).git(&["branch", "moved"]);
 
     press(&mut workspace, &[KeyCode::Down, KeyCode::Enter]);
@@ -2149,7 +2163,7 @@ fn enter_on_a_stack_choice_moves_the_lane_above_the_other_and_reads_the_workspac
     let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
     press_m_on(&mut workspace, "[upper]");
     // What `but status` shows after the move.
-    write_status(dir.path(), &[]);
+    after_the_run(dir.path(), stubs.path(), &[]);
     TestRepo::open(dir.path()).git(&["branch", "moved"]);
 
     press(
@@ -2229,7 +2243,7 @@ fn a_lane_move_that_leaves_a_conflict_shows_the_warning_of_but_after_the_refresh
         "feature",
         &[("f1", &repo.rev("feature"), "add feature")],
     );
-    write_status(dir.path(), &[&[upper], &[lower]]);
+    after_the_run(dir.path(), stubs.path(), &[&[upper], &[lower]]);
     repo.git(&["branch", "moved"]);
 
     press(&mut workspace, &[KeyCode::Down; 5]);
@@ -2257,7 +2271,7 @@ fn the_warning_of_a_lane_move_shows_even_when_the_lane_is_gone_after_the_refresh
     fs::write(stubs.path().join("move-warning"), warning).unwrap();
     press_m_on(&mut workspace, "[upper]");
     // What `but status` shows after the move: no lane.
-    write_status(dir.path(), &[]);
+    after_the_run(dir.path(), stubs.path(), &[]);
     TestRepo::open(dir.path()).git(&["branch", "moved"]);
 
     press(&mut workspace, &[KeyCode::Down; 5]);

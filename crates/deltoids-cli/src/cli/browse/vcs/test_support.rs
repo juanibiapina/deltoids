@@ -191,3 +191,24 @@ pub(in crate::cli::browse) fn stub_remove(dir: &Path) {
     .unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 }
+
+/// Wrap the `but` stand-in in `dir` so that a `merge` or a `move` that
+/// succeeds then runs the shell script `run-after` in `dir`, when that
+/// file exists. Each other command goes to the stand-in as before.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn stub_after_run(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("but");
+    let inner = dir.join("but-before-run-after");
+    fs::rename(&script, &inner).unwrap();
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncase \"$4\" in\n  merge|move)\n    '{inner}' \"$@\" || exit\n    [ ! -f '{after}' ] || sh '{after}' ;;\n  *) exec '{inner}' \"$@\" ;;\nesac\n",
+            after = dir.join("run-after").display(),
+            inner = inner.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+}

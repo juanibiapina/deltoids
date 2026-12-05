@@ -734,8 +734,9 @@ fn a_move_that_fails_with_no_message_says_that_but_failed() {
     };
     super::super::test_support::stub_land(stubs.path(), None);
     fs::write(stubs.path().join("move-error"), "").unwrap();
+    let commit = "6a4d31d41c8275d8ad225afa0b889910e1526e8f";
 
-    let error = writer.move_commit("b98c225", "feature").unwrap_err();
+    let error = writer.move_commit(commit, "top-feature").unwrap_err();
 
     assert_eq!(error, "but failed");
 }

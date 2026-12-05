@@ -259,17 +259,18 @@ fn stacked_branch_line(branch: &Branch, notch: char, style: &Styles) -> Line<'st
         spans.push(Span::styled("(no commits)", style.muted));
     }
     if let Some(pr) = &branch.pr {
+        spans.push(Span::raw(" "));
         spans.extend(pr_badge(pr, style));
     }
     Line::from(spans)
 }
 
-/// ` #31 ✓: Fix it`: the number with its digits in bold, then `✓`, `✗`
+/// `#31 ✓: Fix it`: the number with its digits in bold, then `✓`, `✗`
 /// or `…` when a check reports, then the title when `but` gave one. The
 /// mark comes before the title, so a long title clips first.
 fn pr_badge(pr: &PullRequest, style: &Styles) -> Vec<Span<'static>> {
     let mut spans = vec![
-        Span::raw(" #"),
+        Span::raw("#"),
         Span::styled(pr.number.to_string(), style.pr_number),
     ];
     if let Some(checks) = pr.checks {

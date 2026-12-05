@@ -429,6 +429,11 @@ impl History {
     }
 
     fn draw_branch_log(&mut self, frame: &mut Frame<'_>, area: Rect, focused: bool, theme: &Theme) {
+        let width = usize::from(pane::body(area).width);
+        let title = match self.selected_branch().and_then(|branch| branch.pr.as_ref()) {
+            Some(pr) => tree::pr_title(pr, width, theme),
+            None => panel_title("Log"),
+        };
         let now = self.now;
         let scroll = self.log_scroll;
         let lines = match self.branch_log() {
@@ -440,12 +445,7 @@ impl History {
             Some(Err(err)) => vec![Line::from(err.clone())],
             None => Vec::new(),
         };
-        let body = pane::draw(
-            frame,
-            area,
-            pane::Chrome::new(panel_title("Log"), focused),
-            theme,
-        );
+        let body = pane::draw(frame, area, pane::Chrome::new(title, focused), theme);
         frame.render_widget(Paragraph::new(lines), body);
     }
 

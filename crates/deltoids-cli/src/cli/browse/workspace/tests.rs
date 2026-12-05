@@ -193,6 +193,52 @@ fn the_status_panel_shows_the_changes_above_the_branches() {
     assert!(right.lines().next().unwrap().starts_with(" Log"), "{right}");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_lane_with_a_pull_request_names_it_over_the_main_view() {
+    assert_eq!(
+        main_view_title_on("[fix-tui-terminal-query]"),
+        " #31: Query the terminal color once in the TUI"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lane_without_a_pull_request_says_log_over_the_main_view() {
+    assert_eq!(main_view_title_on("[feat-tui-repo-config]"), " Log");
+}
+
+/// The title row of the main view, once the PR titles are in and a
+/// click selects `lane`. Only `fix-tui-terminal-query` has a PR.
+#[cfg(unix)]
+fn main_view_title_on(lane: &str) -> String {
+    use crate::cli::browse::vcs::test_support::stub_but_reviewing;
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let review = but_fixture("but-branch-show-review.json");
+    let but = stub_but_reviewing(
+        stubs.path(),
+        &but_fixture("but-status-review.json"),
+        &[("fix-tui-terminal-query", &review)],
+    );
+    let mut workspace = Workspace::with_but(
+        FilesMode::discover_at(dir.path(), &Theme::default(), 60, Backend::GitButler),
+        Some(but.into_os_string()),
+        Backend::GitButler,
+    );
+    show(&mut workspace, '2');
+    let start = std::time::Instant::now();
+    while !left_text(&mut workspace).contains("#31:")
+        && start.elapsed() < std::time::Duration::from_secs(5)
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let row = row_of(&mut workspace, lane);
+    click(&mut workspace, 10, row);
+    let right = right_text(&mut workspace);
+    right.lines().next().unwrap().trim_end().to_string()
+}
+
 #[test]
 fn j_and_k_cross_between_the_changes_and_the_branches() {
     let dir = fixture();

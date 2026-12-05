@@ -13,6 +13,7 @@ use deltoids::render_tui::rgb_to_color;
 use deltoids::{Theme, git};
 
 use super::branch_row;
+use crate::cli::browse::text::shorten_right;
 use crate::cli::browse::vcs::{
     Base, Branch, Checks, OverviewContent, PullRequest, Stack, StatusCommit,
 };
@@ -286,6 +287,20 @@ fn pr_badge(pr: &PullRequest, style: &Styles) -> Vec<Span<'static>> {
         spans.push(Span::raw(format!(": {title}")));
     }
     spans
+}
+
+/// The title of the main view on a lane with a pull request. It reads
+/// as the badge does, `#31 ✓: Fix it`, and fits `width` columns. A long PR
+/// title is cut and ends in `…`. With no PR title, nothing is cut.
+pub(super) fn pr_title(pr: &PullRequest, width: usize, theme: &Theme) -> Line<'static> {
+    let mut spans = pr_badge(pr, &Styles::new(theme));
+    if pr.title.is_some()
+        && let Some(title) = spans.pop()
+    {
+        let room = width.saturating_sub(Line::from(spans.clone()).width());
+        spans.push(Span::raw(shorten_right(&title.content, room)));
+    }
+    Line::from(spans)
 }
 
 /// `┴ 3917b63 (common base, origin/main) 2026-10-14 init`.

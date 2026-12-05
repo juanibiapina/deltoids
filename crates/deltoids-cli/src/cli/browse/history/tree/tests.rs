@@ -158,6 +158,33 @@ fn a_narrow_sidebar_clips_the_title_then_the_badge_before_the_lane_name() {
 }
 
 #[test]
+fn the_main_view_title_of_a_lane_reads_like_its_badge() {
+    let theme = Theme {
+        status_added: (2, 2, 2),
+        ..Theme::default()
+    };
+
+    let title = pr_title(&titled("Fix it"), 40, &theme);
+
+    assert_eq!(title.to_string(), "#31 ✓: Fix it");
+    let bold: Vec<&str> = title
+        .spans
+        .iter()
+        .filter(|span| span.style.add_modifier.contains(Modifier::BOLD))
+        .map(|span| span.content.as_ref())
+        .collect();
+    assert_eq!(bold, ["31"]);
+    assert_eq!(fg_of(&title, "✓"), Some(Color::Rgb(2, 2, 2)));
+}
+
+#[test]
+fn a_narrow_main_view_cuts_the_pull_request_title_with_an_ellipsis() {
+    let title = pr_title(&titled("Fix the bug"), 13, &Theme::default());
+
+    assert_eq!(title.to_string(), "#31 ✓: Fix t…");
+}
+
+#[test]
 fn colors_come_from_the_theme() {
     let theme = Theme {
         separator: (1, 1, 1),

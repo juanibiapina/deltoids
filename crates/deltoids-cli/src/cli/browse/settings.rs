@@ -1,9 +1,11 @@
 //! The shell's settings from the shared `config.toml`: custom key
-//! commands and the `[tui]` section (`quit_on_esc`, and `vcs`, which picks
-//! Git or GitButler mode). A `deltoids.tui.<key>` key in the local git
+//! commands and the `[tui]` section (`quit_on_esc`, `vcs`, which picks Git
+//! or GitButler mode, and `refresh_interval`, the seconds between checks for
+//! changes). A `deltoids.tui.<key>` key in the local git
 //! config of a repository sets a `[tui]` key for that repository only.
 
 use std::path::Path;
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde::de;
@@ -20,6 +22,9 @@ pub(super) struct ShellConfig {
     /// Git or GitButler mode: `deltoids.tui.vcs` in the local git config of
     /// the repository, else `vcs` under `[tui]`.
     pub(super) backend: Backend,
+    /// How often the TUI checks the repository for changes. `None` turns
+    /// the timer off.
+    pub(super) refresh_interval: Option<Duration>,
 }
 
 /// Settings from `config.toml` and the local git config of the repository
@@ -51,6 +56,7 @@ pub(super) fn parse(config_toml: &str, repo_keys: &[(String, String)]) -> ShellC
         commands: command::custom_commands(config.commands),
         quit_on_esc: config.tui.quit_on_esc,
         backend: config.tui.vcs,
+        refresh_interval: config.tui.refresh_interval,
     }
 }
 
@@ -72,6 +78,8 @@ struct CliConfig {
 struct TuiConfig {
     quit_on_esc: bool,
     vcs: Backend,
+    #[serde(deserialize_with = "refresh_interval")]
+    refresh_interval: Option<Duration>,
 }
 
 impl Default for TuiConfig {
@@ -79,8 +87,27 @@ impl Default for TuiConfig {
         Self {
             quit_on_esc: true,
             vcs: Backend::Git,
+            refresh_interval: None,
         }
     }
+}
+
+/// The shortest refresh interval. The loop wakes every 250 ms
+/// (`POLL_TIMEOUT`), so a timer cannot tick sooner.
+const MIN_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Read `refresh_interval` as seconds, no shorter than
+/// [`MIN_REFRESH_INTERVAL`]. An invalid value turns the timer off, with no
+/// error, because a type error would drop the rest of `[tui]`.
+fn refresh_interval<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Duration>, D::Error> {
+    let interval = match toml::Value::deserialize(deserializer)? {
+        toml::Value::Integer(secs) if secs > 0 => Some(Duration::from_secs(secs as u64)),
+        toml::Value::Float(secs) if secs > 0.0 => Duration::try_from_secs_f64(secs).ok(),
+        _ => None,
+    };
+    Ok(interval.map(|interval| interval.max(MIN_REFRESH_INTERVAL)))
 }
 
 /// Lay the `[tui]` keys that `repo_keys` set over the `tui` table of
@@ -218,6 +245,83 @@ mod tests {
         assert!(parse_toml("[tui]").quit_on_esc);
         assert!(parse_toml("[theme]\nmode = \"dark\"").quit_on_esc);
         assert!(parse_toml("not = valid = toml").quit_on_esc);
+    }
+
+    #[test]
+    fn reads_the_refresh_interval_in_seconds() {
+        assert_eq!(
+            parse_toml("[tui]\nrefresh_interval = 2").refresh_interval,
+            Some(Duration::from_secs(2))
+        );
+    }
+
+    #[test]
+    fn reads_a_fractional_refresh_interval() {
+        assert_eq!(
+            parse_toml("[tui]\nrefresh_interval = 0.5").refresh_interval,
+            Some(Duration::from_millis(500))
+        );
+    }
+
+    #[test]
+    fn raises_a_short_refresh_interval_to_a_quarter_second() {
+        assert_eq!(
+            parse_toml("[tui]\nrefresh_interval = 0.1").refresh_interval,
+            Some(Duration::from_millis(250))
+        );
+    }
+
+    #[test]
+    fn an_invalid_refresh_interval_turns_the_timer_off_and_keeps_the_rest() {
+        for value in [
+            "0", "0.0", "-3", "-0.5", "nan", "inf", "1e30", "\"2\"", "true", "[1]",
+        ] {
+            let config = parse_toml(&format!(
+                "[tui]\nvcs = \"gitbutler\"\nrefresh_interval = {value}"
+            ));
+            assert_eq!(config.refresh_interval, None, "{value}");
+            assert_eq!(config.backend, Backend::GitButler, "{value}");
+        }
+    }
+
+    #[test]
+    fn the_refresh_interval_defaults_to_off() {
+        assert_eq!(parse_toml("").refresh_interval, None);
+        assert_eq!(parse_toml("[tui]").refresh_interval, None);
+        assert_eq!(parse_toml("not = valid = toml").refresh_interval, None);
+    }
+
+    #[test]
+    fn an_old_config_without_a_refresh_interval_parses_as_before() {
+        let toml = r#"
+            [tui]
+            quit_on_esc = false
+            vcs = "gitbutler"
+
+            [[commands]]
+            key = "e"
+            command = "echo hi"
+        "#;
+        assert_eq!(
+            parse_toml(toml),
+            ShellConfig {
+                commands: vec![CustomCommand {
+                    key: 'e',
+                    command: "echo hi".to_string(),
+                    subprocess: false,
+                    description: String::new(),
+                }],
+                quit_on_esc: false,
+                backend: Backend::GitButler,
+                refresh_interval: None,
+            }
+        );
+    }
+
+    #[test]
+    fn a_repo_refresh_interval_reads_as_seconds() {
+        let config = parse("", &repo_keys(&[("refreshInterval", "0.5")]));
+        assert_eq!(config.refresh_interval, Some(Duration::from_millis(500)));
     }
 
     #[test]

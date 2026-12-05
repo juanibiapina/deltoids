@@ -175,7 +175,7 @@ pub(super) struct History {
     /// The open reword popup, which owns every key.
     reword: Option<RewordPopup>,
     /// The open command popup, which owns every key.
-    land: Option<CommandPopup>,
+    command: Option<CommandPopup>,
     /// The open move popup, which owns every key.
     move_popup: Option<MovePopup>,
     /// The land or move that runs on a worker thread, until its result
@@ -225,7 +225,7 @@ impl History {
             servers: None,
             review_marks: ReviewMarks::default(),
             reword: None,
-            land: None,
+            command: None,
             move_popup: None,
             job: None,
         }
@@ -594,7 +594,7 @@ impl History {
         }
         let name = branch.name.clone();
         let target = self.vcs.land_target();
-        self.land = Some(CommandPopup::open(&name, stack_size > 1, lanes, target));
+        self.command = Some(CommandPopup::open(&name, stack_size > 1, lanes, target));
     }
 
     /// The applied lane of the selected row on the branches screen, with
@@ -614,12 +614,12 @@ impl History {
         if self.job.is_some() {
             return AppCommand::Continue;
         }
-        let Some(popup) = self.land.as_mut() else {
+        let Some(popup) = self.command.as_mut() else {
             return AppCommand::Continue;
         };
         match popup.handle_key(key) {
             CommandKey::Stay => {}
-            CommandKey::Close => self.land = None,
+            CommandKey::Close => self.command = None,
             CommandKey::Run { branch, action } => self.start_job(move |writer| match action {
                 LaneAction::Land { whole_stack } => {
                     writer.land(&branch, whole_stack).map(|()| None)
@@ -669,7 +669,7 @@ impl History {
         self.job = None;
         match result {
             Ok(warning) => {
-                let ran = self.land.take();
+                let ran = self.command.take();
                 self.move_popup = None;
                 self.refresh();
                 if let Some(warning) = warning {
@@ -677,7 +677,7 @@ impl History {
                 }
             }
             Err(error) => {
-                if let Some(popup) = self.land.as_mut() {
+                if let Some(popup) = self.command.as_mut() {
                     popup.fail(error);
                 } else if let Some(popup) = self.move_popup.as_mut() {
                     popup.fail(error);
@@ -694,10 +694,10 @@ impl History {
         if self.tree_commit().is_none() {
             self.open_lane_action();
         }
-        if self.land.is_none() {
-            self.land = ran;
+        if self.command.is_none() {
+            self.command = ran;
         }
-        if let Some(popup) = self.land.as_mut() {
+        if let Some(popup) = self.command.as_mut() {
             popup.warn(warning);
         }
     }
@@ -846,7 +846,7 @@ impl Panel for History {
         if let Some(popup) = self.reword.as_mut() {
             popup.draw(frame, area, theme);
         }
-        if let Some(popup) = self.land.as_ref() {
+        if let Some(popup) = self.command.as_ref() {
             popup.draw(frame, area, theme);
         }
         if let Some(popup) = self.move_popup.as_ref() {
@@ -863,7 +863,7 @@ impl Panel for History {
     }
 
     fn handle_key(&mut self, key: KeyCode, height: usize) -> AppCommand {
-        if self.land.is_some() {
+        if self.command.is_some() {
             return self.command_key(key);
         }
         if self.move_popup.is_some() {
@@ -960,7 +960,7 @@ impl Panel for History {
 
     fn captures_text_input(&self) -> bool {
         self.reword.is_some()
-            || self.land.is_some()
+            || self.command.is_some()
             || self.move_popup.is_some()
             || self.preview_ref().is_some_and(Panel::captures_text_input)
     }

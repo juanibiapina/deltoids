@@ -852,13 +852,13 @@ impl Panel for History {
     }
 
     fn background(&mut self, active: bool) -> BackgroundWork {
-        let landed = self.collect_job();
+        let finished = self.collect_job();
         let mut work = self
             .preview()
             .map_or_else(BackgroundWork::default, |preview| {
                 preview.background(active)
             });
-        work.changed |= landed;
+        work.changed |= finished;
         work.pending |= self.job.is_some();
         work
     }

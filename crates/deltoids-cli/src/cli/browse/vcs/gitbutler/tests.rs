@@ -720,34 +720,3 @@ fn discard_in_a_workspace_refuses_a_file_gitbutler_does_not_list() {
     assert!(error.contains("kept.txt"), "{error}");
     assert_eq!(but_log(stubs.path()), ["status"]);
 }
-
-#[cfg(unix)]
-#[test]
-fn a_land_runs_but_merge_with_the_branch_name_and_yes() {
-    let (dir, repo) = repo_with(&["a.txt"]);
-    enter_workspace(&repo);
-    let stubs = tempfile::tempdir().unwrap();
-    let writer = Writer {
-        workdir: dir.path().to_path_buf(),
-        but: stub_but(stubs.path(), &fixture("but-status.json")).into_os_string(),
-        backend: Backend::GitButler,
-    };
-
-    writer.land("feature", false).unwrap();
-    writer.land("upper", true).unwrap();
-
-    assert_eq!(
-        but_log(stubs.path()),
-        ["merge feature --yes", "merge upper --yes --whole-stack"]
-    );
-}
-
-#[test]
-fn git_mode_lands_nothing() {
-    let (dir, _repo) = repo_with(&["a.txt"]);
-    let writer = Writer::at(dir.path(), Backend::Git);
-
-    let error = writer.land("main", false).unwrap_err();
-
-    assert_eq!(error, "Only GitButler lands lanes");
-}

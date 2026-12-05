@@ -456,7 +456,7 @@ pub(super) fn move_commit(
     commit: &str,
     lane: &str,
 ) -> Result<(), String> {
-    run_telling_all(program, workdir, &move_args(commit, lane)).map(drop)
+    run_telling_all(program, workdir, &move_args(commit, lane), None).map(drop)
 }
 
 /// Land `branch` on the target with [`merge_args`]. `but` refuses what
@@ -506,10 +506,15 @@ fn run_with_input(
     Err(failure(&stdout, &String::from_utf8_lossy(&output.stderr)))
 }
 
-/// [`run`], but a failure gives the whole message of `but`, as
-/// [`whole_failure`] reads it.
-fn run_telling_all(program: &OsStr, workdir: &Path, args: &[&str]) -> Result<String, String> {
-    let output = spawn(program, workdir, args, None)?;
+/// [`run_with_input`], but a failure gives the whole message of `but`,
+/// as [`whole_failure`] reads it.
+fn run_telling_all(
+    program: &OsStr,
+    workdir: &Path,
+    args: &[&str],
+    input: Option<&str>,
+) -> Result<String, String> {
+    let output = spawn(program, workdir, args, input)?;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     if output.status.success() {
         return Ok(stdout);

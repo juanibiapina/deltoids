@@ -861,20 +861,26 @@ impl Writer {
     }
 
     /// Land the GitButler lane `branch` on the target, with the lanes
-    /// under it when `whole_stack`. Git mode has no lanes to land.
+    /// under it when `whole_stack`. It runs nothing when the lane is
+    /// gone or its newest commit is no longer `tip` (a full commit id,
+    /// `None` for no commit). Git mode has no lanes to land.
     pub(in crate::cli::browse) fn land(
         &self,
         branch: &str,
+        tip: Option<&str>,
         whole_stack: bool,
     ) -> Result<(), String> {
         match self.backend {
             Backend::Git => Err("Only GitButler lands lanes".into()),
-            Backend::GitButler => gitbutler::land(&self.but, &self.workdir, branch, whole_stack),
+            Backend::GitButler => {
+                gitbutler::land(&self.but, &self.workdir, branch, tip, whole_stack)
+            }
         }
     }
 
     /// Move `commit` (a full commit id) to the top of the GitButler lane
-    /// `lane`. Git mode has no lanes.
+    /// `lane`. It runs nothing when `but status` no longer lists the
+    /// commit or the lane. Git mode has no lanes.
     pub(in crate::cli::browse) fn move_commit(
         &self,
         commit: &str,
@@ -887,17 +893,19 @@ impl Writer {
     }
 
     /// Stack the GitButler lane `branch` above the lane `base`, or with
-    /// no `base` take it out of its stack. A move that ran can give a
-    /// warning of `but`, such as a conflict it left. Git mode has no
-    /// lanes.
+    /// no `base` take it out of its stack. It runs nothing when the lane
+    /// is gone or its newest commit is no longer `tip`. A move that ran
+    /// can give a warning of `but`, such as a conflict it left. Git mode
+    /// has no lanes.
     pub(in crate::cli::browse) fn move_lane(
         &self,
         branch: &str,
+        tip: Option<&str>,
         base: Option<&str>,
     ) -> Result<Option<String>, String> {
         match self.backend {
             Backend::Git => Err("Only GitButler moves lanes".into()),
-            Backend::GitButler => gitbutler::move_lane(&self.but, &self.workdir, branch, base),
+            Backend::GitButler => gitbutler::move_lane(&self.but, &self.workdir, branch, tip, base),
         }
     }
 

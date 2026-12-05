@@ -483,25 +483,34 @@ pub(super) fn removal_args(removal: super::Removal, target: &str) -> Vec<&str> {
 }
 
 /// Move `commit` (a full commit id) to the top of `lane` with
-/// [`move_args`].
+/// [`move_args`], once `but status` lists both. Else it runs nothing,
+/// because `but` would make a new lane for a `lane` that is gone.
 pub(super) fn move_commit(
     program: &OsStr,
     workdir: &Path,
     commit: &str,
     lane: &str,
 ) -> Result<(), String> {
+    let status: Status = parse(&run(program, workdir, &["status"])?)?;
+    listed_commit(&status, commit)?;
+    listed_lane(&status, lane)?;
     run_telling_all(program, workdir, &move_args(commit, lane), None).map(drop)
 }
 
-/// Move the lane `branch` with [`move_lane_args`]. `but` refuses what
-/// it cannot do, and its whole message is the error. A move that leaves
-/// a conflict still succeeds, and gives the `warning:` lines of `but`.
+/// Move the lane `branch` with [`move_lane_args`], once `but status`
+/// shows that its newest commit is still `tip`, or that it still has no
+/// commit. Else it runs nothing. `but` refuses what it cannot do, and
+/// its whole message is the error. A move that leaves a conflict still
+/// succeeds, and gives the `warning:` lines of `but`.
 pub(super) fn move_lane(
     program: &OsStr,
     workdir: &Path,
     branch: &str,
+    tip: Option<&str>,
     base: Option<&str>,
 ) -> Result<Option<String>, String> {
+    let status: Status = parse(&run(program, workdir, &["status"])?)?;
+    unchanged_lane(&status, branch, tip, 'm')?;
     run_with_warnings(program, workdir, &move_lane_args(branch, base))
 }
 
@@ -614,15 +623,20 @@ fn warnings(stderr: &str) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-/// Land `branch` on the target with [`merge_args`]. `but` refuses what
-/// cannot land, and its message is the error.
+/// Land `branch` on the target with [`merge_args`], once `but status`
+/// shows that its newest commit is still `tip`, or that it still has no
+/// commit. Else it runs nothing. `but` refuses what cannot land, and its
+/// whole message is the error.
 pub(super) fn land(
     program: &OsStr,
     workdir: &Path,
     branch: &str,
+    tip: Option<&str>,
     whole_stack: bool,
 ) -> Result<(), String> {
-    run(program, workdir, &merge_args(branch, whole_stack)).map(drop)
+    let status: Status = parse(&run(program, workdir, &["status"])?)?;
+    unchanged_lane(&status, branch, tip, 'm')?;
+    run_telling_all(program, workdir, &merge_args(branch, whole_stack), None).map(drop)
 }
 
 /// The target branch from `but config target`, and the URL of its

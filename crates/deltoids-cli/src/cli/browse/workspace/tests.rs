@@ -1952,6 +1952,52 @@ fn a_refused_move_keeps_the_popup_open_with_every_line_of_the_error() {
 
 #[cfg(unix)]
 #[test]
+fn a_commit_move_runs_nothing_when_the_commit_or_the_lane_is_gone_since_m() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let before = fs::read_to_string(&status).unwrap();
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let repo = TestRepo::open(dir.path());
+    let (tip, draft) = (repo.rev("upper"), repo.rev("upper~1"));
+    let upper = status_branch("up", "upper", &[("u1", &draft, "draft upper")]);
+    let alone = status_branch(
+        "up",
+        "upper",
+        &[("u2", &tip, "finish upper"), ("u1", &draft, "draft upper")],
+    );
+    let short = &tip[..7];
+    let cases = [
+        (
+            upper,
+            format!("but status no longer lists the commit {short}."),
+        ),
+        (
+            alone,
+            "but status no longer lists the lane feature.".to_string(),
+        ),
+    ];
+    let row = row_of(&mut workspace, "u2 finish upper");
+    click(&mut workspace, 5, row);
+
+    for (after, message) in cases {
+        fs::write(&status, &before).unwrap();
+        press(&mut workspace, &[KeyCode::Char('m')]);
+        write_status(dir.path(), &[std::slice::from_ref(&after)]);
+        press(&mut workspace, &[KeyCode::Down, KeyCode::Enter]);
+
+        let popup = words(&right_text(&mut workspace));
+        assert!(workspace.captures_text_input(), "{message}");
+        assert!(popup.contains(&message), "{message}\n{popup}");
+        assert!(popup.contains("Nothing ran."), "{popup}");
+        press(&mut workspace, &[KeyCode::Esc]);
+    }
+
+    assert_eq!(moves(stubs.path()), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
 fn m_on_a_commit_does_nothing_in_git_mode() {
     let dir = based_fixture();
     let mut workspace = workspace(dir.path());
@@ -2027,6 +2073,74 @@ fn a_refused_land_keeps_the_popup_open_with_the_message_of_but() {
     assert_eq!(merges(stubs.path()), ["merge feature --yes"]);
     assert!(workspace.captures_text_input());
     assert!(popup.contains("Cannot land feature"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_land_that_fails_inside_but_shows_every_line_of_its_error() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let error = "Failed to merge branch. git command exited with non-zero exit code 1:\n\
+                 ARGS:\npush origin main\nSTDOUT:\n\nSTDERR:\n\
+                 ! [remote rejected] main -> main (pre-receive hook declined)\n";
+    fs::write(stubs.path().join("merge-error"), error).unwrap();
+    press_m_on(&mut workspace, "[feature]");
+
+    press(&mut workspace, &[KeyCode::Down, KeyCode::Enter]);
+
+    let popup = words(&right_text(&mut workspace));
+    assert_eq!(merges(stubs.path()), ["merge feature --yes"]);
+    assert!(workspace.captures_text_input());
+    assert!(
+        popup.contains("Failed to merge branch. git command exited"),
+        "{popup}"
+    );
+    assert!(
+        popup.contains("STDERR: ! [remote rejected] main -> main (pre-receive hook declined)"),
+        "{popup}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lane_action_runs_nothing_when_the_lane_changed_since_m() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let before = fs::read_to_string(&status).unwrap();
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let repo = TestRepo::open(dir.path());
+    let draft = repo.rev("upper~1");
+    let upper = status_branch("up", "upper", &[("u1", &draft, "draft upper")]);
+    let changed = "The lane upper changed since the popup opened. Nothing ran. Press m again.";
+    let cases = [
+        (1, None, "but status no longer lists the lane upper."),
+        (2, Some(&upper), changed),
+        (3, Some(&upper), changed),
+        (5, None, "but status no longer lists the lane upper."),
+    ];
+    let row = row_of(&mut workspace, "[upper]");
+    click(&mut workspace, 5, row);
+
+    for (downs, after, message) in cases {
+        fs::write(&status, &before).unwrap();
+        press(&mut workspace, &[KeyCode::Char('m')]);
+        let stacks: Vec<&[String]> = after.map(std::slice::from_ref).into_iter().collect();
+        write_status(dir.path(), &stacks);
+        press(&mut workspace, &vec![KeyCode::Down; downs]);
+        press(&mut workspace, &[KeyCode::Enter]);
+
+        let popup = words(&right_text(&mut workspace));
+        assert!(workspace.captures_text_input(), "{downs}");
+        assert!(popup.contains(message), "{message}\n{popup}");
+        assert!(popup.contains("Nothing ran."), "{popup}");
+        press(&mut workspace, &[KeyCode::Esc]);
+    }
+
+    assert_eq!(merges(stubs.path()), Vec::<String>::new());
+    assert_eq!(moves(stubs.path()), Vec::<String>::new());
 }
 
 #[cfg(unix)]

@@ -25,12 +25,17 @@ pub(super) struct CommandPopup {
 /// What a choice of the popup does to the lane.
 #[derive(Clone)]
 pub(super) enum LaneAction {
-    /// Land it, alone or with its whole stack.
-    Land { whole_stack: bool },
-    /// Stack it above this other lane.
-    StackAbove(String),
-    /// Take it out of its stack.
-    Unstack,
+    /// Land it, alone or with its whole stack, while its newest commit
+    /// is still `tip`.
+    Land {
+        whole_stack: bool,
+        tip: Option<String>,
+    },
+    /// Stack it above the lane `base`, while its newest commit is still
+    /// `tip`.
+    StackAbove { base: String, tip: Option<String> },
+    /// Take it out of its stack, while its newest commit is still `tip`.
+    Unstack { tip: Option<String> },
     /// Discard, unapply or uncommit it, while its newest commit is
     /// still `tip`, the full id it had when the popup opened.
     RemoveLane {
@@ -55,21 +60,31 @@ impl CommandPopup {
     /// The popup for `branch`, with "Cancel" selected. A lane that
     /// shares its stack can also land the whole stack, or leave the
     /// stack. Each lane of `others` gives a choice to stack `branch`
-    /// above it. `target` is where the land goes, read when the popup
-    /// opens.
+    /// above it. `tip` is the full id of its newest commit. `target` is
+    /// where the land goes, read when the popup opens.
     pub(super) fn open(
         branch: &str,
+        tip: Option<&str>,
         stacked: bool,
         others: Vec<String>,
         target: Result<LandTarget, String>,
     ) -> Self {
-        let mut actions = vec![LaneAction::Land { whole_stack: false }];
+        let tip = || tip.map(str::to_string);
+        let land = |whole_stack| LaneAction::Land {
+            whole_stack,
+            tip: tip(),
+        };
+        let mut actions = vec![land(false)];
         if stacked {
-            actions.push(LaneAction::Land { whole_stack: true });
+            actions.push(land(true));
         }
-        actions.extend(others.into_iter().map(LaneAction::StackAbove));
+        actions.extend(
+            others
+                .into_iter()
+                .map(|base| LaneAction::StackAbove { base, tip: tip() }),
+        );
         if stacked {
-            actions.push(LaneAction::Unstack);
+            actions.push(LaneAction::Unstack { tip: tip() });
         }
         let commands = actions
             .iter()
@@ -219,9 +234,9 @@ impl LaneAction {
     /// The command that does this action to `branch`, as a user types it.
     fn command(&self, branch: &str) -> String {
         match self {
-            Self::Land { whole_stack } => Vcs::land_command(branch, *whole_stack),
-            Self::StackAbove(base) => Vcs::move_lane_command(branch, Some(base)),
-            Self::Unstack => Vcs::move_lane_command(branch, None),
+            Self::Land { whole_stack, .. } => Vcs::land_command(branch, *whole_stack),
+            Self::StackAbove { base, .. } => Vcs::move_lane_command(branch, Some(base)),
+            Self::Unstack { .. } => Vcs::move_lane_command(branch, None),
             Self::RemoveLane { removal, .. } => Vcs::removal_command(*removal, branch),
             Self::RemoveCommit { removal, commit } => Vcs::removal_command(*removal, commit),
         }

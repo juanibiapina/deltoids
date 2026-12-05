@@ -597,8 +597,10 @@ impl History {
             return;
         }
         let name = branch.name.clone();
+        let tip = branch.commits.first().map(|tip| tip.commit.id.clone());
         let target = self.vcs.land_target();
-        self.command = Some(CommandPopup::open(&name, stack_size > 1, lanes, target));
+        let popup = CommandPopup::open(&name, tip.as_deref(), stack_size > 1, lanes, target);
+        self.command = Some(popup);
     }
 
     /// `d`: open the command popup that discards, unapplies or
@@ -643,11 +645,13 @@ impl History {
             CommandKey::Stay => {}
             CommandKey::Close => self.command = None,
             CommandKey::Run { branch, action } => self.start_job(move |writer| match action {
-                LaneAction::Land { whole_stack } => {
-                    writer.land(&branch, whole_stack).map(|()| None)
+                LaneAction::Land { whole_stack, tip } => writer
+                    .land(&branch, tip.as_deref(), whole_stack)
+                    .map(|()| None),
+                LaneAction::StackAbove { base, tip } => {
+                    writer.move_lane(&branch, tip.as_deref(), Some(&base))
                 }
-                LaneAction::StackAbove(base) => writer.move_lane(&branch, Some(&base)),
-                LaneAction::Unstack => writer.move_lane(&branch, None),
+                LaneAction::Unstack { tip } => writer.move_lane(&branch, tip.as_deref(), None),
                 LaneAction::RemoveLane { removal, tip } => {
                     writer.remove_lane(removal, &branch, tip.as_deref())
                 }

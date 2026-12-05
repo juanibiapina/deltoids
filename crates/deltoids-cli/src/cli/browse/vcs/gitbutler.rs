@@ -482,17 +482,30 @@ fn run_with_input(
     args: &[&str],
     input: Option<&str>,
 ) -> Result<String, String> {
-    let mut command = Command::new(program);
-    command.arg("-C").arg(workdir).arg("--json").args(args);
-    let output = super::output_with_input(&mut command, input).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => "GitButler CLI (but) not found".to_string(),
-        _ => format!("Could not run but: {e}"),
-    })?;
+    let output = spawn(program, workdir, args, input)?;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     if output.status.success() {
         return Ok(stdout);
     }
     Err(failure(&stdout, &String::from_utf8_lossy(&output.stderr)))
+}
+
+/// Run `but -C <workdir> --json <args>` to its end, with `input` on
+/// stdin when given. It fails when `but` cannot start, when the write to
+/// stdin fails, or when the wait for its output fails. A failed exit
+/// status is not an error here.
+fn spawn(
+    program: &OsStr,
+    workdir: &Path,
+    args: &[&str],
+    input: Option<&str>,
+) -> Result<std::process::Output, String> {
+    let mut command = Command::new(program);
+    command.arg("-C").arg(workdir).arg("--json").args(args);
+    super::output_with_input(&mut command, input).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "GitButler CLI (but) not found".to_string(),
+        _ => format!("Could not run but: {e}"),
+    })
 }
 
 /// The message of a failed `but` run: its JSON error, or else the first

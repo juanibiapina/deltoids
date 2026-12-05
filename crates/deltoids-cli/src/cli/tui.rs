@@ -58,6 +58,11 @@ line, and the note, ready to paste into a coding agent. Comments follow
 their line as the working tree changes, and are marked outdated when the
 line moves on.
 
+Set `refresh_interval = 2` under [tui] in config.toml to check the
+repository every 2 seconds. A change then reloads the file list and the
+branches, also while the pane has no focus. The diff waits for focus.
+Without the key, a pane without focus refreshes when it gets focus again.
+
 Set RV_NO_ICONS=1 to disable nerd-font glyphs in the sidebar.
 "#;
 

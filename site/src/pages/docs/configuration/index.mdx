@@ -143,6 +143,33 @@ Custom keys cannot override these built-in keys:
 A custom key can shadow any other key. Press `?` in the TUI to see the
 configured bindings in the help popup.
 
+## Refresh interval
+
+`deltoids tui` reloads when a file or a ref changes. A pane with
+no focus, such as one side of a terminal split, waits. It catches up
+when it gets focus again. To also check the repository on a timer, set
+`refresh_interval` under `[tui]`:
+
+```toml
+[tui]
+# Check the repository for changes every 2 seconds (default: off).
+refresh_interval = 2
+```
+
+The value is in seconds, an integer or a float, such as `2` or `0.5`. A
+value below `0.25` counts as `0.25`, because the TUI wakes every 250 ms.
+Without the key there is no timer. An invalid value, such as `0`, a
+negative number, or a string, also turns the timer off. The rest of
+`[tui]` still applies.
+
+Each tick compares the refs with the last tick. It also takes the
+changes that the file watcher saw. It checks the working tree only when
+the file watcher is down. When nothing changed, the tick does nothing.
+
+When something changed, the TUI reloads the file list and the branches,
+also in a pane without focus. The diff of the selected file updates when
+the pane gets focus again. `deltoids pr` ignores the key.
+
 ## Language servers
 
 [Code navigation](/docs/tui/navigation/) asks a language server for

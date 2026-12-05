@@ -72,6 +72,9 @@ the diff there; an unchanged definition opens as `z` would show it.
 The diff refreshes when files change on disk. The diff keeps its scroll
 position when a refresh only changes other files.
 
+A pane without focus refreshes when it gets focus again. To refresh it on
+a timer, set [`refresh_interval`](/docs/configuration/#refresh-interval).
+
 ## Stage and discard
 
 The Status panel shows one status letter per changed file. The letter

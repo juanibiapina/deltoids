@@ -24,7 +24,6 @@
 //! each selection on the same branch or commit.
 
 use std::collections::HashMap;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -48,12 +47,14 @@ use crate::pull_request::PullRequestInfo;
 
 mod choice;
 mod cursor;
+mod job;
 mod land;
 mod log_view;
 mod reword;
 mod tree;
 
 use cursor::Cursor;
+use job::Job;
 use land::{LandKey, LandPopup};
 use log_view::LogView;
 use reword::{RewordKey, RewordPopup};
@@ -168,7 +169,7 @@ pub(super) struct History {
     /// The open land popup, which owns every key.
     land: Option<LandPopup>,
     /// The land that runs on a worker thread, until its result comes.
-    land_job: Option<Receiver<Result<(), String>>>,
+    job: Option<Job>,
 }
 
 impl History {
@@ -214,7 +215,7 @@ impl History {
             review_marks: ReviewMarks::default(),
             reword: None,
             land: None,
-            land_job: None,
+            job: None,
         }
     }
 
@@ -578,7 +579,7 @@ impl History {
     /// A key for the open land popup. While a land runs, the popup
     /// takes no key.
     fn land_key(&mut self, key: KeyCode) -> AppCommand {
-        if self.land_job.is_some() {
+        if self.job.is_some() {
             return AppCommand::Continue;
         }
         let Some(popup) = self.land.as_mut() else {
@@ -594,11 +595,7 @@ impl History {
                 let Some(writer) = self.vcs.writer() else {
                     return AppCommand::Continue;
                 };
-                let (sender, receiver) = mpsc::channel();
-                self.land_job = Some(receiver);
-                std::thread::spawn(move || {
-                    let _ = sender.send(writer.land(&branch, whole_stack));
-                });
+                self.job = Some(Job::start(move || writer.land(&branch, whole_stack)));
             }
         }
         AppCommand::Continue
@@ -608,15 +605,10 @@ impl History {
     /// and reads the branches again. A failure shows in the popup.
     /// Returns whether a result came.
     fn collect_land(&mut self) -> bool {
-        let Some(receiver) = &self.land_job else {
+        let Some(result) = self.job.as_ref().and_then(Job::poll) else {
             return false;
         };
-        let result = match receiver.try_recv() {
-            Ok(result) => result,
-            Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Disconnected) => Err("The land stopped with no result".into()),
-        };
-        self.land_job = None;
+        self.job = None;
         match result {
             Ok(()) => {
                 self.land = None;
@@ -864,7 +856,7 @@ impl Panel for History {
                 preview.background(active)
             });
         work.changed |= landed;
-        work.pending |= self.land_job.is_some();
+        work.pending |= self.job.is_some();
         work
     }
 

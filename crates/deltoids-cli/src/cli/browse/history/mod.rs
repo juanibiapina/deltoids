@@ -42,7 +42,7 @@ use super::mode::{AppCommand, BackgroundWork, DrawBudget};
 use super::pane;
 use super::panel::{Panel, panel_title};
 use super::status::{self, Section};
-use super::vcs::{Branch, PullRequest, Vcs};
+use super::vcs::{Branch, PullRequest, Vcs, Writer};
 use crate::pull_request::PullRequestInfo;
 
 mod choice;
@@ -591,14 +591,17 @@ impl History {
             LandKey::Run {
                 branch,
                 whole_stack,
-            } => {
-                let Some(writer) = self.vcs.writer() else {
-                    return AppCommand::Continue;
-                };
-                self.job = Some(Job::start(move || writer.land(&branch, whole_stack)));
-            }
+            } => self.start_job(move |writer| writer.land(&branch, whole_stack)),
         }
         AppCommand::Continue
+    }
+
+    /// Run `work` with the writer of this repository on the worker job.
+    /// Nothing for a bare repository, which has no writer.
+    fn start_job(&mut self, work: impl FnOnce(Writer) -> Result<(), String> + Send + 'static) {
+        if let Some(writer) = self.vcs.writer() {
+            self.job = Some(Job::start(move || work(writer)));
+        }
     }
 
     /// Take the result of the land, when it came. A land closes the popup

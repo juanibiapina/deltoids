@@ -18,7 +18,7 @@
 //! does what `Enter` does on it. `r` on a commit opens
 //! [`reword::RewordPopup`] over the main view to edit its message. In
 //! GitButler mode, `r` on an applied lane opens the same popup to rename
-//! the lane. `m` on an applied lane opens [`land::LandPopup`]. Once the
+//! the lane. `m` on an applied lane opens [`command::LandPopup`]. Once the
 //! user confirms, it runs `but merge` on the lane, or `but move` to stack
 //! the lane above another lane or take it out of its stack. `m` on a
 //! commit of an applied lane opens [`move_commit::MovePopup`], which
@@ -52,17 +52,17 @@ use super::vcs::{Branch, PullRequest, Vcs, Writer};
 use crate::pull_request::PullRequestInfo;
 
 mod choice;
+mod command;
 mod cursor;
 mod job;
-mod land;
 mod log_view;
 mod move_commit;
 mod reword;
 mod tree;
 
+use command::{LandKey, LandPopup, LaneAction};
 use cursor::Cursor;
 use job::Job;
-use land::{LandKey, LandPopup, LaneAction};
 use log_view::LogView;
 use move_commit::{MoveKey, MovePopup};
 use reword::{RewordKey, RewordPopup};

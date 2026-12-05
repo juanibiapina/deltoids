@@ -522,6 +522,13 @@ impl Shell {
         if !self.interactive() {
             return;
         }
+        self.drain_watcher_visibly(mode);
+    }
+
+    /// Run `drain_watcher`, which can first install a failed watcher again
+    /// and takes no batch while no receiver exists. Set `self.repaint` when
+    /// the refresh error changed.
+    fn drain_watcher_visibly(&mut self, mode: &mut impl Mode) {
         let previous_error = self.refresh_error();
         self.drain_watcher(mode);
         self.repaint |= self.refresh_error() != previous_error;

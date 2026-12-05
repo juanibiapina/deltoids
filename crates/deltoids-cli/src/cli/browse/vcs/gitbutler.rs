@@ -532,18 +532,7 @@ pub(super) fn remove_commit(
     commit: &str,
 ) -> Result<Option<String>, String> {
     let status: Status = parse(&run(program, workdir, &["status"])?)?;
-    let listed = status
-        .stacks
-        .iter()
-        .flat_map(|stack| &stack.branches)
-        .flat_map(|lane| &lane.commits)
-        .any(|listed| listed.commit_id == commit);
-    if !listed {
-        let short = short_id(commit);
-        return Err(format!(
-            "but status no longer lists the commit {short}. Nothing ran."
-        ));
-    }
+    listed_commit(&status, commit)?;
     run_with_warnings(program, workdir, &removal_args(removal, commit))
 }
 
@@ -569,6 +558,24 @@ fn listed_lane<'a>(status: &'a Status, branch: &str) -> Result<&'a StatusBranch,
         .flat_map(|stack| &stack.branches)
         .find(|lane| lane.name == branch)
         .ok_or_else(|| format!("but status no longer lists the lane {branch}. Nothing ran."))
+}
+
+/// Check that `status` lists `commit`, a full commit id, in a lane.
+/// Else the error says that nothing ran.
+fn listed_commit(status: &Status, commit: &str) -> Result<(), String> {
+    let listed = status
+        .stacks
+        .iter()
+        .flat_map(|stack| &stack.branches)
+        .flat_map(|lane| &lane.commits)
+        .any(|listed| listed.commit_id == commit);
+    if !listed {
+        let short = short_id(commit);
+        return Err(format!(
+            "but status no longer lists the commit {short}. Nothing ran."
+        ));
+    }
+    Ok(())
 }
 
 /// Run `but -C <workdir> --json <args>`. A failed exit gives the whole

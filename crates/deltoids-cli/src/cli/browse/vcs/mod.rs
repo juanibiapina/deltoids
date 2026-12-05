@@ -595,6 +595,13 @@ impl Vcs {
         format!("{} {}", gitbutler::BUT, args.join(" "))
     }
 
+    /// The command that does `removal` to `target`, a lane name or a
+    /// full commit id, as a user types it.
+    pub(in crate::cli::browse) fn removal_command(removal: Removal, target: &str) -> String {
+        let args = gitbutler::removal_args(removal, target);
+        format!("{} {}", gitbutler::BUT, args.join(" "))
+    }
+
     /// The discard menu's rows before a selection is read: this kind of
     /// repository's choices, none available yet.
     pub(in crate::cli::browse) fn discard_placeholders(vcs: Option<&Self>) -> Vec<DiscardChoice> {
@@ -744,6 +751,19 @@ pub(in crate::cli::browse) struct LanePush {
     pub(in crate::cli::browse) pr: Option<String>,
 }
 
+/// What `d` does to a GitButler lane or commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::cli::browse) enum Removal {
+    /// `but discard`: delete the lane and its commits, or drop the
+    /// commit.
+    Discard,
+    /// `but unapply`: take the lane and its stack out of the workspace.
+    Unapply,
+    /// `but uncommit`: delete the lane, or the commit, and keep its
+    /// changes as uncommitted changes.
+    Uncommit,
+}
+
 /// Stage, discard and land on one working tree, in the mode of the [`Vcs`]
 /// that handed it out.
 #[derive(Debug, Clone)]
@@ -878,6 +898,42 @@ impl Writer {
         match self.backend {
             Backend::Git => Err("Only GitButler moves lanes".into()),
             Backend::GitButler => gitbutler::move_lane(&self.but, &self.workdir, branch, base),
+        }
+    }
+
+    /// Do `removal` to the GitButler lane `branch`, whose newest commit
+    /// was `tip` (a full commit id, `None` for no commit). It runs
+    /// nothing when the lane is gone or its newest commit changed. A
+    /// removal that ran can give a warning of `but`. Git mode has no
+    /// lanes.
+    pub(in crate::cli::browse) fn remove_lane(
+        &self,
+        removal: Removal,
+        branch: &str,
+        tip: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        match self.backend {
+            Backend::Git => Err("Only GitButler removes lanes".into()),
+            Backend::GitButler => {
+                gitbutler::remove_lane(&self.but, &self.workdir, removal, branch, tip)
+            }
+        }
+    }
+
+    /// Do `removal` to `commit` (a full commit id) of a GitButler lane.
+    /// It runs nothing when no lane holds the commit. A removal that ran
+    /// can give a warning of `but`, such as a conflict it left. Git mode
+    /// has no lanes.
+    pub(in crate::cli::browse) fn remove_commit(
+        &self,
+        removal: Removal,
+        commit: &str,
+    ) -> Result<Option<String>, String> {
+        match self.backend {
+            Backend::Git => Err("Only GitButler removes commits of lanes".into()),
+            Backend::GitButler => {
+                gitbutler::remove_commit(&self.but, &self.workdir, removal, commit)
+            }
         }
     }
 }

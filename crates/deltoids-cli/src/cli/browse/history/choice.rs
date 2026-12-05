@@ -28,6 +28,8 @@ pub(super) struct ChoicePopup {
     choices: Vec<String>,
     /// A line for each choice, shown under the rows while it is selected.
     details: Vec<String>,
+    /// A line under the rows, hidden while a failure shows.
+    note: Option<String>,
     /// The selected row: 0 for "Cancel", then each choice.
     selected: usize,
     /// Why the last action failed, until the next key.
@@ -52,6 +54,7 @@ impl ChoicePopup {
             intro,
             choices,
             details: Vec::new(),
+            note: None,
             selected: 0,
             error: None,
         }
@@ -60,6 +63,12 @@ impl ChoicePopup {
     /// Show `details[i]` under the rows while choice `i` is selected.
     pub(super) fn with_details(mut self, details: Vec<String>) -> Self {
         self.details = details;
+        self
+    }
+
+    /// Show `note` under the rows, except while a failure shows.
+    pub(super) fn with_note(mut self, note: String) -> Self {
+        self.note = Some(note);
         self
     }
 
@@ -81,6 +90,13 @@ impl ChoicePopup {
             _ => {}
         }
         ChoiceKey::Stay
+    }
+
+    /// Leave only "Cancel", selected.
+    pub(super) fn clear_choices(&mut self) {
+        self.choices.clear();
+        self.details.clear();
+        self.selected = 0;
     }
 
     /// Show why the action failed. The popup stays open.
@@ -115,6 +131,10 @@ impl ChoicePopup {
         if let Some(detail) = detail {
             lines.push(Line::default());
             lines.extend(wrapped(detail, "", width, Style::default()));
+        }
+        if let Some(note) = self.note.as_ref().filter(|_| self.error.is_none()) {
+            lines.push(Line::default());
+            lines.extend(wrapped(note, "", width, Style::default()));
         }
         if let Some(error) = &self.error {
             lines.push(Line::default());

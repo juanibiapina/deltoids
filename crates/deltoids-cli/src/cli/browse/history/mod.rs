@@ -23,8 +23,12 @@
 //! the lane above another lane or take it out of its stack. `m` on a
 //! commit of an applied lane opens [`move_commit::MovePopup`], which
 //! lists the other applied lanes. Once the user confirms, it runs `but
-//! move <commit> -b <lane>`. The commit goes on top of that lane. `m`
-//! does nothing on a branch outside the applied stacks, or in Git mode.
+//! move <commit> -b <lane>`. The commit goes on top of that lane. `d`
+//! on an applied lane opens the command popup with `but discard`, `but
+//! unapply` and `but uncommit` for the lane. `d` on a commit of an
+//! applied lane opens it with `but discard` and `but uncommit` for the
+//! commit. `m` and `d` do nothing on a branch outside the applied
+//! stacks, or in Git mode.
 //!
 //! The lists are a snapshot; [`History::refresh`] re-reads them and keeps
 //! each selection on the same branch or commit.
@@ -178,7 +182,7 @@ pub(super) struct History {
     command: Option<CommandPopup>,
     /// The open move popup, which owns every key.
     move_popup: Option<MovePopup>,
-    /// The land or move that runs on a worker thread, until its result
+    /// The command that runs on a worker thread, until its result
     /// comes.
     job: Option<Job>,
 }
@@ -597,6 +601,24 @@ impl History {
         self.command = Some(CommandPopup::open(&name, stack_size > 1, lanes, target));
     }
 
+    /// `d`: open the command popup that discards, unapplies or
+    /// uncommits the selected applied lane, or that discards or
+    /// uncommits the selected commit of one. Nothing on another row.
+    fn open_removal(&mut self) {
+        let Some((branch, _)) = self.selected_lane() else {
+            return;
+        };
+        let push = self.vcs.lane_push(&branch.name);
+        let popup = match self.tree_commit() {
+            Some(commit) => CommandPopup::remove_commit(&branch.name, commit, &push),
+            None => {
+                let tip = branch.commits.first().map(|tip| tip.commit.id.as_str());
+                CommandPopup::remove_lane(&branch.name, tip, &push)
+            }
+        };
+        self.command = Some(popup);
+    }
+
     /// The applied lane of the selected row on the branches screen, with
     /// the number of lanes in its stack.
     fn selected_lane(&self) -> Option<(&Branch, usize)> {
@@ -626,6 +648,12 @@ impl History {
                 }
                 LaneAction::StackAbove(base) => writer.move_lane(&branch, Some(&base)),
                 LaneAction::Unstack => writer.move_lane(&branch, None),
+                LaneAction::RemoveLane { removal, tip } => {
+                    writer.remove_lane(removal, &branch, tip.as_deref())
+                }
+                LaneAction::RemoveCommit { removal, commit } => {
+                    writer.remove_commit(removal, &commit)
+                }
             }),
         }
         AppCommand::Continue
@@ -658,10 +686,9 @@ impl History {
         }
     }
 
-    /// Take the result of the land or the move, when it came. Success
-    /// closes the popup and reads the branches again. A warning then
-    /// shows in the popup of the lane, opened again on the new branches.
-    /// A failure shows in the popup. Returns whether a result came.
+    /// Take the result of the command, when it came. Success closes the
+    /// popup and reads the branches again. A warning then shows as
+    /// [`Self::show_warning`] says. A failure shows in the popup. Returns whether a result came.
     fn collect_job(&mut self) -> bool {
         let Some(result) = self.job.as_ref().and_then(Job::poll) else {
             return false;
@@ -687,11 +714,13 @@ impl History {
         true
     }
 
-    /// Open the popup of the selected lane again, on the branches as
-    /// read now, and show `warning` in it. When the selection is no
-    /// longer a lane, `ran`, the popup that ran the move, shows it.
+    /// Show `warning`. After a move, the popup of the selected lane
+    /// opens again, on the branches as read now, and shows it. After a
+    /// removal, or when the selection is no longer a lane, `ran`, the
+    /// popup that ran the command, shows it.
     fn show_warning(&mut self, warning: String, ran: Option<CommandPopup>) {
-        if self.tree_commit().is_none() {
+        let removed = ran.as_ref().is_some_and(CommandPopup::removes);
+        if !removed && self.tree_commit().is_none() {
             self.open_lane_action();
         }
         if self.command.is_none() {
@@ -889,6 +918,7 @@ impl Panel for History {
             KeyCode::Enter => self.open_selected(),
             KeyCode::Char('r') => self.open_reword(),
             KeyCode::Char('m') => self.open_lane_action(),
+            KeyCode::Char('d') => self.open_removal(),
             // Shift+J/K scroll the preview, as they scroll the diff from
             // the Files panel.
             KeyCode::Char('J' | 'K') => return self.forward_key(key, height),
@@ -950,7 +980,8 @@ impl Panel for History {
         if key == KeyCode::Char('r') && !self.main_focused && rewords {
             return true;
         }
-        if key == KeyCode::Char('m') && !self.main_focused && self.selected_lane().is_some() {
+        let on_lane = !self.main_focused && self.selected_lane().is_some();
+        if matches!(key, KeyCode::Char('m' | 'd')) && on_lane {
             return true;
         }
         self.preview_ref()

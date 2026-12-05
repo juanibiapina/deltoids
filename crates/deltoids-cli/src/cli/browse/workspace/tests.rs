@@ -2537,6 +2537,437 @@ fn r_renames_nothing_in_git_mode_or_outside_the_applied_lanes() {
     }
 }
 
+/// The fixture in a GitButler workspace with the branches of `status`,
+/// the push remote [`PUSH_REMOTE`], and the cursor in the branches. A
+/// `discard`, `unapply` or `uncommit` fails with the text of
+/// `remove-error` in `stubs`, or succeeds and prints the text of
+/// `remove-warning`.
+#[cfg(unix)]
+fn remove_workspace(dir: &Path, stubs: &Path, status: &Path) -> Workspace {
+    let mut workspace = gitbutler_workspace(dir, stubs, status);
+    crate::cli::browse::vcs::test_support::stub_rename(stubs, PUSH_REMOTE);
+    crate::cli::browse::vcs::test_support::stub_remove(stubs);
+    show(&mut workspace, '2');
+    workspace
+}
+
+/// Select the row that holds `text`, and press `d`.
+#[cfg(unix)]
+fn press_d_on(workspace: &mut Workspace, text: &str) {
+    let row = row_of(workspace, text);
+    click(workspace, 5, row);
+    press(workspace, &[KeyCode::Char('d')]);
+}
+
+/// The `but discard`, `but unapply` and `but uncommit` rows of the open
+/// popup, in order.
+#[cfg(unix)]
+fn removal_rows(workspace: &mut Workspace) -> Vec<String> {
+    popup_rows(
+        workspace,
+        &["but discard ", "but unapply ", "but uncommit "],
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn d_on_a_lane_offers_to_discard_unapply_or_uncommit_it_with_cancel_first() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+
+    press_d_on(&mut workspace, "[feature]");
+
+    assert!(workspace.captures_text_input());
+    assert_eq!(
+        removal_rows(&mut workspace),
+        [
+            "but discard feature",
+            "but unapply feature",
+            "but uncommit feature"
+        ]
+    );
+    let popup = words(&right_text(&mut workspace));
+    assert!(
+        popup.contains("Run `but undo` before you edit files"),
+        "{popup}"
+    );
+    let details = [
+        "Delete the lane and its commits. The remote branch stays.",
+        "Take the lane and its stack out of the workspace. `but apply <top>` brings it back.",
+        "Delete the lane and keep its changes as uncommitted changes.",
+    ];
+    assert!(!details.iter().any(|d| popup.contains(d)), "{popup}");
+    for detail in details {
+        press(&mut workspace, &[KeyCode::Down]);
+        let popup = words(&right_text(&mut workspace));
+        assert!(popup.contains(detail), "{detail}\n{popup}");
+    }
+}
+
+/// The `discard`, `unapply` and `uncommit` command lines that the
+/// stand-in in `stubs` ran.
+#[cfg(unix)]
+fn removals(stubs: &Path) -> Vec<String> {
+    crate::cli::browse::vcs::test_support::but_log(stubs)
+        .into_iter()
+        .filter(|line| {
+            let verb = line.split(' ').next().unwrap_or_default();
+            ["discard", "unapply", "uncommit"].contains(&verb)
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_on_a_lane_choice_runs_it_on_the_lane_by_its_name() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+
+    let row = row_of(&mut workspace, "[feature]");
+    click(&mut workspace, 5, row);
+    for downs in 1..=3 {
+        press(&mut workspace, &[KeyCode::Char('d')]);
+        press(&mut workspace, &vec![KeyCode::Down; downs]);
+        press(&mut workspace, &[KeyCode::Enter]);
+        right_text(&mut workspace);
+        assert!(!workspace.captures_text_input(), "{downs}");
+    }
+
+    assert_eq!(
+        removals(stubs.path()),
+        ["discard feature", "unapply feature", "uncommit feature"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn d_on_a_commit_offers_to_discard_or_uncommit_it_by_its_full_id() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+    let commit = TestRepo::open(dir.path()).rev("feature");
+
+    press_d_on(&mut workspace, "abcd add feature");
+    assert_eq!(
+        removal_rows(&mut workspace),
+        [
+            format!("but discard {commit}"),
+            format!("but uncommit {commit}")
+        ]
+    );
+    for detail in [
+        "Drop the commit. Commits above it rebase and can conflict.",
+        "Move the changes of the commit to uncommitted changes.",
+    ] {
+        press(&mut workspace, &[KeyCode::Down]);
+        let popup = words(&right_text(&mut workspace));
+        assert!(popup.contains(detail), "{detail}\n{popup}");
+    }
+    press(&mut workspace, &[KeyCode::Esc]);
+
+    for downs in 1..=2 {
+        press(&mut workspace, &[KeyCode::Char('d')]);
+        press(&mut workspace, &vec![KeyCode::Down; downs]);
+        press(&mut workspace, &[KeyCode::Enter]);
+        right_text(&mut workspace);
+        assert!(!workspace.captures_text_input(), "{downs}");
+    }
+    assert_eq!(
+        removals(stubs.path()),
+        [format!("discard {commit}"), format!("uncommit {commit}")]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn esc_or_enter_on_cancel_closes_the_removal_popup_and_runs_nothing() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+
+    for text in ["[feature]", "abcd add feature"] {
+        let row = row_of(&mut workspace, text);
+        click(&mut workspace, 5, row);
+        for keys in [&[KeyCode::Esc][..], &[KeyCode::Enter]] {
+            press(&mut workspace, &[KeyCode::Char('d')]);
+            assert!(workspace.captures_text_input(), "{text}");
+            press(&mut workspace, keys);
+            right_text(&mut workspace);
+            assert!(!workspace.captures_text_input(), "{text} {keys:?}");
+        }
+    }
+
+    assert_eq!(removals(stubs.path()), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn d_on_a_pushed_lane_or_one_with_a_pull_request_warns_that_they_stay() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let feature = TestRepo::open(dir.path()).rev("feature");
+    let lane = status_branch("fe", "feature", &[("abcd", &feature, "add feature")]);
+    let status = write_status(dir.path(), &[std::slice::from_ref(&lane)]);
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+    let pushed_lane = lane.replace("completelyUnpushed", "nothingToPush");
+    let reviewed_lane = lane.replace(
+        "\"branchStatus\"",
+        "\"reviewId\": \"(#12)\", \"branchStatus\"",
+    );
+    let mut popup_on = |text: &str, lane: &String| {
+        write_status(dir.path(), &[std::slice::from_ref(lane)]);
+        press_d_on(&mut workspace, text);
+        let popup = words(&right_text(&mut workspace));
+        press(&mut workspace, &[KeyCode::Esc]);
+        popup
+    };
+
+    let unpushed = popup_on("[feature]", &lane);
+    let pushed = popup_on("abcd add feature", &pushed_lane);
+    let reviewed = popup_on("[feature]", &reviewed_lane);
+    write_status(dir.path(), &[]);
+    press_d_on(&mut workspace, "abcd add feature");
+    let unread = words(&right_text(&mut workspace));
+
+    assert!(!unpushed.contains("stay"), "{unpushed}");
+    assert!(
+        pushed.contains("The remote branch fork/feature stays."),
+        "{pushed}"
+    );
+    assert!(
+        reviewed.contains("The remote branch fork/feature and PR #12 stay."),
+        "{reviewed}"
+    );
+    assert!(
+        unread.contains("Cannot read the push state: but status does not list feature"),
+        "{unread}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_removal_runs_nothing_when_the_lane_or_the_commit_changed_since_d() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let repo = TestRepo::open(dir.path());
+    let feature = repo.rev("feature");
+    let lane = status_branch("fe", "feature", &[("abcd", &feature, "add feature")]);
+    let status = write_status(dir.path(), &[std::slice::from_ref(&lane)]);
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+    let parent = repo.rev("feature~1");
+    let moved = status_branch("fe", "feature", &[("abcd", &parent, "add feature")]);
+    let short = &feature[..7];
+    let cases = [
+        (
+            "[feature]",
+            None,
+            "but status no longer lists the lane feature.".to_string(),
+        ),
+        (
+            "abcd add feature",
+            Some(&moved),
+            format!("but status no longer lists the commit {short}."),
+        ),
+        (
+            "[feature]",
+            Some(&moved),
+            "The lane feature changed since the popup opened.".to_string(),
+        ),
+    ];
+
+    for (text, after, message) in cases {
+        write_status(dir.path(), &[std::slice::from_ref(&lane)]);
+        press_d_on(&mut workspace, text);
+        let stacks: Vec<&[String]> = after.map(std::slice::from_ref).into_iter().collect();
+        write_status(dir.path(), &stacks);
+        press(&mut workspace, &[KeyCode::Down, KeyCode::Enter]);
+
+        let popup = words(&right_text(&mut workspace));
+        assert!(workspace.captures_text_input(), "{text}");
+        assert!(popup.contains(&message), "{message}\n{popup}");
+        assert!(popup.contains("Nothing ran."), "{popup}");
+        press(&mut workspace, &[KeyCode::Esc]);
+    }
+
+    assert_eq!(removals(stubs.path()), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_refused_removal_shows_every_line_of_the_error_and_offers_no_undo() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+    let commit = TestRepo::open(dir.path()).rev("feature");
+    let error = "Error: Cannot uncommit commits that would result in merge conflicts\n\n\
+                 Hint: Later commits depend on these changes.\n";
+    fs::write(stubs.path().join("remove-error"), error).unwrap();
+    press_d_on(&mut workspace, "abcd add feature");
+
+    press(
+        &mut workspace,
+        &[KeyCode::Down, KeyCode::Down, KeyCode::Enter],
+    );
+
+    let popup = words(&right_text(&mut workspace));
+    assert_eq!(removals(stubs.path()), [format!("uncommit {commit}")]);
+    assert!(workspace.captures_text_input());
+    assert!(
+        popup.contains(
+            "Error: Cannot uncommit commits that would result in merge conflicts \
+             Hint: Later commits depend on these changes."
+        ),
+        "{popup}"
+    );
+    assert!(!popup.contains("but undo"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_removal_that_leaves_a_conflict_shows_the_warning_of_but_after_the_refresh() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+    let repo = TestRepo::open(dir.path());
+    let warning = "warning: this operation left 1 commit(s) conflicted: 1c3cfab. \
+                   Resolve with `but resolve`, or back out with `but undo`.";
+    fs::write(stubs.path().join("remove-warning"), format!("{warning}\n")).unwrap();
+
+    for (text, run) in [
+        ("u1 draft upper", format!("discard {}", repo.rev("upper~1"))),
+        ("[feature]", "discard feature".to_string()),
+    ] {
+        press_d_on(&mut workspace, text);
+        // A ref moves, so the refresh reads `but status` again.
+        repo.git(&["branch", &format!("moved-{}", run.len())]);
+        press(&mut workspace, &[KeyCode::Down, KeyCode::Enter]);
+
+        let popup = words(&right_text(&mut workspace));
+        let log = crate::cli::browse::vcs::test_support::but_log(stubs.path());
+        let after: Vec<&String> = log.iter().skip_while(|line| **line != run).collect();
+        assert!(after.iter().any(|line| *line == "status"), "{log:#?}");
+        assert!(workspace.captures_text_input(), "{text}");
+        assert!(popup.contains(warning), "{popup}");
+        assert!(popup.contains("Discard"), "{popup}");
+        assert_eq!(removal_rows(&mut workspace), Vec::<String>::new());
+        press(&mut workspace, &[KeyCode::Esc]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unapply_that_checks_out_the_last_stack_leaves_its_lanes_in_gitbutler_mode() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let repo = TestRepo::open(dir.path());
+    let status = stacked_status(dir.path());
+    let before = fs::read_to_string(&status).unwrap();
+    let upper = status_branch(
+        "up",
+        "upper",
+        &[
+            ("u2", &repo.rev("upper"), "finish upper"),
+            ("u1", &repo.rev("upper~1"), "draft upper"),
+        ],
+    );
+    let lower = status_branch(
+        "fe",
+        "feature",
+        &[("f1", &repo.rev("feature"), "add feature")],
+    );
+    write_status(dir.path(), &[&[upper, lower]]);
+    let after = stubs.path().join("after-status.json");
+    fs::rename(&status, &after).unwrap();
+    fs::write(&status, before).unwrap();
+    repo.git(&["branch", "-f", "gitbutler/workspace"]);
+    repo.set_head("gitbutler/workspace");
+    // What `but unapply` does when one stack is left: `but status`
+    // lists that stack, and HEAD leaves `gitbutler/workspace`.
+    let script = format!(
+        "cp '{}' '{}'\ngit -C '{}' symbolic-ref HEAD refs/heads/upper\n",
+        after.display(),
+        status.display(),
+        dir.path().display()
+    );
+    fs::write(stubs.path().join("remove-after"), script).unwrap();
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+    press_d_on(&mut workspace, "[empty]");
+
+    press(
+        &mut workspace,
+        &[KeyCode::Down, KeyCode::Down, KeyCode::Enter],
+    );
+
+    let branches = left_text(&mut workspace);
+    assert_eq!(removals(stubs.path()), ["unapply empty"]);
+    assert_eq!(repo.git(&["symbolic-ref", "HEAD"]), "refs/heads/upper");
+    assert!(!workspace.captures_text_input());
+    assert!(branches.contains("┊╭┄ up [upper]"), "{branches}");
+    assert!(branches.contains("[feature]"), "{branches}");
+    assert!(!branches.contains("[empty]"), "{branches}");
+}
+
+#[cfg(unix)]
+#[test]
+fn d_does_nothing_in_git_mode_or_outside_the_applied_lanes() {
+    let dir = based_fixture();
+    let mut git = workspace(dir.path());
+    show(&mut git, '2');
+    for text in ["shout greeting", "feature"] {
+        press_d_on(&mut git, text);
+        assert!(!git.captures_text_input(), "{text}");
+    }
+
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+    for text in ["parked", "(common base)"] {
+        press_d_on(&mut workspace, text);
+        assert!(!workspace.captures_text_input(), "{text}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn d_is_reserved_only_on_an_applied_lane_or_its_commits_in_the_side_list() {
+    let dir = fixture();
+    let mut git = workspace(dir.path());
+    show(&mut git, '2');
+    assert!(!git.reserves_key(KeyCode::Char('d')));
+
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+    for (text, reserved) in [
+        ("[feature]", true),
+        ("abcd add feature", true),
+        ("parked", false),
+        ("(common base)", false),
+    ] {
+        let row = row_of(&mut workspace, text);
+        click(&mut workspace, 5, row);
+        assert_eq!(
+            workspace.reserves_key(KeyCode::Char('d')),
+            reserved,
+            "{text}"
+        );
+    }
+
+    let row = row_of(&mut workspace, "[feature]");
+    click(&mut workspace, 5, row);
+    focus_main(&mut workspace);
+    assert!(!workspace.reserves_key(KeyCode::Char('d')));
+}
+
 #[cfg(unix)]
 #[test]
 fn double_clicking_a_workspace_commit_reviews_it_in_files() {

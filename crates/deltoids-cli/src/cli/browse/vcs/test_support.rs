@@ -163,3 +163,31 @@ pub(in crate::cli::browse) fn stub_rename(dir: &Path, remote: &str) {
     .unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 }
+
+/// Wrap the `but` stand-in in `dir` so that a `discard`, an `unapply`
+/// or an `uncommit` fails with the text of `remove-error` in `dir` on
+/// stderr when that file exists. Else it runs the shell script
+/// `remove-after` and writes the text of `remove-warning` on stderr,
+/// each when its file exists. Then it goes to the stand-in, which logs
+/// its arguments and exits 0 with no output. Each other command goes to
+/// the stand-in too.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn stub_remove(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("but");
+    let inner = dir.join("but-before-remove");
+    fs::rename(&script, &inner).unwrap();
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncase \"$4\" in\n  discard|unapply|uncommit)\n    [ -f '{error}' ] || {{ [ -f '{after}' ] && sh '{after}'; [ -f '{warning}' ] && cat '{warning}' >&2; exec '{inner}' \"$@\"; }}\n    shift 3\n    echo \"$*\" >> '{log}'\n    cat '{error}' >&2\n    exit 1 ;;\n  *) exec '{inner}' \"$@\" ;;\nesac\n",
+            log = dir.join("but.log").display(),
+            error = dir.join("remove-error").display(),
+            warning = dir.join("remove-warning").display(),
+            after = dir.join("remove-after").display(),
+            inner = inner.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+}

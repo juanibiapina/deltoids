@@ -470,6 +470,18 @@ pub(super) fn move_lane_args<'a>(branch: &'a str, base: Option<&'a str>) -> Vec<
     }
 }
 
+/// The arguments of the `but` command that does `removal` to `target`,
+/// a lane name or a full commit id. Never without a target: a bare
+/// `but discard` discards every uncommitted change.
+pub(super) fn removal_args(removal: super::Removal, target: &str) -> Vec<&str> {
+    let verb = match removal {
+        super::Removal::Discard => "discard",
+        super::Removal::Unapply => "unapply",
+        super::Removal::Uncommit => "uncommit",
+    };
+    vec![verb, target]
+}
+
 /// Move `commit` (a full commit id) to the top of `lane` with
 /// [`move_args`].
 pub(super) fn move_commit(
@@ -491,6 +503,58 @@ pub(super) fn move_lane(
     base: Option<&str>,
 ) -> Result<Option<String>, String> {
     run_with_warnings(program, workdir, &move_lane_args(branch, base))
+}
+
+/// Do `removal` to the lane `branch` with [`removal_args`], once
+/// `but status` shows that its newest commit is still `tip`, or that it
+/// still has no commit. Else it runs nothing. A removal that ran gives
+/// the `warning:` lines of `but`.
+pub(super) fn remove_lane(
+    program: &OsStr,
+    workdir: &Path,
+    removal: super::Removal,
+    branch: &str,
+    tip: Option<&str>,
+) -> Result<Option<String>, String> {
+    let status: Status = parse(&run(program, workdir, &["status"])?)?;
+    let lane = status
+        .stacks
+        .iter()
+        .flat_map(|stack| &stack.branches)
+        .find(|lane| lane.name == branch)
+        .ok_or_else(|| format!("but status no longer lists the lane {branch}. Nothing ran."))?;
+    if lane.commits.first().map(|commit| commit.commit_id.as_str()) != tip {
+        return Err(format!(
+            "The lane {branch} changed since the popup opened. Nothing ran. Press d again."
+        ));
+    }
+    run_with_warnings(program, workdir, &removal_args(removal, branch))
+}
+
+/// Do `removal` to `commit` (a full commit id) with [`removal_args`],
+/// once `but status` shows the commit in a lane. Else it runs nothing.
+/// A removal that ran gives the `warning:` lines of `but`, such as a
+/// conflict it left.
+pub(super) fn remove_commit(
+    program: &OsStr,
+    workdir: &Path,
+    removal: super::Removal,
+    commit: &str,
+) -> Result<Option<String>, String> {
+    let status: Status = parse(&run(program, workdir, &["status"])?)?;
+    let listed = status
+        .stacks
+        .iter()
+        .flat_map(|stack| &stack.branches)
+        .flat_map(|lane| &lane.commits)
+        .any(|listed| listed.commit_id == commit);
+    if !listed {
+        let short = short_id(commit);
+        return Err(format!(
+            "but status no longer lists the commit {short}. Nothing ran."
+        ));
+    }
+    run_with_warnings(program, workdir, &removal_args(removal, commit))
 }
 
 /// Run `but -C <workdir> --json <args>`. A failed exit gives the whole

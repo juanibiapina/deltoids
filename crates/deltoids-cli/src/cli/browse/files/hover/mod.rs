@@ -105,9 +105,8 @@ struct Popup {
     scroll: usize,
     /// Where the last draw put the popup.
     area: Rect,
-    /// The rendered lines, for the width and syntax theme they were
-    /// rendered at.
-    rendered: Option<(usize, String, Vec<Line<'static>>)>,
+    /// The rendered lines, for the width and theme they were rendered at.
+    rendered: Option<(usize, Theme, Vec<Line<'static>>)>,
 }
 
 pub(super) struct Hover {
@@ -292,16 +291,17 @@ impl Hover {
         if text_width == 0 {
             return;
         }
-        let fresh = popup.rendered.as_ref().is_some_and(|(width, syntax, _)| {
-            *width == text_width && *syntax == theme.syntax_theme_name
-        });
+        let fresh = popup
+            .rendered
+            .as_ref()
+            .is_some_and(|(width, rendered, _)| *width == text_width && rendered == theme);
         if !fresh {
             let code = markdown::Code {
                 language: popup.spot.language.name(),
                 highlight: popup.spot.highlight.as_deref(),
             };
             let lines = markdown::render(&popup.text, &code, text_width, theme);
-            popup.rendered = Some((text_width, theme.syntax_theme_name.clone(), lines));
+            popup.rendered = Some((text_width, theme.clone(), lines));
         }
         let lines = &popup.rendered.as_ref().expect("rendered above").2;
         let used = lines

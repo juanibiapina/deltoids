@@ -746,6 +746,30 @@ fn i_shows_info_for_the_picked_symbol_and_any_key_closes_it() {
 }
 
 #[test]
+fn a_new_theme_redraws_the_shown_info_in_it() {
+    let Fixture {
+        mut state,
+        dir: _dir,
+        ..
+    } = fixture(hovering("What the cart saves, in `cents`."));
+    open(&mut state, "src/main.rs");
+    cursor_to(&mut state, "src/main.rs", LineSide::New, 5);
+    press(&mut state, KeyCode::Char('i'));
+    let (row, column) = spot(&mut state, "cents");
+    let next = Theme {
+        border_active: (1, 2, 3),
+        ..theme()
+    };
+
+    let buffer = test_screen::settled_with(&mut state, &next);
+
+    assert_eq!(
+        buffer[(column, row)].fg,
+        deltoids::render_tui::rgb_to_color(next.border_active)
+    );
+}
+
+#[test]
 fn hover_stays_quiet_where_i_says_why_there_is_nothing() {
     let Fixture {
         mut state,

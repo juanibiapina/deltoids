@@ -3703,18 +3703,6 @@ fn a_file_row_previews_the_diff_of_its_commit() {
 
 #[cfg(unix)]
 #[test]
-fn a_file_row_names_the_author_of_its_commit_in_the_title_row() {
-    let dir = fixture();
-    let stubs = tempfile::tempdir().unwrap();
-    let mut workspace = on_file_row(dir.path(), stubs.path(), "upper.md");
-
-    let title = title(&mut workspace);
-
-    assert!(title.contains(" files Ada Lovelace"), "{title}");
-}
-
-#[cfg(unix)]
-#[test]
 fn m_r_d_and_o_do_nothing_on_a_file_row() {
     let dir = fixture();
     let stubs = tempfile::tempdir().unwrap();

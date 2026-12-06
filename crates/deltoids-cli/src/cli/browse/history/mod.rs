@@ -55,6 +55,7 @@ use super::status::{self, Section};
 use super::vcs::{Branch, PullRequest, Vcs, Writer};
 use crate::pull_request::PullRequestInfo;
 
+mod browser;
 mod choice;
 mod command;
 mod cursor;
@@ -64,6 +65,7 @@ mod move_commit;
 mod reword;
 mod tree;
 
+use browser::Browser;
 use command::{CommandKey, CommandPopup, LaneAction};
 use cursor::Cursor;
 use job::Job;
@@ -185,6 +187,8 @@ pub(super) struct History {
     /// The command that runs on a worker thread, until its result
     /// comes.
     job: Option<Job>,
+    /// Opens the pull request of a lane.
+    browser: Browser,
 }
 
 impl History {
@@ -202,6 +206,12 @@ impl History {
     ) -> Self {
         self.servers = servers;
         self
+    }
+
+    /// Open URLs with `program` in place of the opener of the platform.
+    #[cfg(test)]
+    pub(in crate::cli::browse) fn open_urls_with(&mut self, program: std::ffi::OsString) {
+        self.browser = Browser::with_program(program);
     }
 
     /// The branches panel.
@@ -232,6 +242,7 @@ impl History {
             command: None,
             move_popup: None,
             job: None,
+            browser: Browser::default(),
         }
     }
 
@@ -621,6 +632,30 @@ impl History {
         self.command = Some(popup);
     }
 
+    /// `o`: open the pull request of the selected applied lane in the
+    /// browser. A failure to start the browser shows in a popup.
+    fn open_pull_request(&mut self) {
+        let Some((branch, url)) = self.selected_pull_request() else {
+            return;
+        };
+        if let Err(error) = self.browser.open(url) {
+            let title = format!("Open the PR of {}", branch.name);
+            let popup = CommandPopup::failure(&branch.name, title, vec![url.to_string()], error);
+            self.command = Some(popup);
+        }
+    }
+
+    /// The applied lane of the selected lane row and the URL of its pull
+    /// request. `None` on a commit row, and for a lane with no URL.
+    fn selected_pull_request(&self) -> Option<(&Branch, &str)> {
+        if self.tree_commit().is_some() {
+            return None;
+        }
+        let (branch, _) = self.selected_lane()?;
+        let url = branch.pr.as_ref()?.url.as_deref()?;
+        Some((branch, url))
+    }
+
     /// The applied lane of the selected row on the branches screen, with
     /// the number of lanes in its stack.
     fn selected_lane(&self) -> Option<(&Branch, usize)> {
@@ -923,6 +958,7 @@ impl Panel for History {
             KeyCode::Char('r') => self.open_reword(),
             KeyCode::Char('m') => self.open_lane_action(),
             KeyCode::Char('d') => self.open_removal(),
+            KeyCode::Char('o') => self.open_pull_request(),
             // Shift+J/K scroll the preview, as they scroll the diff from
             // the Files panel.
             KeyCode::Char('J' | 'K') => return self.forward_key(key, height),
@@ -986,6 +1022,10 @@ impl Panel for History {
         }
         let on_lane = !self.main_focused && self.selected_lane().is_some();
         if matches!(key, KeyCode::Char('m' | 'd')) && on_lane {
+            return true;
+        }
+        let opens = self.selected_pull_request().is_some();
+        if key == KeyCode::Char('o') && !self.main_focused && opens {
             return true;
         }
         self.preview_ref()

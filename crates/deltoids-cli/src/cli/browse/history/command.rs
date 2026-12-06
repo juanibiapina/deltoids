@@ -4,7 +4,7 @@
 //! it out of its stack. `d` on a GitButler lane shows the `but discard`,
 //! `but unapply` and `but uncommit` commands for the lane, and `d` on a
 //! commit of a lane shows `but discard` and `but uncommit` for the
-//! commit.
+//! commit. `o` on a lane whose pull request cannot open shows why.
 
 use crossterm::event::KeyCode;
 use ratatui::Frame;
@@ -182,6 +182,18 @@ impl CommandPopup {
             choice: ChoicePopup::new(title, intro, commands)
                 .with_details(details)
                 .with_note("Run `but undo` before you edit files to revert it.".to_string()),
+        }
+    }
+
+    /// The popup titled `title` that shows `intro` and why `branch`
+    /// failed, and offers only "Cancel".
+    pub(super) fn failure(branch: &str, title: String, intro: Vec<String>, error: String) -> Self {
+        let mut choice = ChoicePopup::new(title, intro, Vec::new());
+        choice.fail(error);
+        Self {
+            branch: branch.to_string(),
+            actions: Vec::new(),
+            choice,
         }
     }
 

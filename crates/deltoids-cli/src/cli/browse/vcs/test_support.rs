@@ -212,3 +212,40 @@ pub(in crate::cli::browse) fn stub_after_run(dir: &Path) {
     .unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 }
+
+/// A stand-in for `open` or `xdg-open` in `dir`. Each run adds a line
+/// to `opened.log` with each argument in brackets, such as `[url]`.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn stub_opener(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("opener");
+    let log = dir.join("opened.log");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n{{ printf '[%s]' \"$@\"; echo; }} >> '{}'\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+/// The lines of the opener stand-in in `dir`, once `count` lines are
+/// there or 5 seconds passed.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn opened(dir: &Path, count: usize) -> Vec<String> {
+    let start = std::time::Instant::now();
+    loop {
+        let lines: Vec<String> = fs::read_to_string(dir.join("opened.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        if lines.len() >= count || start.elapsed() > std::time::Duration::from_secs(5) {
+            return lines;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}

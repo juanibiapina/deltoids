@@ -3323,6 +3323,146 @@ fn a_gitbutler_branch_log_stops_at_the_base() {
     assert!(!log.contains("add greeting"), "{log}");
 }
 
+/// The URL of PR #31 in `but-branch-show-review.json`.
+#[cfg(unix)]
+const PR_URL: &str = "https://github.com/juanibiapina/deltoids/pull/31";
+
+/// [`reviewing_workspace`] once the review of PR #31 is in, with URLs
+/// that open with `opener`. The returned directory holds the stubbed
+/// `but`; keep it alive.
+#[cfg(unix)]
+fn pull_request_workspace(dir: &Path, opener: &Path) -> (Workspace, tempfile::TempDir) {
+    let (mut workspace, but) = reviewing_workspace(dir);
+    open_urls_with(&mut workspace, opener);
+    main_view_on_the_reviewed_lane(&mut workspace);
+    (workspace, but)
+}
+
+/// Open URLs in `workspace` with `opener`.
+#[cfg(unix)]
+fn open_urls_with(workspace: &mut Workspace, opener: &Path) {
+    let branches = workspace.status.branches_mut().unwrap();
+    branches.open_urls_with(opener.as_os_str().to_os_string());
+}
+
+/// Select the row that holds `text`, and press `o`.
+#[cfg(unix)]
+fn press_o_on(workspace: &mut Workspace, text: &str) {
+    let row = row_of(workspace, text);
+    click(workspace, 5, row);
+    press(workspace, &[KeyCode::Char('o')]);
+}
+
+#[cfg(unix)]
+#[test]
+fn o_on_a_lane_opens_its_pull_request_in_the_browser() {
+    use crate::cli::browse::vcs::test_support::{opened, stub_opener};
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let opener = stub_opener(stubs.path());
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+
+    press_o_on(&mut workspace, "[fix-tui-terminal-query]");
+
+    assert_eq!(opened(stubs.path(), 1), [format!("[{PR_URL}]")]);
+    assert!(!workspace.captures_text_input());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_opener_that_cannot_start_shows_why_in_a_popup() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let missing = stubs.path().join("no-opener");
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &missing);
+
+    press_o_on(&mut workspace, "[fix-tui-terminal-query]");
+
+    assert!(workspace.captures_text_input());
+    let popup = words(&right_text(&mut workspace));
+    assert!(popup.contains("Cannot start "), "{popup}");
+    assert!(popup.contains("No such file or directory"), "{popup}");
+    press(&mut workspace, &[KeyCode::Esc]);
+    assert!(!workspace.captures_text_input());
+}
+
+/// An opener that cannot start, in `stubs`: an `o` that acts shows a
+/// popup at once.
+#[cfg(unix)]
+fn missing_opener(stubs: &Path) -> std::path::PathBuf {
+    stubs.join("no-opener")
+}
+
+#[cfg(unix)]
+#[test]
+fn o_on_a_commit_of_a_lane_with_a_pull_request_does_nothing() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let opener = missing_opener(stubs.path());
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+
+    press_o_on(&mut workspace, "Note the TUI color query fix");
+
+    assert!(
+        !workspace.captures_text_input(),
+        "{}",
+        right_text(&mut workspace)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn o_beats_a_custom_command_only_on_a_lane_with_the_url_of_a_pull_request() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let opener = missing_opener(stubs.path());
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+    let reserved = |workspace: &mut Workspace, text: &str| {
+        let row = row_of(workspace, text);
+        click(workspace, 5, row);
+        workspace.reserves_key(KeyCode::Char('o'))
+    };
+
+    assert!(reserved(&mut workspace, "[fix-tui-terminal-query]"));
+    assert!(!reserved(&mut workspace, "Note the TUI color query fix"));
+    assert!(!reserved(&mut workspace, "[feat-tui-repo-config]"));
+}
+
+#[cfg(unix)]
+#[test]
+fn o_does_nothing_on_a_lane_without_the_url_of_a_pull_request() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    // `but status` gives the number of the PR, and no URL.
+    let status = but_fixture("but-status-review.json");
+    let mut workspace = gitbutler_workspace(dir.path(), stubs.path(), &status);
+    open_urls_with(&mut workspace, &missing_opener(stubs.path()));
+    show(&mut workspace, '2');
+
+    for lane in ["[feat-tui-repo-config]", "[fix-tui-terminal-query] #31"] {
+        press_o_on(&mut workspace, lane);
+        assert!(!workspace.captures_text_input(), "{lane}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn o_does_nothing_on_a_branch_in_git_mode() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(dir.path());
+    open_urls_with(&mut workspace, &missing_opener(stubs.path()));
+    show(&mut workspace, '2');
+
+    let row = row_of(&mut workspace, "feature");
+    click(&mut workspace, 5, row);
+    let before = right_text(&mut workspace);
+    press(&mut workspace, &[KeyCode::Char('o')]);
+
+    assert!(!workspace.captures_text_input());
+    assert_eq!(right_text(&mut workspace), before);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_commit_preview_reads_like_git_show() {

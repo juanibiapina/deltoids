@@ -173,11 +173,8 @@ fn navigation_frame_costs() {
 }
 
 fn cache_epoch(width: usize) -> CacheEpoch {
-    CacheEpoch {
-        width,
-        // Match the theme the render path keys on (test_support `theme()`).
-        syntax_theme: deltoids::theme_name_key(&theme().syntax_theme_name),
-    }
+    // Match the theme the render path keys on (test_support `theme()`).
+    CacheEpoch::new(width, &theme())
 }
 
 /// A file whose diff has context, a removed line, and an added line at

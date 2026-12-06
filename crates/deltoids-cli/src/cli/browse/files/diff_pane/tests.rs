@@ -3,12 +3,9 @@ use crate::cli::browse::files::model::ResolvedFile;
 use crate::cli::browse::files::test_support::*;
 
 fn cache_epoch(width: usize) -> CacheEpoch {
-    CacheEpoch {
-        width,
-        // Match the theme the render path keys on (test_support `theme()`),
-        // so a render-produced epoch compares equal to this helper's.
-        syntax_theme: deltoids::theme_name_key(&theme().syntax_theme_name),
-    }
+    // Match the theme the render path keys on (test_support `theme()`),
+    // so a render-produced epoch compares equal to this helper's.
+    CacheEpoch::new(width, &theme())
 }
 use crate::cli::browse::files::{Focus, handle_key};
 use crate::cli::browse::scroll::SCROLL_STEP_LARGE;
@@ -310,14 +307,14 @@ fn diff_cache_width_change_clears_store() {
 #[test]
 fn diff_cache_syntax_theme_change_clears_store() {
     let mut cache = DiffCache::default();
-    let mono = CacheEpoch {
-        width: 80,
-        syntax_theme: "Monokai Extended",
-    };
-    let tokyo = CacheEpoch {
-        syntax_theme: "TokyoNight",
-        ..mono
-    };
+    let mono = CacheEpoch::new(80, &theme());
+    let tokyo = CacheEpoch::new(
+        80,
+        &Theme {
+            syntax_theme_name: "TokyoNight".into(),
+            ..theme()
+        },
+    );
     cache.insert(mono, 0, vec![DiffRow::plain(Line::from("a"))]);
     assert!(cache.contains(mono, 0));
     // A live theme switch changes the epoch, so the store is dropped and

@@ -86,6 +86,8 @@ mod snapshot;
 mod stage_panes;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod theme_tests;
 
 use crate::pull_request::PullRequestInfo;
 use diff_pane::{DiffPane, Header, HunkLabels, SCROLL_STEP_SMALL};

@@ -32,7 +32,7 @@ pub enum ColorMode {
 /// Theme colors used by deltoids rendering.
 ///
 /// All colors are stored as RGB tuples `(r, g, b)`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Theme {
     /// Background for added diff lines.
     pub diff_added_bg: (u8, u8, u8),

@@ -89,16 +89,34 @@ fn text(buffer: &Buffer) -> Vec<String> {
         .collect()
 }
 
+/// The settled frame drawn with `theme`.
+pub(super) fn settled_with(mode: &mut impl Mode, theme: &Theme) -> Buffer {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let buffer = draw_with(mode, theme);
+        let work = mode.background(true);
+        if !work.pending && !work.changed {
+            return buffer;
+        }
+        assert!(Instant::now() < deadline, "background never settled");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// One frame, without waiting for background work.
 pub(super) fn draw(mode: &mut impl Mode) -> Buffer {
-    let theme = Theme::default();
+    draw_with(mode, &Theme::default())
+}
+
+/// One frame drawn with `theme`, without waiting for background work.
+fn draw_with(mode: &mut impl Mode, theme: &Theme) -> Buffer {
     let mut term = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
     term.draw(|frame| {
         let area: Rect = frame.area();
         let (left, divider, right) = split_columns(area, LEFT);
-        pane::draw_divider(frame, divider, area, &theme);
-        mode.draw(frame, left, right, &theme, DrawBudget::Full);
-        pane::draw_junction(frame, divider, area, &theme);
+        pane::draw_divider(frame, divider, area, theme);
+        mode.draw(frame, left, right, theme, DrawBudget::Full);
+        pane::draw_junction(frame, divider, area, theme);
     })
     .unwrap();
     term.backend().buffer().clone()

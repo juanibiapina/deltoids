@@ -82,6 +82,7 @@ pub(super) const KEY_SECTIONS: &[HelpSection] = &[
             ("m", "merge or move the lane / move the commit"),
             ("d", "discard / unapply / uncommit lane or commit"),
             ("o", "open the lane's pull request in the browser"),
+            ("z", "show / hide the files under each commit"),
         ],
     },
     HelpSection {

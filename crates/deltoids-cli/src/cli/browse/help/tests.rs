@@ -72,6 +72,21 @@ fn help_keys_document_q_as_a_quit_key() {
 }
 
 #[test]
+fn the_branches_help_lists_z_for_the_files_under_each_commit() {
+    let branches = KEY_SECTIONS
+        .iter()
+        .find(|s| s.title == "Branches")
+        .expect("help popup must have a Branches section");
+    assert!(
+        branches
+            .rows
+            .contains(&("z", "show / hide the files under each commit")),
+        "{:?}",
+        branches.rows
+    );
+}
+
+#[test]
 fn mouse_gestures_live_only_in_the_mouse_section() {
     for (binding, _) in all_key_rows() {
         assert!(

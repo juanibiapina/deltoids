@@ -115,7 +115,7 @@ fn resolve_theme_applies_field_overrides_on_top_of_palette() {
         status_added: Some("#445566".into()),
         ..Default::default()
     };
-    let theme = resolve_theme(ColorMode::Light, &overlay);
+    let theme = resolve_theme(ColorMode::Light, "GitHub", &overlay);
     // Override wins for the specified fields.
     assert_eq!(theme.diff_added_bg, (0x11, 0x22, 0x33));
     assert_eq!(theme.status_added, (0x44, 0x55, 0x66));
@@ -304,8 +304,12 @@ fn unknown_and_none_fall_back_to_default() {
 }
 
 fn loaded_syntax_theme(toml: &str, detected: Option<ColorMode>) -> String {
+    loaded_theme(toml, detected).syntax_theme_name
+}
+
+fn loaded_theme(toml: &str, detected: Option<ColorMode>) -> Theme {
     let (explicit, overlay) = parse_theme_config(toml).expect("a valid config");
-    theme_from_config(&OnceLock::new(), explicit, &overlay, || detected).syntax_theme_name
+    theme_from_config(&OnceLock::new(), explicit, &overlay, || detected)
 }
 
 #[test]
@@ -438,4 +442,90 @@ fn one_terminal_query_picks_both_the_palette_and_the_syntax_theme() {
     assert_eq!(queries.get(), 1);
     assert_eq!(theme.diff_added_bg, (0xd0, 0xff, 0xd0));
     assert_eq!(theme.syntax_theme_name, "Solarized (light)");
+}
+
+/// Added, added emphasis, deleted and deleted emphasis backgrounds.
+fn diff_backgrounds(theme: &Theme) -> [(u8, u8, u8); 4] {
+    [
+        theme.diff_added_bg,
+        theme.diff_added_emph_bg,
+        theme.diff_deleted_bg,
+        theme.diff_deleted_emph_bg,
+    ]
+}
+
+#[test]
+fn tokyo_night_keeps_the_tokyo_night_diff_colors_in_dark_mode() {
+    let toml = r#"
+        [theme]
+        syntax_theme_dark = "TokyoNight"
+    "#;
+
+    let theme = loaded_theme(toml, Some(ColorMode::Dark));
+
+    assert_eq!(
+        diff_backgrounds(&theme),
+        [(32, 48, 59), (44, 90, 102), (55, 34, 44), (113, 49, 55)]
+    );
+}
+
+#[test]
+fn dark_themes_other_than_tokyo_night_get_the_delta_dark_diff_colors() {
+    let solarized = r#"
+        [theme]
+        syntax_theme_dark = "Solarized (dark)"
+    "#;
+    let delta_dark = [
+        (0x00, 0x28, 0x00),
+        (0x00, 0x60, 0x00),
+        (0x3f, 0x00, 0x01),
+        (0x90, 0x10, 0x11),
+    ];
+
+    for toml in [solarized, ""] {
+        let theme = loaded_theme(toml, Some(ColorMode::Dark));
+        assert_eq!(
+            diff_backgrounds(&theme),
+            delta_dark,
+            "{}",
+            theme.syntax_theme_name
+        );
+    }
+}
+
+#[test]
+fn light_mode_keeps_the_light_diff_colors_for_every_theme() {
+    let light = [
+        (0xd0, 0xff, 0xd0),
+        (0xa0, 0xef, 0xa0),
+        (0xff, 0xe0, 0xe0),
+        (0xff, 0xc0, 0xc0),
+    ];
+
+    for name in ["TokyoNight", "Solarized (light)", "GitHub"] {
+        let toml = format!("[theme]\nsyntax_theme_light = \"{name}\"");
+        let theme = loaded_theme(&toml, Some(ColorMode::Light));
+        assert_eq!(diff_backgrounds(&theme), light, "{name}");
+    }
+}
+
+#[test]
+fn a_hex_override_beats_the_delta_dark_diff_colors() {
+    let toml = r##"
+        [theme]
+        syntax_theme_dark = "Solarized (dark)"
+        diff_added_bg = "#112233"
+    "##;
+
+    let theme = loaded_theme(toml, Some(ColorMode::Dark));
+
+    assert_eq!(
+        diff_backgrounds(&theme),
+        [
+            (0x11, 0x22, 0x33),
+            (0x00, 0x60, 0x00),
+            (0x3f, 0x00, 0x01),
+            (0x90, 0x10, 0x11),
+        ]
+    );
 }

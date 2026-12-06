@@ -339,9 +339,11 @@ fn apply_app_command(
         // name), so the forced `Full` frame re-highlights every cached block
         // without re-parsing.
         AppCommand::SetSyntaxTheme(name) => {
-            theme.syntax_theme_name = name.to_string();
-            shell.force_full = true;
-            shell.repaint = true;
+            let next = Theme {
+                syntax_theme_name: name.to_string(),
+                ..theme.clone()
+            };
+            shell.set_theme(theme, next);
         }
         // An `$EDITOR` run for a panel's text: suspend, edit, restore, and
         // hand the outcome back so the panel reads the file or keeps its
@@ -843,6 +845,14 @@ impl Shell {
                 AppCommand::SetSyntaxTheme(name)
             }
         }
+    }
+
+    /// Install `next` as the theme of the running TUI, and draw the next
+    /// frame in full with it.
+    fn set_theme(&mut self, theme: &mut Theme, next: Theme) {
+        *theme = next;
+        self.force_full = true;
+        self.repaint = true;
     }
 
     /// The custom command bound to `key`, if any.

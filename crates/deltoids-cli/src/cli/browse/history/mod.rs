@@ -72,7 +72,7 @@ use job::Job;
 use log_view::LogView;
 use move_commit::{MoveKey, MovePopup};
 use reword::{RewordKey, RewordPopup};
-use tree::{Key, Tree};
+use tree::{FileLists, Key, Tree};
 
 /// How many commits one page of a commit list loads.
 const PAGE: usize = 200;
@@ -157,6 +157,10 @@ pub(super) struct History {
     screen: Screen,
     main_focused: bool,
     tree: Result<Tree, String>,
+    /// Whether each commit of the branches screen lists its files.
+    show_files: bool,
+    /// The file list of each commit, by its git ID, as far as loaded.
+    file_lists: FileLists,
     branch_cursor: Cursor,
     /// Each row's log for the branches screen's main view.
     logs: HashMap<Key, Result<Vec<git::Commit>, String>>,
@@ -218,13 +222,15 @@ impl History {
 
     /// The branches panel.
     pub(super) fn branches(mut vcs: Vcs) -> Self {
-        let tree = vcs.overview().map(Tree::new);
+        let tree = vcs.overview().map(|content| Tree::new(content, None));
         let mut branch_cursor = Cursor::default();
         if let Ok(tree) = &tree {
             branch_cursor.selected = tree.snap(0, true);
         }
         Self {
             tree,
+            show_files: false,
+            file_lists: FileLists::new(),
             vcs,
             screen: Screen::Branches,
             main_focused: false,
@@ -256,7 +262,8 @@ impl History {
         self.now = now();
         let row = self.branch_cursor.selected;
         let key = self.selected_key();
-        self.tree = self.vcs.overview().map(Tree::new);
+        let files = self.show_files.then_some(&self.file_lists);
+        self.tree = self.vcs.overview().map(|content| Tree::new(content, files));
         if let Ok(tree) = &self.tree {
             self.branch_cursor.selected = key
                 .and_then(|key| tree.find(&key))

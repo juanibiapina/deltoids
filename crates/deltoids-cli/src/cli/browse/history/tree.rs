@@ -3,9 +3,11 @@
 //! then the other branches under a heading.
 //!
 //! The uncommitted changes sit above these rows in the Status panel.
-//! Branch, commit and base rows can be selected; the base opens like a
-//! branch whose log starts at the base commit. Graph connectors are
-//! there to read.
+//! You can select branch, commit, base and file rows. The base opens like
+//! a branch whose log starts at the base commit. The other rows are there
+//! to read: graph connectors, `Loading…` and `… N more files`.
+
+use std::collections::HashMap;
 
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -26,7 +28,17 @@ pub(super) enum Key {
     Commit(String),
     /// The common base, whatever its commit or target.
     Base,
+    File {
+        commit: String,
+        path: String,
+    },
 }
+
+/// How many file rows a commit lists before one row for the rest.
+const FILE_ROWS: usize = 20;
+
+/// The paths that each commit changes, by the git ID of the commit.
+pub(super) type FileLists = HashMap<String, Vec<String>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Row {
@@ -39,6 +51,16 @@ enum Row {
         commit: usize,
         id_width: usize,
     },
+    /// A path that the commit above changes, when the files show.
+    File {
+        branch: usize,
+        commit: usize,
+        file: usize,
+    },
+    /// `Loading…`: the files of the commit above have not come yet.
+    FilesLoading,
+    /// `… 5 more files`: the files of the commit above past the cap.
+    MoreFiles(usize),
     /// `┊ …`: the stack lists only the newest commits of the branch.
     More,
     /// `┊ origin/main +2`: commits the target has past the base.
@@ -59,21 +81,26 @@ pub(super) struct Tree {
     /// The base as a branch, for its log and commit list.
     base_branch: Option<Branch>,
     heading: &'static str,
+    /// The file list of each commit with file rows.
+    files: FileLists,
     rows: Vec<Row>,
 }
 
 impl Tree {
-    pub(super) fn new(content: OverviewContent) -> Self {
+    /// The rows of `content`. With `files`, each commit lists the files
+    /// of its list below it.
+    pub(super) fn new(content: OverviewContent, files: Option<&FileLists>) -> Self {
         let mut tree = Self {
             branches: Vec::new(),
             stack_sizes: Vec::new(),
             base_branch: content.base.as_ref().map(Base::branch),
             base: content.base,
             heading: content.others_heading,
+            files: FileLists::new(),
             rows: Vec::new(),
         };
         for stack in content.stacks {
-            tree.push_stack(stack);
+            tree.push_stack(stack, files);
         }
         if tree.base.as_ref().is_some_and(|base| base.behind > 0) {
             tree.rows.push(Row::Upstream);
@@ -88,41 +115,64 @@ impl Tree {
             tree.rows.push(Row::Heading);
         }
         for branch in content.others {
-            tree.push_branch(branch, None);
+            tree.push_branch(branch, None, files);
         }
         tree
     }
 
     /// A stack's branches, each with its commits, closed by `├╯` and a
     /// spacer.
-    fn push_stack(&mut self, stack: Stack) {
+    fn push_stack(&mut self, stack: Stack, files: Option<&FileLists>) {
         let size = stack.branches.len();
         for (position, branch) in stack.branches.into_iter().enumerate() {
             if position > 0 {
                 self.rows.push(Row::Connector("┊│"));
             }
             let notch = if position == 0 { '╭' } else { '├' };
-            self.push_branch(branch, Some(notch));
+            self.push_branch(branch, Some(notch), files);
         }
         self.stack_sizes.resize(self.branches.len(), size);
         self.rows.push(Row::Connector("├╯"));
         self.rows.push(Row::Connector("┊"));
     }
 
-    fn push_branch(&mut self, branch: Branch, notch: Option<char>) {
+    fn push_branch(&mut self, branch: Branch, notch: Option<char>, files: Option<&FileLists>) {
         let index = self.branches.len();
         self.rows.push(Row::Branch { index, notch });
         let id_width = branch.commits.iter().map(|c| c.id.len()).max().unwrap_or(0);
-        self.rows
-            .extend((0..branch.commits.len()).map(|commit| Row::Commit {
+        for (commit, status) in branch.commits.iter().enumerate() {
+            self.rows.push(Row::Commit {
                 branch: index,
                 commit,
                 id_width,
-            }));
+            });
+            if let Some(files) = files {
+                self.push_files(files, &status.commit.id, index, commit);
+            }
+        }
         if branch.truncated {
             self.rows.push(Row::More);
         }
         self.branches.push(branch);
+    }
+
+    /// The rows of the files of commit `sha`, at `commit` in `branch`,
+    /// up to [`FILE_ROWS`], or `Loading…` while `files` lacks its list.
+    fn push_files(&mut self, files: &FileLists, sha: &str, branch: usize, commit: usize) {
+        let Some(list) = files.get(sha) else {
+            self.rows.push(Row::FilesLoading);
+            return;
+        };
+        let shown = list.len().min(FILE_ROWS);
+        self.rows.extend((0..shown).map(|file| Row::File {
+            branch,
+            commit,
+            file,
+        }));
+        if list.len() > shown {
+            self.rows.push(Row::MoreFiles(list.len() - shown));
+        }
+        self.files.insert(sha.to_string(), list.clone());
     }
 
     /// Whether any row before `row` can be selected.
@@ -142,7 +192,7 @@ impl Tree {
     pub(super) fn is_selectable(&self, row: usize) -> bool {
         matches!(
             self.rows.get(row),
-            Some(Row::Branch { .. } | Row::Commit { .. } | Row::Base)
+            Some(Row::Branch { .. } | Row::Commit { .. } | Row::Base | Row::File { .. })
         )
     }
 
@@ -204,12 +254,44 @@ impl Tree {
         match self.rows.get(row)? {
             Row::Base => Some(Key::Base),
             Row::Branch { index, .. } => Some(Key::Branch(self.branches.get(*index)?.name.clone())),
+            Row::File { .. } => {
+                let (commit, path) = self.file(row)?;
+                Some(Key::File {
+                    commit: commit.id.clone(),
+                    path: path.to_string(),
+                })
+            }
             _ => self.commit(row).map(|c| Key::Commit(c.id.clone())),
         }
     }
 
+    /// The file on `row`, with the commit that changes it.
+    fn file(&self, row: usize) -> Option<(&git::Commit, &str)> {
+        match self.rows.get(row)? {
+            Row::File {
+                branch,
+                commit,
+                file,
+            } => {
+                let commit = &self.branches.get(*branch)?.commits.get(*commit)?.commit;
+                Some((commit, self.path(commit, *file)?))
+            }
+            _ => None,
+        }
+    }
+
+    /// The path at `file` in the list of `commit`.
+    fn path(&self, commit: &git::Commit, file: usize) -> Option<&str> {
+        Some(self.files.get(&commit.id)?.get(file)?.as_str())
+    }
+
+    /// The row of `key`. A file with no row finds the row of its commit.
     pub(super) fn find(&self, key: &Key) -> Option<usize> {
-        (0..self.len()).find(|&row| self.key(row).as_ref() == Some(key))
+        let row = (0..self.len()).find(|&row| self.key(row).as_ref() == Some(key));
+        match key {
+            Key::File { commit, .. } if row.is_none() => self.find(&Key::Commit(commit.clone())),
+            _ => row,
+        }
     }
 
     pub(super) fn lines(&self, now: i64, theme: &Theme) -> Vec<Line<'static>> {
@@ -230,6 +312,16 @@ impl Tree {
                     commit,
                     id_width,
                 } => commit_line(&self.branches[branch].commits[commit], id_width, &style),
+                Row::File {
+                    branch,
+                    commit,
+                    file,
+                } => {
+                    let commit = &self.branches[branch].commits[commit].commit;
+                    Line::raw(self.path(commit, file).unwrap_or_default().to_string())
+                }
+                Row::FilesLoading => Line::raw("Loading…"),
+                Row::MoreFiles(rest) => Line::raw(format!("… {rest} more files")),
                 Row::More => Line::from(vec![Span::raw("┊ "), Span::styled("…", style.muted)]),
                 Row::Upstream => {
                     let (target, behind) = self.base.as_ref().map_or(("upstream", 0), |base| {

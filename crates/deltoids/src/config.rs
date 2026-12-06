@@ -177,10 +177,24 @@ impl ThemeSettings {
         settings_from_config(&SYNTAX_THEME, explicit, config, detect_color_mode)
     }
 
+    /// The settings of an empty `config.toml` in `mode`.
+    pub fn for_mode(mode: ColorMode) -> Self {
+        Self {
+            mode,
+            config: ThemeConfig::default(),
+        }
+    }
+
     /// The theme of these settings. It sends no terminal query.
     pub fn theme(&self) -> Theme {
+        self.theme_with_syntax(&resolve_syntax_theme_from(&self.config, self.mode))
+    }
+
+    /// The theme of these settings with the syntax theme `name` in place of
+    /// the configured one. It sends no terminal query.
+    pub fn theme_with_syntax(&self, name: &str) -> Theme {
         let mut theme = resolve_theme(self.mode, &self.config);
-        theme.syntax_theme_name = resolve_syntax_theme_from(&self.config, self.mode);
+        theme.syntax_theme_name = name.to_string();
         theme
     }
 }

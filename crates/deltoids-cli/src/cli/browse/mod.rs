@@ -48,8 +48,8 @@ use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::widgets::Paragraph;
 
-use deltoids::Theme;
 use deltoids::render_tui::rgb_to_color;
+use deltoids::{Theme, ThemeSettings};
 
 mod clipboard;
 mod command;
@@ -78,6 +78,7 @@ mod terminal;
 mod test_screen;
 mod text;
 mod theme_picker;
+mod theme_swap;
 mod vcs;
 mod watch;
 mod workspace;
@@ -137,7 +138,7 @@ pub(crate) fn run_pull_request(
 /// Run the TUI on the mode `make` returns for the theme, the starting
 /// diff width, and the configured Git or GitButler mode.
 fn run_mode<M: Mode>(make: impl FnOnce(&Theme, usize, Backend) -> M) -> Result<(), String> {
-    let mut theme = Theme::load();
+    let mut theme = theme_swap::LiveTheme::new(ThemeSettings::load());
     let session = TerminalSession::enter()?;
     let backend = buffered_backend();
     let mut terminal =
@@ -310,7 +311,7 @@ fn apply_app_command(
     terminal: &mut BrowseTerminal,
     mode: &mut impl Mode,
     shell: &mut Shell,
-    theme: &mut Theme,
+    theme: &mut theme_swap::LiveTheme,
 ) -> bool {
     match cmd {
         AppCommand::Quit => return true,
@@ -334,17 +335,10 @@ fn apply_app_command(
             let result = clipboard::copy(&text);
             mode.report_copy(result);
         }
-        // Apply a live syntax-theme switch. Updating the shared `Theme`
-        // changes every diff cache's epoch (which now includes the theme
-        // name), so the forced `Full` frame re-highlights every cached block
-        // without re-parsing.
-        AppCommand::SetSyntaxTheme(name) => {
-            let next = Theme {
-                syntax_theme_name: name.to_string(),
-                ..theme.clone()
-            };
-            shell.set_theme(theme, next);
-        }
+        // Apply a live syntax-theme switch. The settings from the start build
+        // the whole theme again, and each cache keyed on the theme draws
+        // again in the forced `Full` frame, with no new parse.
+        AppCommand::SetSyntaxTheme(name) => theme.pick(shell, name),
         // An `$EDITOR` run for a panel's text: suspend, edit, restore, and
         // hand the outcome back so the panel reads the file or keeps its
         // text.

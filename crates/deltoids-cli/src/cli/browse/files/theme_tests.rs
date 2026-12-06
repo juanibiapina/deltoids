@@ -3,9 +3,12 @@
 
 use super::test_support::*;
 use super::*;
-use crate::cli::browse::test_screen::{self, LEFT, RIGHT, WIDTH};
-use deltoids::ColorMode;
+use crate::cli::browse::sidebar_width::Preference;
+use crate::cli::browse::test_screen::{self, LEFT, PANE_HEIGHT, RIGHT, WIDTH};
+use crate::cli::browse::theme_swap::LiveTheme;
+use crate::cli::browse::{AppCommand, Shell};
 use deltoids::render_tui::rgb_to_color;
+use deltoids::{ColorMode, ThemeSettings};
 use ratatui::buffer::Buffer;
 use ratatui::style::Color;
 
@@ -43,6 +46,49 @@ fn a_new_theme_redraws_the_sidebar_in_it() {
             && !backgrounds.contains(&rgb_to_color(dark.selection_bg)),
         "{backgrounds:?}"
     );
+}
+
+#[test]
+fn picking_a_theme_in_a_light_terminal_keeps_the_light_diff_colors() {
+    let mut theme = LiveTheme::new(ThemeSettings::for_mode(ColorMode::Light));
+    let mut shell = shell_on(&theme);
+    let mut state = make_state(&[resolved("a.rs")]);
+
+    pick(&mut shell, &mut state, &mut theme, "TokyoNight");
+
+    let backgrounds = right_backgrounds(&test_screen::settled_with(&mut state, &theme));
+    assert!(
+        backgrounds.contains(&Color::Rgb(0xd0, 0xff, 0xd0)),
+        "{backgrounds:?}"
+    );
+}
+
+/// A shell whose picker opens on the syntax theme of `theme`.
+fn shell_on(theme: &Theme) -> Shell {
+    Shell::new(
+        Preference::seeded(200),
+        200,
+        theme.syntax_theme_name.clone(),
+    )
+}
+
+/// Pick `name` in the `t` picker, and swap the theme as the event loop
+/// does.
+fn pick(shell: &mut Shell, state: &mut FilesMode, theme: &mut LiveTheme, name: &str) {
+    let index = deltoids::theme_names()
+        .iter()
+        .position(|candidate| *candidate == name)
+        .expect("a registry theme");
+    shell.handle_key(state, KeyCode::Char('t'), PANE_HEIGHT);
+    shell.handle_key(state, KeyCode::Char('g'), PANE_HEIGHT);
+    for _ in 0..index {
+        shell.handle_key(state, KeyCode::Char('j'), PANE_HEIGHT);
+    }
+    let AppCommand::SetSyntaxTheme(picked) = shell.handle_key(state, KeyCode::Enter, PANE_HEIGHT)
+    else {
+        panic!("Enter picks the theme under the cursor");
+    };
+    theme.pick(shell, picked);
 }
 
 /// Every background color in the right pane.

@@ -156,26 +156,48 @@ impl Theme {
     /// [`SyntaxAssets::load`] sends no second terminal query.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load() -> Self {
-        let (explicit, overlay) = read_user_theme_config().unwrap_or_default();
-        theme_from_config(&SYNTAX_THEME, explicit, &overlay, detect_color_mode)
+        ThemeSettings::load().theme()
     }
 }
 
-/// [`Theme::load`] without the file read and the terminal query: `detect`
-/// runs only when the config sets no explicit mode. The mode also fills the
-/// `syntax_theme` slot when it is empty.
+/// The `[theme]` section of `config.toml` and the color mode it resolves
+/// to: what [`Theme::load`] reads before it builds the [`Theme`].
 #[cfg(not(target_arch = "wasm32"))]
-fn theme_from_config(
+pub struct ThemeSettings {
+    mode: ColorMode,
+    config: ThemeConfig,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ThemeSettings {
+    /// Read `config.toml` and resolve the color mode, as [`Theme::load`]
+    /// does. The terminal query runs here, and only for `mode = "auto"`.
+    pub fn load() -> Self {
+        let (explicit, config) = read_user_theme_config().unwrap_or_default();
+        settings_from_config(&SYNTAX_THEME, explicit, config, detect_color_mode)
+    }
+
+    /// The theme of these settings. It sends no terminal query.
+    pub fn theme(&self) -> Theme {
+        let mut theme = resolve_theme(self.mode, &self.config);
+        theme.syntax_theme_name = resolve_syntax_theme_from(&self.config, self.mode);
+        theme
+    }
+}
+
+/// [`ThemeSettings::load`] without the file read and the terminal query:
+/// `detect` runs only when the config sets no explicit mode. The mode also
+/// fills the `syntax_theme` slot when it is empty.
+#[cfg(not(target_arch = "wasm32"))]
+fn settings_from_config(
     syntax_theme: &OnceLock<SyntectTheme>,
     explicit: Option<ColorMode>,
-    overlay: &ThemeConfig,
+    config: ThemeConfig,
     detect: impl FnOnce() -> Option<ColorMode>,
-) -> Theme {
+) -> ThemeSettings {
     let mode = load_color_mode(explicit, detect);
     syntax_theme_in(syntax_theme, || mode);
-    let mut theme = resolve_theme(mode, overlay);
-    theme.syntax_theme_name = resolve_syntax_theme_from(overlay, mode);
-    theme
+    ThemeSettings { mode, config }
 }
 
 /// The selected syntax-theme name for [`Theme::load`]: the first of the

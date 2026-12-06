@@ -4,9 +4,10 @@ use std::cell::Cell;
 #[test]
 fn syntax_assets_after_theme_load_send_no_terminal_query() {
     let slot = OnceLock::new();
-    theme_from_config(&slot, None, &ThemeConfig::default(), || {
+    settings_from_config(&slot, None, ThemeConfig::default(), || {
         Some(ColorMode::Light)
-    });
+    })
+    .theme();
 
     let later_queries = Cell::new(0);
     syntax_theme_from_config(&slot, || {
@@ -20,9 +21,10 @@ fn syntax_assets_after_theme_load_send_no_terminal_query() {
 #[test]
 fn syntax_assets_use_the_mode_that_theme_load_found() {
     let slot = OnceLock::new();
-    let theme = theme_from_config(&slot, None, &ThemeConfig::default(), || {
+    let theme = settings_from_config(&slot, None, ThemeConfig::default(), || {
         Some(ColorMode::Light)
-    });
+    })
+    .theme();
 
     // A lost second reply falls back to dark.
     let assets_theme = syntax_theme_from_config(&slot, || None);
@@ -43,7 +45,7 @@ fn fixed_mode_sends_no_terminal_query() {
             None
         };
 
-        theme_from_config(&slot, Some(mode), &ThemeConfig::default(), detect);
+        settings_from_config(&slot, Some(mode), ThemeConfig::default(), detect);
         syntax_theme_from_config(&slot, detect);
 
         assert_eq!(queries.get(), 0, "{mode:?}");
@@ -309,7 +311,7 @@ fn loaded_syntax_theme(toml: &str, detected: Option<ColorMode>) -> String {
 
 fn loaded_theme(toml: &str, detected: Option<ColorMode>) -> Theme {
     let (explicit, overlay) = parse_theme_config(toml).expect("a valid config");
-    theme_from_config(&OnceLock::new(), explicit, &overlay, || detected)
+    settings_from_config(&OnceLock::new(), explicit, overlay, || detected).theme()
 }
 
 #[test]
@@ -434,10 +436,11 @@ fn one_terminal_query_picks_both_the_palette_and_the_syntax_theme() {
     .expect("a valid config");
     let queries = Cell::new(0);
 
-    let theme = theme_from_config(&OnceLock::new(), explicit, &overlay, || {
+    let theme = settings_from_config(&OnceLock::new(), explicit, overlay, || {
         queries.set(queries.get() + 1);
         Some(ColorMode::Light)
-    });
+    })
+    .theme();
 
     assert_eq!(queries.get(), 1);
     assert_eq!(theme.diff_added_bg, (0xd0, 0xff, 0xd0));

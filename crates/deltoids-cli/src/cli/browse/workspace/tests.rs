@@ -13,7 +13,9 @@ use crate::cli::browse::test_screen::{
 };
 use crate::cli::browse::vcs::Backend;
 #[cfg(unix)]
-use crate::cli::browse::vcs::test_support::{adopt, fixture as but_fixture, stub_but};
+use crate::cli::browse::vcs::test_support::{
+    adopt, fixture as but_fixture, stub_but, stub_failing_file_reads,
+};
 use crate::test_git::TestRepo;
 
 /// A repo on `main` with two commits, a `feature` branch forked from
@@ -3718,6 +3720,85 @@ fn a_reload_keeps_the_files_shown_and_lists_those_of_a_new_commit() {
         [
             "┊●   u3 add later",
             "┊│     u3:la A later.rs",
+            "┊●   u2 finish upper",
+            "┊│     u2:um A upper.md",
+            "┊│     u2:ur M upper.rs",
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reload_shows_the_file_ids_of_the_latest_but_status_f() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    press(&mut workspace, &[KeyCode::Char('z')]);
+    upper_stack(&mut workspace);
+
+    // New commits move a ref, and GitButler lengthens the CLI ID of
+    // `finish upper`, and so the IDs of its files.
+    let repo = TestRepo::open(dir.path());
+    repo.git(&["branch", "newer", "feature"]);
+    let (last, draft) = (repo.rev("upper"), repo.rev("upper~1"));
+    let longer = &[
+        ("u2x:um", "added", "upper.md"),
+        ("u2x:ur", "modified", "upper.rs"),
+    ][..];
+    let commits = [
+        ("u2x", last.as_str(), "finish upper", longer),
+        ("u1", &draft, "draft upper", DRAFT_FILES),
+    ];
+    let upper = status_branch_with_files("up", "upper", &commits);
+    let lower = feature_lane(&repo.rev("feature"));
+    let empty = status_branch("em", "empty", &[]);
+    write_status(dir.path(), &[&[upper, lower], &[empty]]);
+    reload(&mut workspace);
+
+    assert_eq!(
+        upper_stack(&mut workspace)[1..4],
+        [
+            "┊●   u2x finish upper",
+            "┊│     u2x:um A upper.md",
+            "┊│     u2x:ur M upper.rs",
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reload_keeps_the_files_on_screen_while_it_reads_them_again() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    press(&mut workspace, &[KeyCode::Char('z')]);
+    upper_stack(&mut workspace);
+
+    reload(&mut workspace);
+    let frame = crate::cli::browse::test_screen::draw(&mut workspace);
+
+    let text: String = frame.content().iter().map(|cell| cell.symbol()).collect();
+    assert!(text.contains("u2:um A upper.md"), "{text}");
+    assert!(!text.contains("Loading"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reload_after_a_failed_read_of_the_files_lists_them() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    stub_failing_file_reads(stubs.path());
+    fs::write(stubs.path().join("fail-file-reads"), "").unwrap();
+    press(&mut workspace, &[KeyCode::Char('z')]);
+    upper_stack(&mut workspace);
+
+    fs::remove_file(stubs.path().join("fail-file-reads")).unwrap();
+    reload(&mut workspace);
+
+    assert_eq!(
+        upper_stack(&mut workspace)[1..4],
+        [
             "┊●   u2 finish upper",
             "┊│     u2:um A upper.md",
             "┊│     u2:ur M upper.rs",

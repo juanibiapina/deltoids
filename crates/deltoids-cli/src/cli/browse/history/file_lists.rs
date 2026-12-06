@@ -1,19 +1,23 @@
 //! The file lists of commits, read on a worker thread, so the branches
 //! section never waits for `but`.
 
-use std::collections::HashSet;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use super::tree::FileLists;
 
-/// The commits asked for, and the lists that one read gave.
-type Arrival = (Vec<String>, FileLists);
+/// A read of the lists of every commit, to run on a worker thread.
+type Read = Box<dyn FnOnce() -> Result<FileLists, String> + Send>;
+
+/// The lists that one read gave, or `None` when it failed.
+type Arrival = Option<FileLists>;
 
 pub(super) struct Loader {
     sender: Sender<Arrival>,
     receiver: Receiver<Arrival>,
-    /// The commits asked for whose lists have not come yet.
-    waiting: HashSet<String>,
+    /// Whether a read runs.
+    running: bool,
+    /// The read to start when the running one comes.
+    next: Option<Read>,
 }
 
 impl Default for Loader {
@@ -22,52 +26,57 @@ impl Default for Loader {
         Self {
             sender,
             receiver,
-            waiting: HashSet::new(),
+            running: false,
+            next: None,
         }
     }
 }
 
 impl Loader {
-    /// When `lists` lacks the list of a commit of `ids` that no thread
-    /// reads yet, start one thread that runs `read`. It gives the lists
-    /// of every commit at once. A commit that the read lacks, or a read
-    /// that fails, gives an empty list.
-    pub(super) fn load<'a>(
+    /// Start `read` on a thread. It gives the lists of every commit at
+    /// once. While a read runs, `read` waits for it, in place of any read
+    /// that waits already, so one read runs at a time.
+    pub(super) fn load(
         &mut self,
         read: impl FnOnce() -> Result<FileLists, String> + Send + 'static,
-        ids: impl Iterator<Item = &'a str>,
-        lists: &FileLists,
     ) {
-        let ids: Vec<String> = ids
-            .filter(|id| !lists.contains_key(*id) && !self.waiting.contains(*id))
-            .map(str::to_string)
-            .collect();
-        if ids.is_empty() {
+        if self.running {
+            self.next = Some(Box::new(read));
             return;
         }
-        self.waiting.extend(ids.iter().cloned());
-        let sender = self.sender.clone();
-        std::thread::spawn(move || {
-            let _ = sender.send((ids, read().unwrap_or_default()));
-        });
+        self.start(Box::new(read));
     }
 
-    /// Move the lists that came into `lists`. Returns whether any came.
+    /// Put the lists of the read that came in place of `lists`, and start
+    /// the read that waits. A read that fails keeps `lists`, and the next
+    /// `load` reads again. Returns whether `lists` changed.
     pub(super) fn collect(&mut self, lists: &mut FileLists) -> bool {
         let mut came = false;
-        while let Ok((ids, read)) = self.receiver.try_recv() {
-            for id in &ids {
-                self.waiting.remove(id);
-                lists.entry(id.clone()).or_default();
+        while let Ok(read) = self.receiver.try_recv() {
+            self.running = false;
+            if let Some(read) = read {
+                *lists = read;
+                came = true;
             }
-            lists.extend(read);
-            came = true;
+        }
+        if !self.running
+            && let Some(next) = self.next.take()
+        {
+            self.start(next);
         }
         came
     }
 
-    /// Whether a list asked for has not come yet.
+    /// Whether a read runs or waits.
     pub(super) fn pending(&self) -> bool {
-        !self.waiting.is_empty()
+        self.running || self.next.is_some()
+    }
+
+    fn start(&mut self, read: Read) {
+        self.running = true;
+        let sender = self.sender.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(read().ok());
+        });
     }
 }

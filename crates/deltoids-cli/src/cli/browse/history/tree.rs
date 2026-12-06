@@ -239,14 +239,6 @@ impl Tree {
         }
     }
 
-    /// The git ID of each commit the rows list, top to bottom.
-    pub(super) fn commit_ids(&self) -> impl Iterator<Item = &str> {
-        self.branches
-            .iter()
-            .flat_map(|branch| &branch.commits)
-            .map(|status| status.commit.id.as_str())
-    }
-
     /// The names of the applied lanes, top to bottom.
     pub(super) fn applied_lanes(&self) -> impl Iterator<Item = &str> {
         self.branches

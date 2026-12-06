@@ -160,9 +160,11 @@ pub(super) struct History {
     tree: Result<Tree, String>,
     /// Whether each commit of the branches screen lists its files.
     show_files: bool,
-    /// The file list of each commit, by its git ID, as far as loaded.
+    /// The file lists of each commit by git ID, from the latest
+    /// `but status -f` read that did not fail.
     file_lists: FileLists,
-    /// Reads the file lists that `file_lists` lacks.
+    /// Reads the lists of every commit again on each refresh. The result
+    /// replaces `file_lists`.
     file_loader: file_lists::Loader,
     branch_cursor: Cursor,
     /// Each row's log for the branches screen's main view.
@@ -312,17 +314,16 @@ impl History {
         self.load_files();
     }
 
-    /// Start reading the file list of each listed commit that has none
-    /// yet, while the files show.
+    /// Start a read of the file lists of every commit, while the files
+    /// show. The lists that came before stay until it comes, so no row
+    /// goes back to `Loading…`.
     fn load_files(&mut self) {
-        let Some(tree) = self.tree.as_ref().ok().filter(|_| self.show_files) else {
+        if !self.show_files || self.tree.is_err() {
             return;
-        };
-        let Some(read) = self.vcs.file_lists_reader() else {
-            return;
-        };
-        let lists = &self.file_lists;
-        self.file_loader.load(read, tree.commit_ids(), lists);
+        }
+        if let Some(read) = self.vcs.file_lists_reader() {
+            self.file_loader.load(read);
+        }
     }
 
     /// Take the file lists that came, and list them while the files

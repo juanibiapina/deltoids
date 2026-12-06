@@ -291,3 +291,24 @@ pub(in crate::cli::browse) fn opened(dir: &Path, count: usize) -> Vec<String> {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
+
+/// Wrap the `but` stand-in in `dir` so that `status -f` fails while the
+/// file `fail-file-reads` exists in `dir`. Each other command goes to
+/// the stand-in as before.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn stub_failing_file_reads(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("but");
+    let inner = dir.join("but-before-file-reads");
+    fs::rename(&script, &inner).unwrap();
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ \"$4 $5\" = 'status -f' ] && [ -f '{fail}' ]; then\n  echo 'Error: the workspace is busy' >&2\n  exit 1\nfi\nexec '{inner}' \"$@\"\n",
+            fail = dir.join("fail-file-reads").display(),
+            inner = inner.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+}

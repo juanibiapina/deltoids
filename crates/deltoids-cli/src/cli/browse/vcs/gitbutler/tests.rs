@@ -604,6 +604,42 @@ fn the_workspace_runs_but_again_only_after_a_ref_moves() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn each_committed_file_takes_the_letter_of_its_change_as_but_status_f_draws_it() {
+    let (dir, repo) = repo_with(&["a.txt"]);
+    enter_workspace(&repo);
+    let stubs = tempfile::tempdir().unwrap();
+    let change = |id: &str, kind: &str, path: &str| json!({"cliId": id, "filePath": path, "changeType": kind});
+    let commit = json!({"cliId": "c1", "commitId": "c0ffee", "changes": [
+        change("c1:aa", "added", "new.txt"),
+        change("c1:bb", "modified", "edit.txt"),
+        change("c1:cc", "removed", "gone.txt"),
+        change("c1:dd", "renamed", "moved.txt"),
+    ]});
+    let lane = json!({"cliId": "la", "name": "lane", "commits": [commit]});
+    let status = stubs.path().join("status.json");
+    let json = json!({"stacks": [{"branches": [lane]}]});
+    fs::write(&status, json.to_string()).unwrap();
+    let vcs = gitbutler(dir.path()).with_but(stub_but(stubs.path(), &status).into_os_string());
+
+    let lists = vcs.file_lists_reader().unwrap()().unwrap();
+
+    let files: Vec<String> = lists["c0ffee"]
+        .iter()
+        .map(|file| format!("{} {} {}", file.id, file.letter, file.path))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            "c1:aa A new.txt",
+            "c1:bb M edit.txt",
+            "c1:cc D gone.txt",
+            "c1:dd R moved.txt",
+        ]
+    );
+}
+
 #[test]
 fn a_workspace_without_but_reports_it_in_place_of_branches() {
     let (dir, repo) = repo_with(&["a.txt"]);

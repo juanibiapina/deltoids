@@ -7,8 +7,6 @@
 //! a branch whose log starts at the base commit. The other rows are there
 //! to read: graph connectors, `Loading…` and `… N more files`.
 
-use std::collections::HashMap;
-
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
@@ -18,7 +16,7 @@ use deltoids::{Theme, git};
 use super::branch_row;
 use crate::cli::browse::text::shorten_right;
 use crate::cli::browse::vcs::{
-    Base, Branch, Checks, OverviewContent, PullRequest, Stack, StatusCommit,
+    Base, Branch, Checks, CommitFile, OverviewContent, PullRequest, Stack, StatusCommit,
 };
 
 /// What a selection holds on to across refreshes.
@@ -37,8 +35,7 @@ pub(super) enum Key {
 /// How many file rows a commit lists before one row for the rest.
 const FILE_ROWS: usize = 20;
 
-/// The paths that each commit changes, by the git ID of the commit.
-pub(super) type FileLists = HashMap<String, Vec<String>>;
+pub(super) use crate::cli::browse::vcs::FileLists;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Row {
@@ -295,7 +292,7 @@ impl Tree {
 
     /// The path at `file` in the list of `commit`.
     fn path(&self, commit: &git::Commit, file: usize) -> Option<&str> {
-        Some(self.files.get(&commit.id)?.get(file)?.as_str())
+        Some(self.files.get(&commit.id)?.get(file)?.path.as_str())
     }
 
     /// The row of `key`. A file with no row finds the row of its commit.
@@ -331,13 +328,17 @@ impl Tree {
                     file,
                 } => {
                     let commit = &self.branches[branch].commits[commit].commit;
-                    let path = self.path(commit, file).unwrap_or_default();
-                    file_line(Span::raw(path.to_string()))
+                    let file = self.files.get(&commit.id).and_then(|list| list.get(file));
+                    file.map_or_else(
+                        || file_line(Vec::new()),
+                        |file| committed_file(file, &style),
+                    )
                 }
-                Row::FilesLoading => file_line(Span::styled("Loading…", style.muted)),
-                Row::MoreFiles(rest) => {
-                    file_line(Span::styled(format!("… {rest} more files"), style.muted))
-                }
+                Row::FilesLoading => file_line(vec![Span::styled("Loading…", style.muted)]),
+                Row::MoreFiles(rest) => file_line(vec![Span::styled(
+                    format!("… {rest} more files"),
+                    style.muted,
+                )]),
                 Row::More => Line::from(vec![Span::raw("┊ "), Span::styled("…", style.muted)]),
                 Row::Upstream => {
                     let (target, behind) = self.base.as_ref().map_or(("upstream", 0), |base| {
@@ -455,10 +456,19 @@ fn base_line(base: &Base, style: &Styles) -> Line<'static> {
     ])
 }
 
-/// `┊│     src/main.rs`: a row under a commit, indented as `but status
-/// -f` indents a file.
-fn file_line(text: Span<'static>) -> Line<'static> {
-    Line::from(vec![Span::raw("┊│     "), text])
+/// A row under a commit, indented as `but status -f` indents a file.
+fn file_line(spans: Vec<Span<'static>>) -> Line<'static> {
+    let mut line = vec![Span::raw("┊│     ")];
+    line.extend(spans);
+    Line::from(line)
+}
+
+/// `┊│     vzpw:ymkt M src/main.rs`, as `but status -f` draws a file.
+fn committed_file(file: &CommitFile, style: &Styles) -> Line<'static> {
+    file_line(vec![
+        Span::styled(file.id.clone(), style.commit_id),
+        Span::raw(format!(" {} {}", file.letter, file.path)),
+    ])
 }
 
 /// `┊●   swuu top`, the ID padded to the branch's widest.

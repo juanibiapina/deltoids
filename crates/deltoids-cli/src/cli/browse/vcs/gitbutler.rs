@@ -11,7 +11,9 @@ use std::process::Command;
 use deltoids::git::{self, FileStageStatus, StageChange, WorkingTreeSnapshot};
 use serde::Deserialize;
 
-use super::{Base, Branch, Checks, OverviewContent, PullRequest, Stack, StatusCommit};
+use super::{
+    Base, Branch, Checks, CommitFile, FileLists, OverviewContent, PullRequest, Stack, StatusCommit,
+};
 
 /// The `but` executable `Vcs` runs, looked up on `PATH`.
 pub(super) const BUT: &str = "but";
@@ -158,6 +160,34 @@ struct StatusCommitJson {
     author_name: String,
     #[serde(default)]
     author_email: String,
+    /// The files of the commit, which only `but status -f` lists. Plain
+    /// `but status` gives `null`.
+    #[serde(default)]
+    changes: Option<Vec<CommittedChange>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommittedChange {
+    cli_id: String,
+    file_path: String,
+    change_type: String,
+}
+
+impl CommittedChange {
+    fn file(self) -> CommitFile {
+        let letter = match self.change_type.as_str() {
+            "added" => 'A',
+            "removed" => 'D',
+            "renamed" => 'R',
+            _ => 'M',
+        };
+        CommitFile {
+            id: self.cli_id,
+            letter,
+            path: self.file_path,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -198,6 +228,23 @@ pub(super) fn status(program: &OsStr, repo: &git::Repo) -> Result<OverviewConten
         others: Vec::new(),
         others_heading: "unapplied",
     })
+}
+
+/// The files of each commit in the workspace, by its git ID, as one
+/// `but status -f` lists them.
+pub(super) fn commit_files(program: &OsStr, workdir: &Path) -> Result<FileLists, String> {
+    let status: Status = parse(&run(program, workdir, &["status", "-f"])?)?;
+    Ok(status
+        .stacks
+        .into_iter()
+        .flat_map(|stack| stack.branches)
+        .flat_map(|branch| branch.commits)
+        .map(|commit| {
+            let files = commit.changes.into_iter().flatten();
+            let files = files.map(CommittedChange::file);
+            (commit.commit_id, files.collect())
+        })
+        .collect())
 }
 
 /// GitButler's local branches outside the workspace, in the order `but`

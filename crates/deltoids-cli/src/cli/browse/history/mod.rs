@@ -318,9 +318,11 @@ impl History {
         let Some(tree) = self.tree.as_ref().ok().filter(|_| self.show_files) else {
             return;
         };
-        let repo_dir = self.vcs.repo_dir();
+        let Some(read) = self.vcs.file_lists_reader() else {
+            return;
+        };
         let lists = &self.file_lists;
-        self.file_loader.load(repo_dir, tree.commit_ids(), lists);
+        self.file_loader.load(read, tree.commit_ids(), lists);
     }
 
     /// Take the file lists that came, and list them while the files

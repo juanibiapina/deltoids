@@ -1,16 +1,13 @@
 //! The file lists of commits, read on a worker thread, so the branches
-//! section never waits for git.
+//! section never waits for `but`.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
-
-use deltoids::git;
 
 use super::tree::FileLists;
 
-/// A commit's git ID and the paths it changes.
-type Arrival = (String, Vec<String>);
+/// The commits asked for, and the lists that one read gave.
+type Arrival = (Vec<String>, FileLists);
 
 pub(super) struct Loader {
     sender: Sender<Arrival>,
@@ -31,12 +28,13 @@ impl Default for Loader {
 }
 
 impl Loader {
-    /// Read the file list of each commit of `ids` that `lists` lacks and
-    /// no thread reads yet. One new thread reads them all, in the
-    /// repository at `repo_dir`. A list that fails to read comes empty.
+    /// When `lists` lacks the list of a commit of `ids` that no thread
+    /// reads yet, start one thread that runs `read`. It gives the lists
+    /// of every commit at once. A commit that the read lacks, or a read
+    /// that fails, gives an empty list.
     pub(super) fn load<'a>(
         &mut self,
-        repo_dir: PathBuf,
+        read: impl FnOnce() -> Result<FileLists, String> + Send + 'static,
         ids: impl Iterator<Item = &'a str>,
         lists: &FileLists,
     ) {
@@ -49,15 +47,20 @@ impl Loader {
         }
         self.waiting.extend(ids.iter().cloned());
         let sender = self.sender.clone();
-        std::thread::spawn(move || read_lists(&repo_dir, ids, &sender));
+        std::thread::spawn(move || {
+            let _ = sender.send((ids, read().unwrap_or_default()));
+        });
     }
 
     /// Move the lists that came into `lists`. Returns whether any came.
     pub(super) fn collect(&mut self, lists: &mut FileLists) -> bool {
         let mut came = false;
-        while let Ok((id, files)) = self.receiver.try_recv() {
-            self.waiting.remove(&id);
-            lists.insert(id, files);
+        while let Ok((ids, read)) = self.receiver.try_recv() {
+            for id in &ids {
+                self.waiting.remove(id);
+                lists.entry(id.clone()).or_default();
+            }
+            lists.extend(read);
             came = true;
         }
         came
@@ -66,17 +69,5 @@ impl Loader {
     /// Whether a list asked for has not come yet.
     pub(super) fn pending(&self) -> bool {
         !self.waiting.is_empty()
-    }
-}
-
-/// Send the file list of each commit of `ids`, read in the repository at
-/// `repo_dir`, until nobody listens.
-fn read_lists(repo_dir: &Path, ids: Vec<String>, sender: &Sender<Arrival>) {
-    let repo = git::Repo::discover_at(repo_dir);
-    for id in ids {
-        let files = repo.as_ref().and_then(|repo| repo.commit_files(&id).ok());
-        if sender.send((id, files.unwrap_or_default())).is_err() {
-            return;
-        }
     }
 }

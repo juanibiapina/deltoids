@@ -133,6 +133,31 @@ impl Repo {
             .map(|value| value.to_str_lossy().into_owned())
     }
 
+    /// The name and value of each key under `[section "subsection"]` in the
+    /// repository's own config, in file order, each name as written. Like
+    /// [`Self::local_config_string`], it reads the file on every call and
+    /// leaves out the files it includes.
+    pub fn local_config_section(&self, section: &str, subsection: &str) -> Vec<(String, String)> {
+        let Some(file) = self.local_config() else {
+            return Vec::new();
+        };
+        let Some(sections) = file.sections_by_name(section) else {
+            return Vec::new();
+        };
+        sections
+            .filter(|found| found.header().subsection_name() == Some(subsection.into()))
+            .flat_map(|found| {
+                let body = found.body();
+                body.value_names()
+                    .filter_map(|name| {
+                        let value = body.value(&name)?.to_str_lossy().into_owned();
+                        Some((name, value))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
     /// The repository's own config file, read now, without the files it
     /// includes.
     fn local_config(&self) -> Option<gix::config::File> {
@@ -430,6 +455,7 @@ fn path_str(path: &BStr) -> String {
 
 #[cfg(test)]
 mod tests {
+    mod config;
     mod history;
     mod snapshot;
 

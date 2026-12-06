@@ -3386,6 +3386,130 @@ fn an_opener_that_cannot_start_shows_why_in_a_popup() {
     assert!(!workspace.captures_text_input());
 }
 
+/// Run the background work of `workspace` until a popup opens or 5
+/// seconds pass. Whether a popup opened.
+#[cfg(unix)]
+fn popup_opens(workspace: &mut Workspace) -> bool {
+    popup_opens_within(workspace, std::time::Duration::from_secs(5))
+}
+
+/// [`popup_opens`], with `wait` in place of 5 seconds.
+#[cfg(unix)]
+fn popup_opens_within(workspace: &mut Workspace, wait: std::time::Duration) -> bool {
+    let start = std::time::Instant::now();
+    while start.elapsed() < wait {
+        workspace.background(true);
+        if workspace.captures_text_input() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    false
+}
+
+#[cfg(unix)]
+#[test]
+fn an_opener_that_fails_shows_each_line_of_its_error_in_a_popup() {
+    use crate::cli::browse::vcs::test_support::stub_opener_exiting;
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let stderr = "LSOpenURLsWithRole() failed with error -10810\n\nfor the URL\n";
+    let opener = stub_opener_exiting(stubs.path(), stderr, 1);
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+
+    press_o_on(&mut workspace, "[fix-tui-terminal-query]");
+
+    assert!(popup_opens(&mut workspace));
+    let popup = right_text(&mut workspace);
+    assert!(
+        popup.contains("Open the PR of fix-tui-terminal-query"),
+        "{popup}"
+    );
+    assert!(
+        popup.contains("LSOpenURLsWithRole() failed with error -10810"),
+        "{popup}"
+    );
+    assert!(popup.contains("for the URL"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_opener_failure_shows_while_a_child_of_the_opener_still_runs() {
+    use crate::cli::browse::vcs::test_support::stub_opener_leaving_a_child;
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let opener = stub_opener_leaving_a_child(stubs.path(), "no browser found\n");
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+
+    press_o_on(&mut workspace, "[fix-tui-terminal-query]");
+
+    assert!(popup_opens(&mut workspace));
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("no browser found"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_opener_failure_waits_until_the_open_popup_closes() {
+    use crate::cli::browse::vcs::test_support::stub_opener_failing_late;
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let opener = stub_opener_failing_late(stubs.path(), "no browser found\n");
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+    press_o_on(&mut workspace, "[fix-tui-terminal-query]");
+    press(&mut workspace, &[KeyCode::Char('m')]);
+
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_millis(2500) {
+        workspace.background(true);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("Land or move"), "{popup}");
+    assert!(!popup.contains("no browser found"), "{popup}");
+
+    press(&mut workspace, &[KeyCode::Esc]);
+    assert!(popup_opens(&mut workspace));
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("no browser found"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_opener_that_fails_with_no_message_shows_its_exit_status() {
+    use crate::cli::browse::vcs::test_support::stub_opener_exiting;
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let opener = stub_opener_exiting(stubs.path(), "", 3);
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+
+    press_o_on(&mut workspace, "[fix-tui-terminal-query]");
+
+    assert!(popup_opens(&mut workspace));
+    let popup = words(&right_text(&mut workspace));
+    assert!(popup.contains("failed with exit status: 3"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_opener_that_succeeds_with_a_warning_shows_no_popup() {
+    use crate::cli::browse::vcs::test_support::{opened, stub_opener_exiting};
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let opener = stub_opener_exiting(stubs.path(), "a warning\n", 0);
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+
+    press_o_on(&mut workspace, "[fix-tui-terminal-query]");
+    assert_eq!(opened(stubs.path(), 1), ["ended"]);
+
+    let wait = std::time::Duration::from_millis(500);
+    assert!(
+        !popup_opens_within(&mut workspace, wait),
+        "{}",
+        right_text(&mut workspace)
+    );
+}
+
 /// An opener that cannot start, in `stubs`: an `o` that acts shows a
 /// popup at once.
 #[cfg(unix)]

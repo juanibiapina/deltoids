@@ -65,7 +65,7 @@ mod move_commit;
 mod reword;
 mod tree;
 
-use browser::Browser;
+use browser::{Browser, Opening};
 use command::{CommandKey, CommandPopup, LaneAction};
 use cursor::Cursor;
 use job::Job;
@@ -189,6 +189,8 @@ pub(super) struct History {
     job: Option<Job>,
     /// Opens the pull request of a lane.
     browser: Browser,
+    /// The opener that runs, with the lane and the URL it opens.
+    opening: Option<(String, String, Opening)>,
 }
 
 impl History {
@@ -243,6 +245,7 @@ impl History {
             move_popup: None,
             job: None,
             browser: Browser::default(),
+            opening: None,
         }
     }
 
@@ -633,15 +636,48 @@ impl History {
     }
 
     /// `o`: open the pull request of the selected applied lane in the
-    /// browser. A failure to start the browser shows in a popup.
+    /// browser. A failure to start the browser shows in a popup, and
+    /// [`Self::collect_opening`] shows a failure of the browser.
     fn open_pull_request(&mut self) {
         let Some((branch, url)) = self.selected_pull_request() else {
             return;
         };
-        if let Err(error) = self.browser.open(url) {
-            let title = format!("Open the PR of {}", branch.name);
-            let popup = CommandPopup::failure(&branch.name, title, vec![url.to_string()], error);
-            self.command = Some(popup);
+        let (lane, url) = (branch.name.clone(), url.to_string());
+        match self.browser.open(&url) {
+            Ok(opening) => self.opening = Some((lane, url, opening)),
+            Err(error) => self.show_open_failure(&lane, &url, error),
+        }
+    }
+
+    /// Show why the browser did not open `url`, the PR of `lane`.
+    fn show_open_failure(&mut self, lane: &str, url: &str, error: String) {
+        let title = format!("Open the PR of {lane}");
+        let popup = CommandPopup::failure(lane, title, vec![url.to_string()], error);
+        self.command = Some(popup);
+    }
+
+    /// Take the result of the opener, once it ended and no popup is
+    /// open. A failure shows in a popup. Returns whether a popup opened.
+    fn collect_opening(&mut self) -> bool {
+        if self.command.is_some() || self.move_popup.is_some() || self.reword.is_some() {
+            return false;
+        }
+        let Some(result) = self
+            .opening
+            .as_ref()
+            .and_then(|(_, _, opening)| opening.poll())
+        else {
+            return false;
+        };
+        let Some((lane, url, _)) = self.opening.take() else {
+            return false;
+        };
+        match result {
+            Ok(()) => false,
+            Err(error) => {
+                self.show_open_failure(&lane, &url, error);
+                true
+            }
         }
     }
 
@@ -1004,7 +1040,7 @@ impl Panel for History {
     }
 
     fn background(&mut self, active: bool) -> BackgroundWork {
-        let finished = self.collect_job();
+        let finished = self.collect_job() | self.collect_opening();
         let mut work = self
             .preview()
             .map_or_else(BackgroundWork::default, |preview| {

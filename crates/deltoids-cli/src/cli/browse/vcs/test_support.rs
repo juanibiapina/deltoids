@@ -232,6 +232,48 @@ pub(in crate::cli::browse) fn stub_opener(dir: &Path) -> PathBuf {
     script
 }
 
+/// A stand-in for `open` or `xdg-open` in `dir` that writes `stderr`
+/// to stderr and exits with `status`.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn stub_opener_exiting(dir: &Path, stderr: &str, status: u8) -> PathBuf {
+    stub_opener_running(dir, stderr, "", status)
+}
+
+/// [`stub_opener_exiting`] that first starts a child that keeps its
+/// stderr for 8 seconds, as `xdg-open` can start a browser.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn stub_opener_leaving_a_child(dir: &Path, stderr: &str) -> PathBuf {
+    stub_opener_running(dir, stderr, "sleep 8 &\n", 1)
+}
+
+/// [`stub_opener_exiting`] with status 1, after a wait of one second.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn stub_opener_failing_late(dir: &Path, stderr: &str) -> PathBuf {
+    stub_opener_running(dir, stderr, "sleep 1\n", 1)
+}
+
+/// An opener stand-in in `dir` that writes `stderr` to stderr, runs the
+/// shell lines `then`, adds a line to `opened.log` as it ends (see
+/// [`opened`]), and exits with `status`.
+#[cfg(unix)]
+fn stub_opener_running(dir: &Path, stderr: &str, then: &str, status: u8) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("opener");
+    let text = dir.join("opener-stderr");
+    fs::write(&text, stderr).unwrap();
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncat '{}' >&2\n{then}echo ended >> '{}'\nexit {status}\n",
+            text.display(),
+            dir.join("opened.log").display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
 /// The lines of the opener stand-in in `dir`, once `count` lines are
 /// there or 5 seconds passed.
 #[cfg(unix)]

@@ -72,6 +72,23 @@ fn help_keys_document_q_as_a_quit_key() {
 }
 
 #[test]
+fn the_branches_help_lists_each_lane_action_key() {
+    let branches = KEY_SECTIONS
+        .iter()
+        .find(|s| s.title == "Branches")
+        .expect("help popup must have a Branches section");
+    assert_eq!(
+        branches.rows,
+        [
+            ("r", "edit the commit's message / rename the lane"),
+            ("m", "merge or move the lane / move the commit"),
+            ("d", "discard / unapply / uncommit lane or commit"),
+            ("o", "open the lane's pull request in the browser"),
+        ]
+    );
+}
+
+#[test]
 fn mouse_gestures_live_only_in_the_mouse_section() {
     for (binding, _) in all_key_rows() {
         assert!(

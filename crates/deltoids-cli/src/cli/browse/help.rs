@@ -78,7 +78,9 @@ pub(super) const KEY_SECTIONS: &[HelpSection] = &[
     HelpSection {
         title: "Branches",
         rows: &[
-            ("r", "edit the selected commit's message"),
+            ("r", "edit the commit's message / rename the lane"),
+            ("m", "merge or move the lane / move the commit"),
+            ("d", "discard / unapply / uncommit lane or commit"),
             ("o", "open the lane's pull request in the browser"),
         ],
     },

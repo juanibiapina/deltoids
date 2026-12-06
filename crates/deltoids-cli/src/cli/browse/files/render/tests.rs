@@ -4,10 +4,7 @@ use std::time::{Duration, Instant};
 use crate::cli::browse::files::test_support::{model_of, theme};
 
 fn epoch(width: usize, theme: &Theme) -> CacheEpoch {
-    CacheEpoch {
-        width,
-        syntax_theme: deltoids::theme_name_key(&theme.syntax_theme_name),
-    }
+    CacheEpoch::new(width, theme)
 }
 
 fn finish(cache: &mut DiffCache) {
@@ -73,10 +70,7 @@ fn changing_render_settings_rejects_old_width_and_theme_results() {
     let initial = epoch(80, &initial_theme);
     let mut changed_theme = initial_theme.clone();
     changed_theme.syntax_theme_name = "TokyoNight".into();
-    let changed = CacheEpoch {
-        width: 12,
-        syntax_theme: "TokyoNight",
-    };
+    let changed = epoch(12, &changed_theme);
     cache.request(
         initial,
         &model,

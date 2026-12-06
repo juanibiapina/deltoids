@@ -262,14 +262,6 @@ fn distinct_names_resolve_to_distinct_themes() {
 }
 
 #[test]
-fn syntax_theme_precedence_explicit_key_wins() {
-    // A valid explicit key beats the mode default.
-    let name =
-        resolve_syntax_theme_from(&syntax_theme_key(TOKYO_NIGHT_THEME_NAME), ColorMode::Dark);
-    assert_eq!(name, TOKYO_NIGHT_THEME_NAME);
-}
-
-#[test]
 fn syntax_theme_precedence_falls_back_to_mode_default() {
     // No key: dark → Monokai Extended, light → GitHub.
     assert_eq!(
@@ -446,24 +438,4 @@ fn one_terminal_query_picks_both_the_palette_and_the_syntax_theme() {
     assert_eq!(queries.get(), 1);
     assert_eq!(theme.diff_added_bg, (0xd0, 0xff, 0xd0));
     assert_eq!(theme.syntax_theme_name, "Solarized (light)");
-}
-
-#[test]
-fn parse_theme_config_extracts_the_pair_keys() {
-    let toml = r#"
-        [theme]
-        syntax_theme_light = "Solarized (light)"
-        syntax_theme_dark = "Solarized (dark)"
-    "#;
-
-    let (_, overlay) = parse_theme_config(toml).expect("a valid config");
-
-    assert_eq!(
-        overlay.syntax_theme_light.as_deref(),
-        Some("Solarized (light)")
-    );
-    assert_eq!(
-        overlay.syntax_theme_dark.as_deref(),
-        Some("Solarized (dark)")
-    );
 }

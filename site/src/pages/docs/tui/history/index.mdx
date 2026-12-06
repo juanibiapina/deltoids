@@ -102,3 +102,56 @@ page). In a repository that GitButler does not know yet, deltoids runs
   forge. `but pr new` and `but status --refresh-prs` update the cache.
 - The lanes reload when a ref moves, for example after a commit. A PR
   that you open after the last ref change shows after the next one.
+
+## Lane actions
+
+In GitButler mode, four keys act on the selected lane or commit in the
+Status panel. `m` and `d` open a popup that shows the exact `but`
+command before it runs. The popup starts on `Cancel`, the first choice,
+so `Enter` runs nothing until you pick a command. `Esc` closes the
+popup.
+
+`r` on a lane opens a text popup with the current name filled in. Its
+keys are "Enter rename · Esc cancel". `o` opens the browser at once. A
+popup shows only when the open fails.
+
+- `m` on a lane offers `but merge <lane> --yes`. It also offers
+  `but merge <lane> --yes --whole-stack` when the lane shares a stack.
+  The popup names the target and says whether the merge pushes to a
+  remote or stays local. It also offers `but move <lane> --above <other>`
+  for each other applied lane, and `but move <lane> --unstack` for a
+  stacked lane.
+- `m` on a commit lists the other applied lanes. Pick one to run
+  `but move <commit> -b <lane>`, which puts the commit on top of that
+  lane.
+- `r` on a lane renames it with `but reword`. deltoids refuses a name
+  that a local branch has. It also refuses a name that a branch on the
+  push remote has. When you pushed the lane or it has a PR, the popup
+  warns you. The remote branch keeps the old name, and the PR likely
+  stays on the old name. `r` on a commit rewords it, as above.
+- `d` on a lane offers `but discard`, `but unapply`, and `but uncommit`.
+  `d` on a commit offers `but discard` and `but uncommit`. The popup
+  says what the selected command does, and which remote branch or PR
+  stays. It also says to run `but undo` before you edit files, to revert
+  the command.
+- `o` on a lane whose PR has a URL opens the PR in your browser, with
+  `open` on macOS and `xdg-open` on other systems. When the browser
+  does not open, a popup shows the message of `open` or `xdg-open`.
+
+Before `m` or `d` runs a command, deltoids reads `but status` again. It
+runs nothing when the lane or the commit is gone. For a lane, it also
+checks the newest commit. When that commit changed since the popup
+opened, it runs nothing. Press the key again to see the new state.
+
+When `but` refuses an `m` or `d` command, or a lane rename, the popup
+stays open. It shows every line of the error of `but`.
+
+A `warning:` line, such as a conflict, can show after the lanes reload.
+Only a lane move (`m` to stack above or unstack) and `d` (discard,
+unapply, or uncommit) show it.
+
+These keys act only on an applied lane or a commit of one. In git mode,
+on an unapplied branch, and on the base row, `m`, `d`, and `o` do
+nothing. There, `r` acts only on a commit. For a custom command bound to
+one of these keys, see
+[custom commands](/docs/configuration/#custom-commands).

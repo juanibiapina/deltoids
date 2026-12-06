@@ -251,6 +251,24 @@ impl Repo {
         let read = || print_patch(&self.repo, Some(tree(base)?), tree(tip)?);
         read().map_err(|e| format!("failed to diff {base}..{tip}: {e}"))
     }
+
+    /// The paths commit `id` adds, edits or deletes against its first
+    /// parent, sorted, without reading a blob. A rename lists its new
+    /// path. A GitButler conflicted commit, on either side, counts by
+    /// its auto-resolved tree, as in [`Self::commit_patch`].
+    pub fn commit_files(&self, id: &str) -> Result<Vec<String>, String> {
+        let read = || -> Result<Vec<String>, Error> {
+            let commit = self.repo.find_commit(ObjectId::from_hex(id.as_bytes())?)?;
+            let tree = shown_tree(&self.repo, &commit)?;
+            let parent = match commit.parent_ids().next() {
+                Some(parent) => Some(shown_tree(&self.repo, &self.repo.find_commit(parent)?)?),
+                None => None,
+            };
+            let changes = diff::tree_changes(&self.repo, parent, tree)?;
+            Ok(changes.iter().map(|c| c.path().to_string()).collect())
+        };
+        read().map_err(|e| format!("failed to list the files of commit {id}: {e}"))
+    }
 }
 
 /// `origin/main` for `refs/remotes/origin/main`, `main` for

@@ -49,25 +49,26 @@ use crate::pull_request::PullRequestInfo;
 pub(super) const SCROLL_STEP_SMALL: usize = 1;
 
 /// The identity every retained block shares: its render `width`, the
-/// selected `syntax_theme` (a `&'static` registry name) and a hash of the
-/// whole theme, `palette`. A change to any of them invalidates the whole
-/// store, since each alters every block's rendered rows.
+/// selected `syntax_theme` (a `&'static` registry name) and `theme`, a
+/// hash of the whole theme with its syntax theme name. A change to any of
+/// them invalidates the whole store, since each alters every block's
+/// rendered rows.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct CacheEpoch {
     pub(super) width: usize,
     pub(super) syntax_theme: &'static str,
-    pub(super) palette: u64,
+    pub(super) theme: u64,
 }
 
 impl CacheEpoch {
     /// The epoch of blocks rendered `width` columns wide with `theme`.
     pub(super) fn new(width: usize, theme: &Theme) -> Self {
-        let mut palette = DefaultHasher::new();
-        theme.hash(&mut palette);
+        let mut hasher = DefaultHasher::new();
+        theme.hash(&mut hasher);
         Self {
             width,
             syntax_theme: deltoids::theme_name_key(&theme.syntax_theme_name),
-            palette: palette.finish(),
+            theme: hasher.finish(),
         }
     }
 }

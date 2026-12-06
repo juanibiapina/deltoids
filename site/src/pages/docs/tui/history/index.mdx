@@ -155,3 +155,45 @@ on an unapplied branch, and on the base row, `m`, `d`, and `o` do
 nothing. There, `r` acts only on a commit. For a custom command bound to
 one of these keys, see
 [custom commands](/docs/configuration/#custom-commands).
+
+## Files under each commit
+
+In GitButler mode, press `z` in the branch list of the Status panel to
+show the files under each commit. Press `z` again to hide them. The
+files are hidden when deltoids starts, and the choice lasts for the
+session only. There is no config key.
+
+Each commit lists its files right below it, as `but status -f` does.
+A row holds the file id, a letter, and the path. The letter is `A` for
+added, `M` for changed, `D` for deleted, and `R` for renamed. It has
+the color of the same change in the list of changed files. The id has
+the color of a commit id. A lane row lists no files.
+
+```text
+┊●   xmus Remove b and rename d
+┊│     xmus:pnlo D b.txt
+┊│     xmus:mpoy R d2.txt
+┊●   smkk Add c
+┊│     smkk:nkns M a.txt
+┊│     smkk:klvn A c.txt
+```
+
+While the files show and the cursor is in the branch list, the title
+row of the Status panel shows `files`.
+
+A commit lists at most 20 files, then one row `… N more files`. A commit
+whose files have not come yet shows `Loading…`.
+
+The lanes reload when a ref moves. The reload keeps the files shown and
+reads the file ids again with `but status -f`, because GitButler ids can
+change. The old rows stay on screen until the new read comes.
+
+Select a file row to see the diff of its commit in the main view. `Enter`
+on a file row opens the review of its commit. `m`, `r`, `d`, and `o` do
+nothing on a file row. You cannot select the `… N more files` row.
+
+`z` lists files only in GitButler mode, with focus on the side. In git
+mode it lists nothing. Three places keep the hunk meaning of `z`, or do
+nothing. They are the commit list of an unapplied branch, the main view,
+and the Changes section. For a custom command bound to `z`, see
+[custom commands](/docs/configuration/#custom-commands).

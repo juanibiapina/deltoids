@@ -18,6 +18,7 @@ use crate::cli::browse::text::shorten_right;
 use crate::cli::browse::vcs::{
     Base, Branch, Checks, CommitFile, OverviewContent, PullRequest, Stack, StatusCommit,
 };
+use crate::sidebar::{FileStatus, status_color};
 
 /// What a selection holds on to across refreshes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -323,7 +324,7 @@ impl Tree {
                     let file = self.files.get(&commit.id).and_then(|list| list.get(file));
                     file.map_or_else(
                         || file_line(Vec::new()),
-                        |file| committed_file(file, &style),
+                        |file| committed_file(file, &style, theme),
                     )
                 }
                 Row::FilesLoading => file_line(vec![Span::styled("Loading…", style.muted)]),
@@ -456,11 +457,25 @@ fn file_line(spans: Vec<Span<'static>>) -> Line<'static> {
 }
 
 /// `┊│     vzpw:ymkt M src/main.rs`, as `but status -f` draws a file.
-fn committed_file(file: &CommitFile, style: &Styles) -> Line<'static> {
+/// The letter takes the color that the Changes tree gives its change.
+fn committed_file(file: &CommitFile, style: &Styles, theme: &Theme) -> Line<'static> {
+    let letter = Style::default().fg(status_color(change_status(file.letter), theme));
     file_line(vec![
         Span::styled(file.id.clone(), style.commit_id),
-        Span::raw(format!(" {} {}", file.letter, file.path)),
+        Span::raw(" "),
+        Span::styled(file.letter.to_string(), letter),
+        Span::raw(format!(" {}", file.path)),
     ])
+}
+
+/// The change of the Changes tree for a change letter of `but status -f`.
+fn change_status(letter: char) -> FileStatus {
+    match letter {
+        'A' => FileStatus::Added,
+        'D' => FileStatus::Deleted,
+        'R' => FileStatus::Renamed,
+        _ => FileStatus::Modified,
+    }
 }
 
 /// `┊●   swuu top`, the ID padded to the branch's widest.

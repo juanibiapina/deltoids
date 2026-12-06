@@ -333,6 +333,55 @@ fn with_the_files_shown_each_commit_lists_its_files_below_it_and_a_lane_none() {
 }
 
 #[test]
+fn each_change_letter_takes_the_theme_color_of_its_change_as_in_the_changes_tree() {
+    let theme = Theme {
+        status_added: (2, 2, 2),
+        status_modified: (3, 3, 3),
+        status_typechange: (4, 4, 4),
+        status_deleted: (5, 5, 5),
+        status_partial: (6, 6, 6),
+        ..Theme::default()
+    };
+    let file = |letter, path: &str| CommitFile {
+        id: format!("c-top:{path}"),
+        letter,
+        path: path.to_string(),
+    };
+    let list = vec![
+        file('A', "a.rs"),
+        file('M', "m.rs"),
+        file('D', "d.rs"),
+        file('R', "r.rs"),
+    ];
+    let files = FileLists::from([("c-top".to_string(), list)]);
+    let tree = Tree::new(stacks(), Some(&files));
+    let lines = tree.lines(NOW, &theme);
+    let rgb = |(r, g, b)| Some(Color::Rgb(r, g, b));
+    let line = |path: &str| &lines[tree.find(&file_key("c-top", path)).unwrap()];
+
+    assert_eq!(fg_of(line("a.rs"), "A"), rgb(theme.status_added));
+    assert_eq!(fg_of(line("m.rs"), "M"), rgb(theme.status_modified));
+    assert_eq!(fg_of(line("d.rs"), "D"), rgb(theme.status_deleted));
+    assert_eq!(fg_of(line("r.rs"), "R"), rgb(theme.status_partial));
+}
+
+#[test]
+fn a_file_id_takes_the_color_of_a_commit_id() {
+    let theme = Theme {
+        status_typechange: (4, 4, 4),
+        ..Theme::default()
+    };
+    let files = file_lists(&[("c-top", &["a.rs"])]);
+    let tree = Tree::new(stacks(), Some(&files));
+    let lines = tree.lines(NOW, &theme);
+    let row = tree.find(&file_key("c-top", "a.rs")).unwrap();
+
+    let color = fg_of(&lines[row], "c-top:a.rs");
+
+    assert_eq!(color, Some(Color::Rgb(4, 4, 4)));
+}
+
+#[test]
 fn a_commit_whose_files_have_not_come_shows_one_loading_row() {
     let files = file_lists(&[("c-top", &["a.rs"])]);
     let tree = Tree::new(stacks(), Some(&files));

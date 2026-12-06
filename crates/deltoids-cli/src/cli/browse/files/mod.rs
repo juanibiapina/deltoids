@@ -1831,6 +1831,7 @@ impl Section for FilesMode {
     fn draw_list(&mut self, frame: &mut ratatui::Frame<'_>, list: ListArea, theme: &Theme) {
         self.sidebar_rect = list.body;
         self.sidebar_body = list.body;
+        self.sidebar.set_theme(theme);
         self.sidebar.reveal_selected(list.body.height as usize);
         let rows = sidebar_pane::SidebarRows {
             body: list.body,
@@ -1883,6 +1884,7 @@ impl panel::Panel for FilesMode {
     ) {
         self.sidebar_rect = area;
         self.sidebar_body = pane::body(area);
+        self.sidebar.set_theme(theme);
         self.sidebar.reveal_selected(pane::body_height(area));
         let badges = self.section_badges(theme);
         let chrome = pane::Chrome::new(title, focused)

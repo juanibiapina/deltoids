@@ -3,7 +3,8 @@
 
 use super::test_support::*;
 use super::*;
-use crate::cli::browse::test_screen::{self, RIGHT, WIDTH};
+use crate::cli::browse::test_screen::{self, LEFT, RIGHT, WIDTH};
+use deltoids::ColorMode;
 use deltoids::render_tui::rgb_to_color;
 use ratatui::buffer::Buffer;
 use ratatui::style::Color;
@@ -28,9 +29,34 @@ fn a_new_palette_with_the_same_syntax_theme_redraws_the_diff_in_it() {
     );
 }
 
+#[test]
+fn a_new_theme_redraws_the_sidebar_in_it() {
+    let mut state = make_state(&[resolved("a.rs")]);
+    let dark = theme();
+    test_screen::settled_with(&mut state, &dark);
+    let light = Theme::for_mode(ColorMode::Light);
+
+    let backgrounds = left_backgrounds(&test_screen::settled_with(&mut state, &light));
+
+    assert!(
+        backgrounds.contains(&rgb_to_color(light.selection_bg))
+            && !backgrounds.contains(&rgb_to_color(dark.selection_bg)),
+        "{backgrounds:?}"
+    );
+}
+
 /// Every background color in the right pane.
 fn right_backgrounds(buffer: &Buffer) -> Vec<Color> {
-    let mut colors: Vec<Color> = (RIGHT..WIDTH)
+    backgrounds(buffer, RIGHT..WIDTH)
+}
+
+/// Every background color in the left column.
+fn left_backgrounds(buffer: &Buffer) -> Vec<Color> {
+    backgrounds(buffer, 0..LEFT - 1)
+}
+
+fn backgrounds(buffer: &Buffer, columns: std::ops::Range<u16>) -> Vec<Color> {
+    let mut colors: Vec<Color> = columns
         .flat_map(|x| (0..buffer.area.height).map(move |y| buffer[(x, y)].bg))
         .collect();
     colors.sort_by_key(|color| format!("{color:?}"));

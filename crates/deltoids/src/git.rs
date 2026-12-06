@@ -128,11 +128,16 @@ impl Repo {
     /// and system config. Reads the file on every call, so a value another
     /// process wrote since [`Self::discover_at`] shows up.
     pub fn local_config_string(&self, name: &str) -> Option<String> {
-        let path = self.common_dir.join("config");
-        let file =
-            gix::config::File::from_path_no_includes(path, gix::config::Source::Local).ok()?;
-        file.string(name)
+        self.local_config()?
+            .string(name)
             .map(|value| value.to_str_lossy().into_owned())
+    }
+
+    /// The repository's own config file, read now, without the files it
+    /// includes.
+    fn local_config(&self) -> Option<gix::config::File> {
+        let path = self.common_dir.join("config");
+        gix::config::File::from_path_no_includes(path, gix::config::Source::Local).ok()
     }
 
     /// A fingerprint of `HEAD` and every ref's name and target. Two equal

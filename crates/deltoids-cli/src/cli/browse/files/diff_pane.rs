@@ -57,6 +57,16 @@ pub(super) struct CacheEpoch {
     pub(super) syntax_theme: &'static str,
 }
 
+impl CacheEpoch {
+    /// The epoch of blocks rendered `width` columns wide with `theme`.
+    pub(super) fn new(width: usize, theme: &Theme) -> Self {
+        Self {
+            width,
+            syntax_theme: deltoids::theme_name_key(&theme.syntax_theme_name),
+        }
+    }
+}
+
 /// What tops a snapshot's window above its files: the pull request it
 /// reviews, then its commits' headers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -947,10 +957,7 @@ impl DiffPane {
                 .clone()
                 .map(|range| spec.order[range].to_vec()),
             header: self.header.key(),
-            epoch: CacheEpoch {
-                width,
-                syntax_theme: deltoids::theme_name_key(&theme.syntax_theme_name),
-            },
+            epoch: CacheEpoch::new(width, theme),
             blocks: self.cache.revision,
             comments: comments.revision(),
             labels: labels.revision,
@@ -1053,10 +1060,7 @@ impl DiffPane {
         labels: &HunkLabels<'_>,
     ) {
         self.adopt_spec(spec, width, labels.hide_low);
-        let epoch = CacheEpoch {
-            width,
-            syntax_theme: deltoids::theme_name_key(&theme.syntax_theme_name),
-        };
+        let epoch = CacheEpoch::new(width, theme);
         let shown = if summary {
             BlockKind::Definitions
         } else {

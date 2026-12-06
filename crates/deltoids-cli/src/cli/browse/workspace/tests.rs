@@ -3553,6 +3553,307 @@ fn o_does_nothing_on_a_lane_without_the_url_of_a_pull_request() {
     }
 }
 
+/// The rows of the `upper` stack in the branches section, from its top
+/// lane to the `├╯` that closes it.
+#[cfg(unix)]
+fn upper_stack(workspace: &mut Workspace) -> Vec<String> {
+    let lines = panel_lines(workspace, '2');
+    let top = lines.iter().position(|l| l.ends_with("[upper]"));
+    let top = top.unwrap_or_else(|| panic!("{lines:#?}"));
+    let end = top + lines[top..].iter().position(|l| l == "├╯").unwrap();
+    lines[top..=end].to_vec()
+}
+
+#[cfg(unix)]
+#[test]
+fn z_lists_the_files_of_each_commit_below_it_as_but_status_f_does() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    assert_eq!(upper_stack(&mut workspace).len(), 7);
+
+    press(&mut workspace, &[KeyCode::Char('z')]);
+
+    assert_eq!(
+        upper_stack(&mut workspace),
+        [
+            "┊╭┄ up [upper]",
+            "┊●   u2 finish upper",
+            "┊│     upper.md",
+            "┊│     upper.rs",
+            "┊●   u1 draft upper",
+            "┊│     upper.rs",
+            "┊│",
+            "┊├┄ fe [feature]",
+            "┊●   f1 add feature",
+            "┊│     feature.rs",
+            "├╯",
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_second_z_hides_the_files_again() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    let hidden = upper_stack(&mut workspace);
+    press(&mut workspace, &[KeyCode::Char('z')]);
+    assert_ne!(upper_stack(&mut workspace), hidden);
+
+    press(&mut workspace, &[KeyCode::Char('z')]);
+
+    assert_eq!(upper_stack(&mut workspace), hidden);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_title_row_says_files_while_the_files_show() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    assert!(!title(&mut workspace).contains("files"));
+
+    press(&mut workspace, &[KeyCode::Char('z')]);
+    assert!(title(&mut workspace).contains(" files "));
+    let commit = row_of(&mut workspace, "u2 finish upper");
+    click(&mut workspace, 5, commit);
+    let title = title(&mut workspace);
+
+    assert!(title.contains(" files Ada Lovelace"), "{title}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reload_keeps_the_files_shown_and_lists_those_of_a_new_commit() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    press(&mut workspace, &[KeyCode::Char('z')]);
+    assert_eq!(upper_stack(&mut workspace).len(), 11);
+
+    let repo = TestRepo::open(dir.path());
+    let later = commit_on(&repo, "upper", &[("later.rs", "later\n")], "add later");
+    let (last, draft) = (repo.rev("upper~1"), repo.rev("upper~2"));
+    let commits = [
+        ("u3", later.as_str(), "add later"),
+        ("u2", &last, "finish upper"),
+        ("u1", &draft, "draft upper"),
+    ];
+    let upper = status_branch("up", "upper", &commits);
+    let feature = repo.rev("feature");
+    let lower = status_branch("fe", "feature", &[("f1", &feature, "add feature")]);
+    write_status(
+        dir.path(),
+        &[&[upper, lower], &[status_branch("em", "empty", &[])]],
+    );
+    reload(&mut workspace);
+
+    let rows = upper_stack(&mut workspace);
+    assert_eq!(
+        rows[1..6],
+        [
+            "┊●   u3 add later",
+            "┊│     later.rs",
+            "┊●   u2 finish upper",
+            "┊│     upper.md",
+            "┊│     upper.rs",
+        ]
+    );
+}
+
+/// [`stacked_workspace`] with the files shown and the row of `path`
+/// under `finish upper` selected.
+#[cfg(unix)]
+fn on_file_row(dir: &Path, stubs: &Path, path: &str) -> Workspace {
+    let mut workspace = stacked_workspace(dir, stubs);
+    press(&mut workspace, &[KeyCode::Char('z')]);
+    let row = row_of(&mut workspace, &format!("│     {path}"));
+    click(&mut workspace, 5, row);
+    workspace
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_on_a_file_row_reviews_its_commit() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = on_file_row(dir.path(), stubs.path(), "upper.md");
+
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let files = panel(&mut workspace, '1');
+    assert!(files.contains("Commit "), "{files}");
+    assert!(files.contains("upper.md"), "{files}");
+    assert!(!files.contains("feature.rs"), "{files}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_row_previews_the_diff_of_its_commit() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = on_file_row(dir.path(), stubs.path(), "upper.md");
+
+    let main = right_text(&mut workspace);
+
+    assert!(main.contains("# Upper"), "{main}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_row_names_the_author_of_its_commit_in_the_title_row() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = on_file_row(dir.path(), stubs.path(), "upper.md");
+
+    let title = title(&mut workspace);
+
+    assert!(title.contains(" files Ada Lovelace"), "{title}");
+}
+
+#[cfg(unix)]
+#[test]
+fn m_r_d_and_o_do_nothing_on_a_file_row() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = on_file_row(dir.path(), stubs.path(), "upper.md");
+
+    for key in ['m', 'r', 'd', 'o'] {
+        assert!(!workspace.reserves_key(KeyCode::Char(key)), "{key}");
+        press(&mut workspace, &[KeyCode::Char(key)]);
+        assert!(!workspace.captures_text_input(), "{key}");
+    }
+}
+
+/// A struct and its impl. An edit in `increment` shows `increment`
+/// alone, and `z` widens it to the whole impl, with `new`.
+#[cfg(unix)]
+const COUNTER: &str = "struct Counter {
+    value: i32,
+}
+
+impl Counter {
+    fn new() -> Self {
+        Counter { value: 0 }
+    }
+
+    fn increment(&mut self) {
+        self.value += 1;
+    }
+}
+";
+
+/// The fixture in a GitButler workspace with one lane, `count`, whose
+/// newest commit `c2` edits `increment` in [`COUNTER`], and the files
+/// shown.
+#[cfg(unix)]
+fn counter_workspace(dir: &Path, stubs: &Path) -> Workspace {
+    let repo = TestRepo::open(dir);
+    repo.git(&["branch", "count", &repo.rev("feature")]);
+    let first = commit_on(&repo, "count", &[("count.rs", COUNTER)], "add counter");
+    let edited = COUNTER.replace("+= 1", "+= 2");
+    let second = commit_on(&repo, "count", &[("count.rs", &edited)], "count by two");
+    let commits = [
+        ("c2", second.as_str(), "count by two"),
+        ("c1", &first, "add counter"),
+    ];
+    let status = write_status(dir, &[&[status_branch("co", "count", &commits)]]);
+    let mut workspace = gitbutler_workspace(dir, stubs, &status);
+    show(&mut workspace, '2');
+    press(&mut workspace, &[KeyCode::Char('z')]);
+    workspace
+}
+
+#[cfg(unix)]
+#[test]
+fn z_with_focus_on_the_diff_of_a_commit_or_its_file_still_expands_the_hunk() {
+    for row in ["c2 count by two", "│     count.rs"] {
+        let dir = fixture();
+        let stubs = tempfile::tempdir().unwrap();
+        let mut workspace = counter_workspace(dir.path(), stubs.path());
+        let at = row_of(&mut workspace, row);
+        click(&mut workspace, 5, at);
+        focus_main(&mut workspace);
+        press(&mut workspace, &[KeyCode::Char('j'); 20]);
+        let before = right_text(&mut workspace);
+        assert!(before.contains("+= 2"), "{row}:\n{before}");
+        assert!(!before.contains("Counter { value: 0 }"), "{row}:\n{before}");
+
+        press(&mut workspace, &[KeyCode::Char('z')]);
+
+        let main = right_text(&mut workspace);
+        assert!(main.contains("Counter { value: 0 }"), "{row}:\n{main}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn z_in_the_changes_section_still_expands_the_hunks_and_shows_no_files() {
+    let dir = fixture();
+    let repo = TestRepo::open(dir.path());
+    commit(
+        dir.path(),
+        &repo,
+        &[("count.rs", COUNTER)],
+        "add counter",
+        350,
+    );
+    let edited = COUNTER.replace("+= 1", "+= 2");
+    fs::write(dir.path().join("count.rs"), &edited).unwrap();
+    repo.blob(edited.as_bytes());
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = gitbutler_workspace(dir.path(), stubs.path(), &status);
+    show(&mut workspace, '1');
+    assert!(!right_text(&mut workspace).contains("Counter { value: 0 }"));
+
+    press(&mut workspace, &[KeyCode::Char('z')]);
+
+    let main = right_text(&mut workspace);
+    assert!(main.contains("Counter { value: 0 }"), "{main}");
+    assert!(!title(&mut workspace).contains(" files "));
+}
+
+#[test]
+fn z_lists_no_files_in_git_mode() {
+    let dir = based_fixture();
+    let mut workspace = workspace(dir.path());
+    show(&mut workspace, '2');
+    let before = panel_lines(&mut workspace, '2');
+
+    press(&mut workspace, &[KeyCode::Char('z')]);
+
+    assert_eq!(panel_lines(&mut workspace, '2'), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn z_beats_a_custom_command_only_where_it_toggles_the_files() {
+    let dir = fixture();
+    let mut git = workspace(dir.path());
+    show(&mut git, '2');
+    assert!(!git.reserves_key(KeyCode::Char('z')));
+
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    press(&mut workspace, &[KeyCode::Char('z')]);
+    for text in ["[upper]", "u2 finish upper", "│     upper.md", "parked"] {
+        let row = row_of(&mut workspace, text);
+        click(&mut workspace, 5, row);
+        assert!(workspace.reserves_key(KeyCode::Char('z')), "{text}");
+    }
+
+    press(&mut workspace, &[KeyCode::Enter]);
+    assert!(!workspace.reserves_key(KeyCode::Char('z')), "commit list");
+    press(&mut workspace, &[KeyCode::Esc]);
+    focus_main(&mut workspace);
+    assert!(!workspace.reserves_key(KeyCode::Char('z')), "main view");
+    show(&mut workspace, '1');
+    assert!(!workspace.reserves_key(KeyCode::Char('z')), "changes");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_commit_preview_reads_like_git_show() {

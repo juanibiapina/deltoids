@@ -259,6 +259,16 @@ impl History {
     /// branch or commit when it still exists. An open commit stays open:
     /// a commit never changes.
     pub(super) fn refresh(&mut self) {
+        self.rebuild_tree();
+        self.logs.clear();
+        if let Some(list) = self.commits.as_mut() {
+            list.refresh(&self.vcs);
+        }
+    }
+
+    /// Re-read the branches into a new tree. The selection stays on the
+    /// same branch or commit, or near its row when that is gone.
+    fn rebuild_tree(&mut self) {
         self.now = now();
         let row = self.branch_cursor.selected;
         let key = self.selected_key();
@@ -269,17 +279,14 @@ impl History {
                 .and_then(|key| tree.find(&key))
                 .unwrap_or_else(|| tree.snap(row, true));
         }
-        self.logs.clear();
-        if let Some(list) = self.commits.as_mut() {
-            if let Some(branch) = self
+        if let Some(list) = self.commits.as_mut()
+            && let Some(branch) = self
                 .tree
                 .as_ref()
                 .ok()
                 .and_then(|tree| tree.branch(tree.find(&list.key)?))
-            {
-                list.branch = branch.clone();
-            }
-            list.refresh(&self.vcs);
+        {
+            list.branch = branch.clone();
         }
     }
 

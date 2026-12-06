@@ -70,8 +70,9 @@ pub struct Theme {
     /// Foreground for type-change status (piped-diff fallback letter).
     pub status_typechange: (u8, u8, u8),
     /// Registry name of the syntax theme used to color diff bodies and
-    /// breadcrumbs. Resolved by [`Theme::load`] (explicit `[theme]
-    /// syntax_theme` key → mode default) and passed to
+    /// breadcrumbs. Resolved by [`Theme::load`] (`[theme]
+    /// syntax_theme_light` or `syntax_theme_dark` key of the mode →
+    /// `syntax_theme` key → mode default) and passed to
     /// [`crate::theme_by_name`] by the renderers. `default`/`for_mode` set the
     /// mode default so a plain `Theme::default()` stays self-consistent.
     pub syntax_theme_name: String,
@@ -172,20 +173,28 @@ fn theme_from_config(
     let mode = load_color_mode(explicit, detect);
     syntax_theme_in(syntax_theme, || mode);
     let mut theme = resolve_theme(mode, overlay);
-    theme.syntax_theme_name = resolve_syntax_theme_from(overlay.syntax_theme.as_deref(), mode);
+    theme.syntax_theme_name = resolve_syntax_theme_from(overlay, mode);
     theme
 }
 
-/// The selected syntax-theme name for [`Theme::load`]: the `[theme]
-/// syntax_theme` key when the registry ([`theme_names`]) knows it, else the
-/// light/dark mode default, so a typo degrades to the default rather than a
+/// The selected syntax-theme name for [`Theme::load`]: the first of the
+/// `[theme] syntax_theme_light` or `syntax_theme_dark` key of `mode` and the
+/// `syntax_theme` key that the registry ([`theme_names`]) knows, else the
+/// light/dark mode default, so a typo degrades to the next name rather than a
 /// broken theme. Split out from config IO so it is unit-testable.
 #[cfg(not(target_arch = "wasm32"))]
-fn resolve_syntax_theme_from(explicit: Option<&str>, mode: ColorMode) -> String {
-    match explicit {
-        Some(name) if theme_names().contains(&name) => name.to_string(),
-        _ => default_syntax_theme_name(mode).to_string(),
-    }
+fn resolve_syntax_theme_from(overlay: &ThemeConfig, mode: ColorMode) -> String {
+    let for_mode = match mode {
+        ColorMode::Light => &overlay.syntax_theme_light,
+        ColorMode::Dark => &overlay.syntax_theme_dark,
+    };
+    [for_mode, &overlay.syntax_theme]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .find(|name| theme_names().contains(name))
+        .unwrap_or(default_syntax_theme_name(mode))
+        .to_string()
 }
 
 /// Read the user's `[theme]` config, returning `(explicit_mode, overlay)`.
@@ -463,7 +472,8 @@ fn apply_overlay(base: Theme, overlay: &ThemeConfig) -> Theme {
         status_typechange: parse_hex_color(&overlay.status_typechange)
             .unwrap_or(base.status_typechange),
         // Carried through unchanged; [`Theme::load`] overwrites it with the
-        // fully-resolved name (explicit key → mode default).
+        // fully-resolved name (key of the mode → `syntax_theme` → mode
+        // default).
         syntax_theme_name: base.syntax_theme_name,
     }
 }
@@ -482,6 +492,12 @@ struct ThemeConfig {
     /// Registry name of the syntax theme (e.g. `"TokyoNight"`, `"GitHub"`).
     /// Takes precedence over the mode default.
     syntax_theme: Option<String>,
+    /// Registry name of the syntax theme in light mode. Takes precedence over
+    /// `syntax_theme`.
+    syntax_theme_light: Option<String>,
+    /// Registry name of the syntax theme in dark mode. Takes precedence over
+    /// `syntax_theme`.
+    syntax_theme_dark: Option<String>,
     diff_added_bg: Option<String>,
     diff_added_emph_bg: Option<String>,
     diff_deleted_bg: Option<String>,

@@ -264,7 +264,8 @@ fn distinct_names_resolve_to_distinct_themes() {
 #[test]
 fn syntax_theme_precedence_explicit_key_wins() {
     // A valid explicit key beats the mode default.
-    let name = resolve_syntax_theme_from(Some(TOKYO_NIGHT_THEME_NAME), ColorMode::Dark);
+    let name =
+        resolve_syntax_theme_from(&syntax_theme_key(TOKYO_NIGHT_THEME_NAME), ColorMode::Dark);
     assert_eq!(name, TOKYO_NIGHT_THEME_NAME);
 }
 
@@ -272,16 +273,19 @@ fn syntax_theme_precedence_explicit_key_wins() {
 fn syntax_theme_precedence_falls_back_to_mode_default() {
     // No key: dark → Monokai Extended, light → GitHub.
     assert_eq!(
-        resolve_syntax_theme_from(None, ColorMode::Dark),
+        resolve_syntax_theme_from(&ThemeConfig::default(), ColorMode::Dark),
         "Monokai Extended"
     );
-    assert_eq!(resolve_syntax_theme_from(None, ColorMode::Light), "GitHub");
+    assert_eq!(
+        resolve_syntax_theme_from(&ThemeConfig::default(), ColorMode::Light),
+        "GitHub"
+    );
 }
 
 #[test]
 fn syntax_theme_precedence_unknown_names_degrade() {
     // An unknown explicit key falls through to the mode default.
-    let name = resolve_syntax_theme_from(Some("Nope"), ColorMode::Light);
+    let name = resolve_syntax_theme_from(&syntax_theme_key("Nope"), ColorMode::Light);
     assert_eq!(name, "GitHub");
 }
 
@@ -304,5 +308,162 @@ fn unknown_and_none_fall_back_to_default() {
     assert_eq!(
         theme_by_name(Some("no-such-theme-xyz")).settings,
         default.settings
+    );
+}
+
+fn loaded_syntax_theme(toml: &str, detected: Option<ColorMode>) -> String {
+    let (explicit, overlay) = parse_theme_config(toml).expect("a valid config");
+    theme_from_config(&OnceLock::new(), explicit, &overlay, || detected).syntax_theme_name
+}
+
+#[test]
+fn a_pair_key_beats_syntax_theme_for_its_mode() {
+    let toml = r#"
+        [theme]
+        syntax_theme = "TokyoNight"
+        syntax_theme_light = "Solarized (light)"
+    "#;
+
+    assert_eq!(
+        loaded_syntax_theme(toml, Some(ColorMode::Light)),
+        "Solarized (light)"
+    );
+}
+
+#[test]
+fn a_pair_picks_the_name_of_each_mode() {
+    let toml = r#"
+        [theme]
+        syntax_theme_light = "Solarized (light)"
+        syntax_theme_dark = "Solarized (dark)"
+    "#;
+
+    assert_eq!(
+        loaded_syntax_theme(toml, Some(ColorMode::Light)),
+        "Solarized (light)"
+    );
+    assert_eq!(
+        loaded_syntax_theme(toml, Some(ColorMode::Dark)),
+        "Solarized (dark)"
+    );
+}
+
+#[test]
+fn an_unknown_pair_name_degrades_to_syntax_theme_then_the_mode_default() {
+    let with_syntax_theme = r#"
+        [theme]
+        syntax_theme = "TokyoNight"
+        syntax_theme_light = "Nope"
+    "#;
+    let pair_only = r#"
+        [theme]
+        syntax_theme_light = "Nope"
+    "#;
+
+    assert_eq!(
+        loaded_syntax_theme(with_syntax_theme, Some(ColorMode::Light)),
+        "TokyoNight"
+    );
+    assert_eq!(
+        loaded_syntax_theme(pair_only, Some(ColorMode::Light)),
+        "GitHub"
+    );
+}
+
+fn syntax_theme_key(name: &str) -> ThemeConfig {
+    ThemeConfig {
+        syntax_theme: Some(name.to_string()),
+        ..ThemeConfig::default()
+    }
+}
+
+#[test]
+fn the_mode_without_a_pair_key_uses_syntax_theme_then_its_default() {
+    let with_syntax_theme = r#"
+        [theme]
+        syntax_theme = "TokyoNight"
+        syntax_theme_light = "Solarized (light)"
+    "#;
+    let pair_only = r#"
+        [theme]
+        syntax_theme_light = "Solarized (light)"
+    "#;
+
+    assert_eq!(
+        loaded_syntax_theme(with_syntax_theme, Some(ColorMode::Dark)),
+        "TokyoNight"
+    );
+    assert_eq!(
+        loaded_syntax_theme(pair_only, Some(ColorMode::Dark)),
+        "Monokai Extended"
+    );
+}
+
+#[test]
+fn syntax_theme_alone_applies_in_both_modes() {
+    let toml = r#"
+        [theme]
+        syntax_theme = "TokyoNight"
+    "#;
+
+    for mode in [ColorMode::Light, ColorMode::Dark] {
+        assert_eq!(
+            loaded_syntax_theme(toml, Some(mode)),
+            "TokyoNight",
+            "{mode:?}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_detection_picks_the_dark_name() {
+    let toml = r#"
+        [theme]
+        syntax_theme_light = "Solarized (light)"
+        syntax_theme_dark = "Solarized (dark)"
+    "#;
+
+    assert_eq!(loaded_syntax_theme(toml, None), "Solarized (dark)");
+}
+
+#[test]
+fn one_terminal_query_picks_both_the_palette_and_the_syntax_theme() {
+    let (explicit, overlay) = parse_theme_config(
+        r#"
+        [theme]
+        syntax_theme_light = "Solarized (light)"
+        syntax_theme_dark = "Solarized (dark)"
+    "#,
+    )
+    .expect("a valid config");
+    let queries = Cell::new(0);
+
+    let theme = theme_from_config(&OnceLock::new(), explicit, &overlay, || {
+        queries.set(queries.get() + 1);
+        Some(ColorMode::Light)
+    });
+
+    assert_eq!(queries.get(), 1);
+    assert_eq!(theme.diff_added_bg, (0xd0, 0xff, 0xd0));
+    assert_eq!(theme.syntax_theme_name, "Solarized (light)");
+}
+
+#[test]
+fn parse_theme_config_extracts_the_pair_keys() {
+    let toml = r#"
+        [theme]
+        syntax_theme_light = "Solarized (light)"
+        syntax_theme_dark = "Solarized (dark)"
+    "#;
+
+    let (_, overlay) = parse_theme_config(toml).expect("a valid config");
+
+    assert_eq!(
+        overlay.syntax_theme_light.as_deref(),
+        Some("Solarized (light)")
+    );
+    assert_eq!(
+        overlay.syntax_theme_dark.as_deref(),
+        Some("Solarized (dark)")
     );
 }

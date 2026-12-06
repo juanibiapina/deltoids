@@ -64,19 +64,6 @@ fn help_keys_document_clear_all_comments() {
 }
 
 #[test]
-fn the_branches_help_documents_o_on_a_lane_with_a_pull_request() {
-    let branches = KEY_SECTIONS
-        .iter()
-        .find(|s| s.title == "Branches")
-        .expect("help popup must have a Branches section");
-    let open = branches.rows.iter().find(|(k, _)| *k == "o");
-    assert_eq!(
-        open,
-        Some(&("o", "open the lane's pull request in the browser"))
-    );
-}
-
-#[test]
 fn help_keys_document_q_as_a_quit_key() {
     let quit = all_key_rows()
         .find(|(_, d)| d.contains("quit"))

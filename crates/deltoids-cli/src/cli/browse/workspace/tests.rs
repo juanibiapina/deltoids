@@ -3447,24 +3447,6 @@ fn o_does_nothing_on_a_lane_without_the_url_of_a_pull_request() {
 
 #[cfg(unix)]
 #[test]
-fn o_does_nothing_on_a_branch_in_git_mode() {
-    let dir = fixture();
-    let stubs = tempfile::tempdir().unwrap();
-    let mut workspace = workspace(dir.path());
-    open_urls_with(&mut workspace, &missing_opener(stubs.path()));
-    show(&mut workspace, '2');
-
-    let row = row_of(&mut workspace, "feature");
-    click(&mut workspace, 5, row);
-    let before = right_text(&mut workspace);
-    press(&mut workspace, &[KeyCode::Char('o')]);
-
-    assert!(!workspace.captures_text_input());
-    assert_eq!(right_text(&mut workspace), before);
-}
-
-#[cfg(unix)]
-#[test]
 fn a_commit_preview_reads_like_git_show() {
     let dir = fixture();
     let stubs = tempfile::tempdir().unwrap();

@@ -692,14 +692,21 @@ fn two_refresh_checks_of_a_quiet_repo_give_the_same_state() {
     assert_eq!(files.borrow().reloads, 0);
 }
 
+/// On Linux, the backend drops its callback on its own thread after the
+/// watcher drops, so the error can arrive after a check.
 #[test]
 fn a_watcher_error_taken_by_the_refresh_check_shows_on_screen() {
     let (mut mode, _) = one_mode();
     let (mut shell, watcher, _dir) = watched_shell();
     shell.take_draw_budget();
     drop(watcher);
+    let deadline = Instant::now() + Duration::from_secs(3);
     shell.change_state(&mut mode);
-    assert!(shell.watch_error.is_some());
+    while shell.watch_error.is_none() {
+        assert!(Instant::now() < deadline, "the watcher error was not seen");
+        std::thread::sleep(Duration::from_millis(10));
+        shell.change_state(&mut mode);
+    }
     assert!(shell.needs_redraw());
 }
 

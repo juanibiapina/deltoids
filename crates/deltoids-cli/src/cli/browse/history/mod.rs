@@ -367,8 +367,6 @@ impl History {
         }
     }
 
-    /// What the main view shows: the selected branch's log on the
-    /// branches screen when no commit is selected, else a commit preview.
     fn main_view(&self) -> MainView {
         match self.screen {
             Screen::Branches if self.tree_commit().is_none() => MainView::Log,
@@ -549,8 +547,7 @@ impl History {
         AppCommand::Continue
     }
 
-    /// A mouse event over the main view: the preview takes it, or the
-    /// wheel scrolls the log one line.
+    /// A mouse event over the main view, for the view it shows.
     fn main_mouse(&mut self, mouse: MouseEvent, height: usize) -> AppCommand {
         match self.main_view() {
             MainView::Commit => self.preview().map_or(AppCommand::Continue, |preview| {

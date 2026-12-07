@@ -360,11 +360,16 @@ impl History {
     }
 
     fn scroll_log(&mut self, key: KeyCode, height: usize) {
+        /// The Shift+J/K step. It is the same as `SCROLL_STEP_LARGE` in
+        /// `files/diff_pane.rs`, the step of Shift+J/K on a diff.
+        const SHIFT_SCROLL_STEP: usize = 3;
         let last = self.log_len.saturating_sub(1);
         let page = height.max(1);
         self.log_scroll = match key {
-            KeyCode::Char('j' | 'J') | KeyCode::Down => self.log_scroll.saturating_add(1),
-            KeyCode::Char('k' | 'K') | KeyCode::Up => self.log_scroll.saturating_sub(1),
+            KeyCode::Char('j') | KeyCode::Down => self.log_scroll.saturating_add(1),
+            KeyCode::Char('k') | KeyCode::Up => self.log_scroll.saturating_sub(1),
+            KeyCode::Char('J') => self.log_scroll.saturating_add(SHIFT_SCROLL_STEP),
+            KeyCode::Char('K') => self.log_scroll.saturating_sub(SHIFT_SCROLL_STEP),
             KeyCode::PageDown => self.log_scroll.saturating_add(page),
             KeyCode::PageUp => self.log_scroll.saturating_sub(page),
             KeyCode::Char('g') | KeyCode::Home => 0,

@@ -218,8 +218,37 @@ fn main_view_title_on(lane: &str) -> String {
     // One click: a second one on the same row would open the review.
     let row = row_of(&mut workspace, lane);
     click(&mut workspace, 10, row);
-    let right = right_until(&mut workspace, |right| !right.starts_with(" #31\n"));
+    let right = right_until(&mut workspace, |right| {
+        right
+            .lines()
+            .next()
+            .is_some_and(|title| title.trim_end() != " #31")
+    });
     right.lines().next().unwrap().trim_end().to_string()
+}
+
+#[cfg(unix)]
+#[test]
+fn only_the_selected_lane_with_a_pull_request_reads_its_review() {
+    use crate::cli::browse::vcs::test_support::but_log;
+    let dir = fixture();
+    let (mut workspace, stubs) = reviewing_workspace(dir.path());
+    show(&mut workspace, '2');
+    let shows = || -> Vec<String> {
+        but_log(stubs.path())
+            .into_iter()
+            .filter(|line| line.starts_with("branch show"))
+            .collect()
+    };
+
+    let row = row_of(&mut workspace, "[feat-tui-repo-config]");
+    click(&mut workspace, 10, row);
+    assert_eq!(shows(), Vec::<String>::new());
+
+    let row = row_of(&mut workspace, "[fix-tui-terminal-query]");
+    click(&mut workspace, 10, row);
+    right_until(&mut workspace, |right| right.contains("pull request #31"));
+    assert_eq!(shows(), ["branch show fix-tui-terminal-query --review"]);
 }
 
 /// A GitButler workspace over `dir` whose lane `fix-tui-terminal-query`

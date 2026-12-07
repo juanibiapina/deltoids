@@ -14,7 +14,7 @@ use super::super::test_support::{adopt, but_log, fixture};
 use super::super::test_support::{stub_but, stub_but_reviewing};
 use super::super::{Backend, Base, Columns, DiscardKind, Vcs, Writer};
 #[cfg(unix)]
-use super::super::{Checks, PullRequest};
+use super::super::{Branch, Checks, PullRequest};
 use crate::test_git::TestRepo;
 
 fn commit_all(repo: &TestRepo, message: &str) {
@@ -434,7 +434,8 @@ fn reviewed_lane_prs(reviews: &[(&str, &Path)]) -> Vec<(String, Option<PullReque
     let status = fixture("but-status-review.json");
     let but = stub_but_reviewing(stubs.path(), &status, reviews);
     let mut vcs = gitbutler(dir.path()).with_but(but.into_os_string());
-    let _ = vcs.overview();
+    let with_pr = lane(&mut vcs, "fix-tui-terminal-query");
+    vcs.request_review(&with_pr);
     wait_for_reviews(&mut vcs);
     vcs.overview()
         .unwrap()
@@ -513,9 +514,21 @@ fn a_failed_or_unreadable_review_keeps_the_pull_request_without_a_title() {
     }
 }
 
+/// The applied lane named `name` in `vcs`'s workspace.
+#[cfg(unix)]
+fn lane(vcs: &mut Vcs, name: &str) -> Branch {
+    vcs.overview()
+        .unwrap()
+        .stacks
+        .into_iter()
+        .flat_map(|stack| stack.branches)
+        .find(|branch| branch.name == name)
+        .unwrap()
+}
+
 #[cfg(unix)]
 #[test]
-fn only_a_lane_with_a_pull_request_reads_its_review_and_only_after_a_ref_moves() {
+fn only_the_lane_asked_for_reads_its_review_once_per_ref_move() {
     let (dir, repo) = repo_with(&["a.txt"]);
     enter_workspace(&repo);
     let stubs = tempfile::tempdir().unwrap();
@@ -524,21 +537,54 @@ fn only_a_lane_with_a_pull_request_reads_its_review_and_only_after_a_ref_moves()
     let reviews = [("fix-tui-terminal-query", review.as_path())];
     let but = stub_but_reviewing(stubs.path(), &status, &reviews);
     let mut vcs = gitbutler(dir.path()).with_but(but.into_os_string());
-    let read = [
-        "status",
-        "branch list",
-        "branch show fix-tui-terminal-query --review",
-    ];
+    let workspace = ["status", "branch list"];
+    let show = ["branch show fix-tui-terminal-query --review"];
 
-    let _ = vcs.overview();
+    let without_pr = lane(&mut vcs, "feat-tui-repo-config");
+    assert_eq!(but_log(stubs.path()), workspace);
+    vcs.request_review(&without_pr);
+    assert_eq!(but_log(stubs.path()), workspace);
+
+    let with_pr = lane(&mut vcs, "fix-tui-terminal-query");
+    vcs.request_review(&with_pr);
     wait_for_reviews(&mut vcs);
-    let _ = vcs.overview();
-    assert_eq!(but_log(stubs.path()), read);
+    vcs.request_review(&with_pr);
+    assert!(!vcs.poll_reviews());
+    assert_eq!(but_log(stubs.path()), [&workspace[..], &show].concat());
 
     repo.git(&["branch", "new-branch"]);
-    let _ = vcs.overview();
+    let with_pr = lane(&mut vcs, "fix-tui-terminal-query");
+    let title = with_pr.pr.as_ref().and_then(|pr| pr.title.as_deref());
+    assert_eq!(title, Some("Query the terminal color once in the TUI"));
+    vcs.request_review(&with_pr);
     wait_for_reviews(&mut vcs);
-    assert_eq!(but_log(stubs.path()), [read, read].concat());
+    assert_eq!(
+        but_log(stubs.path()),
+        [&workspace[..], &show, &workspace, &show].concat()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_review_is_not_read_again_until_a_ref_moves() {
+    let (dir, repo) = repo_with(&["a.txt"]);
+    enter_workspace(&repo);
+    let stubs = tempfile::tempdir().unwrap();
+    let status = fixture("but-status-review.json");
+    let but = stub_but_reviewing(stubs.path(), &status, &[]);
+    let mut vcs = gitbutler(dir.path()).with_but(but.into_os_string());
+
+    let with_pr = lane(&mut vcs, "fix-tui-terminal-query");
+    vcs.request_review(&with_pr);
+    wait_for_reviews(&mut vcs);
+    vcs.request_review(&with_pr);
+    assert!(!vcs.poll_reviews());
+
+    let shows = but_log(stubs.path())
+        .into_iter()
+        .filter(|line| line.starts_with("branch show"))
+        .count();
+    assert_eq!(shows, 1);
 }
 
 #[cfg(unix)]

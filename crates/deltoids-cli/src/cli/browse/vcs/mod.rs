@@ -188,10 +188,19 @@ pub(in crate::cli::browse) struct Vcs {
     backend: Backend,
     /// GitButler's workspace and the refs fingerprint it was read at.
     workspace_cache: Option<(u64, Result<OverviewContent, String>)>,
-    /// The pull request of each lane, by lane name, from the last read.
-    reviews: HashMap<String, gitbutler::Review>,
-    /// The read of [`Self::reviews`] in progress.
-    review_reader: Option<mpsc::Receiver<HashMap<String, gitbutler::Review>>>,
+    /// The pull request of each lane read so far, by lane name, with the
+    /// refs fingerprint it was read at. `None` when the read failed.
+    reviews: HashMap<String, (u64, Option<gitbutler::Review>)>,
+    /// The read of one lane's review in progress.
+    review_read: Option<ReviewRead>,
+}
+
+/// A `but branch show` of one lane on a thread.
+struct ReviewRead {
+    lane: String,
+    /// The refs fingerprint it was asked at.
+    at: u64,
+    receiver: mpsc::Receiver<Option<gitbutler::Review>>,
 }
 
 impl Vcs {
@@ -219,7 +228,7 @@ impl Vcs {
             backend: Backend::Git,
             workspace_cache: None,
             reviews: HashMap::new(),
-            review_reader: None,
+            review_read: None,
         }
     }
 
@@ -356,7 +365,6 @@ impl Vcs {
             .is_some_and(|(at, _)| *at == fingerprint);
         if !fresh {
             let content = self.read_workspace();
-            self.read_reviews(&content);
             self.workspace_cache = Some((fingerprint, content));
         }
         let (_, content) = self.workspace_cache.as_ref().expect("filled above");
@@ -400,55 +408,50 @@ impl Vcs {
         Ok(content)
     }
 
-    /// Take the pull request titles once their read ends. `true` when
-    /// they arrived: the next [`Self::overview`] shows them.
+    /// Take the review of the lane read last, once its read ends. `true`
+    /// when it did: the next [`Self::overview`] shows it.
     pub(in crate::cli::browse) fn poll_reviews(&mut self) -> bool {
-        let Some(reader) = &self.review_reader else {
+        let Some(read) = &self.review_read else {
             return false;
         };
-        match reader.try_recv() {
-            Ok(reviews) => {
-                self.reviews = reviews;
-                self.review_reader = None;
+        match read.receiver.try_recv() {
+            Ok(review) => {
+                let read = self.review_read.take().expect("matched above");
+                self.reviews.insert(read.lane, (read.at, review));
                 true
             }
             Err(TryRecvError::Empty) => false,
             Err(TryRecvError::Disconnected) => {
-                self.review_reader = None;
+                self.review_read = None;
                 false
             }
         }
     }
 
-    /// Read the pull request of each lane of `content` that has one, on
-    /// a thread: one `but branch show` for each. A read still in progress
-    /// goes on, and its result is dropped.
-    fn read_reviews(&mut self, content: &Result<OverviewContent, String>) {
-        self.review_reader = None;
-        let lanes: Vec<String> = content
-            .iter()
-            .flat_map(|content| &content.stacks)
-            .flat_map(|stack| &stack.branches)
-            .filter(|branch| branch.pr.is_some())
-            .map(|branch| branch.name.clone())
-            .collect();
-        let Some(workdir) = self.repo.workdir().filter(|_| !lanes.is_empty()) else {
-            self.reviews.clear();
+    /// Read the pull request of `branch` on a thread, unless it was read
+    /// since the last ref move or is being read. One `but branch show` at
+    /// a time: a read for another lane goes on, and its result is dropped.
+    pub(in crate::cli::browse) fn request_review(&mut self, branch: &Branch) {
+        let (Some(_), Some((at, _)), Some(workdir)) =
+            (&branch.pr, &self.workspace_cache, self.repo.workdir())
+        else {
             return;
         };
-        let (but, workdir) = (self.but.clone(), workdir.to_path_buf());
-        let (send, receive) = mpsc::channel();
+        let (at, lane) = (*at, branch.name.clone());
+        let read = self.reviews.get(&lane).is_some_and(|(read, _)| *read == at);
+        let reading = self
+            .review_read
+            .as_ref()
+            .is_some_and(|read| read.lane == lane && read.at == at);
+        if read || reading {
+            return;
+        }
+        let (but, workdir, name) = (self.but.clone(), workdir.to_path_buf(), lane.clone());
+        let (send, receiver) = mpsc::channel();
         std::thread::spawn(move || {
-            let reviews = lanes
-                .into_iter()
-                .filter_map(|lane| {
-                    let review = gitbutler::review(&but, &workdir, &lane)?;
-                    Some((lane, review))
-                })
-                .collect();
-            let _ = send.send(reviews);
+            let _ = send.send(gitbutler::review(&but, &workdir, &name));
         });
-        self.review_reader = Some(receive);
+        self.review_read = Some(ReviewRead { lane, at, receiver });
     }
 
     /// Up to `limit` commits of `branch`, newest first. In a GitButler
@@ -509,13 +512,18 @@ impl Vcs {
 
 /// Give each lane of `content` the title and URL of its pull request
 /// from `reviews`, when the numbers agree.
-fn with_reviews(content: &mut OverviewContent, reviews: &HashMap<String, gitbutler::Review>) {
+fn with_reviews(
+    content: &mut OverviewContent,
+    reviews: &HashMap<String, (u64, Option<gitbutler::Review>)>,
+) {
     let lanes = content
         .stacks
         .iter_mut()
         .flat_map(|stack| &mut stack.branches);
     for lane in lanes {
-        let review = reviews.get(&lane.name);
+        let review = reviews
+            .get(&lane.name)
+            .and_then(|(_, review)| review.as_ref());
         if let (Some(pr), Some(review)) = (lane.pr.as_mut(), review)
             && pr.number == review.number
         {

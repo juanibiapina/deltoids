@@ -215,8 +215,8 @@ impl History {
         }
     }
 
-    /// Re-read the branches once the pull request titles arrive. `true`
-    /// when they did, so the lanes need a new frame.
+    /// Re-read the branches once a lane's review arrives. `true` when it
+    /// did, so the main view needs a new frame.
     pub(super) fn show_reviews(&mut self) -> bool {
         let arrived = self.vcs.poll_reviews();
         if arrived {
@@ -428,7 +428,19 @@ impl History {
         self.list_body = body;
     }
 
-    fn draw_branch_log(&mut self, frame: &mut Frame<'_>, area: Rect, focused: bool, theme: &Theme) {
+    fn draw_branch_log(
+        &mut self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        focused: bool,
+        theme: &Theme,
+        budget: DrawBudget,
+    ) {
+        if budget == DrawBudget::Full
+            && let Some(branch) = self.selected_branch().cloned()
+        {
+            self.vcs.request_review(&branch);
+        }
         let width = usize::from(pane::body(area).width);
         let (title, mut lines) = match self.selected_branch().and_then(|b| b.pr.as_ref()) {
             Some(pr) => (
@@ -636,7 +648,7 @@ impl Panel for History {
         self.main_rect = area;
         match self.screen {
             Screen::Branches if self.tree_commit().is_none() => {
-                self.draw_branch_log(frame, area, focused, theme);
+                self.draw_branch_log(frame, area, focused, theme, budget);
             }
             Screen::Branches | Screen::Commits => {
                 self.draw_commit_diff(frame, area, focused, theme, budget);

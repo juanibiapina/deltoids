@@ -360,18 +360,30 @@ impl History {
     }
 
     fn scroll_log(&mut self, key: KeyCode, height: usize) {
-        let last = self.log_len.saturating_sub(1);
+        /// The Shift+J/K step. It is the same as `SCROLL_STEP_LARGE` in
+        /// `files/diff_pane.rs`, the step of Shift+J/K on a diff.
+        const SHIFT_SCROLL_STEP: usize = 3;
         let page = height.max(1);
+        let max = self.max_log_scroll(page);
         self.log_scroll = match key {
             KeyCode::Char('j') | KeyCode::Down => self.log_scroll.saturating_add(1),
             KeyCode::Char('k') | KeyCode::Up => self.log_scroll.saturating_sub(1),
+            KeyCode::Char('J') => self.log_scroll.saturating_add(SHIFT_SCROLL_STEP),
+            KeyCode::Char('K') => self.log_scroll.saturating_sub(SHIFT_SCROLL_STEP),
             KeyCode::PageDown => self.log_scroll.saturating_add(page),
             KeyCode::PageUp => self.log_scroll.saturating_sub(page),
             KeyCode::Char('g') | KeyCode::Home => 0,
-            KeyCode::Char('G') | KeyCode::End => last,
+            KeyCode::Char('G') | KeyCode::End => max,
             _ => return,
         }
-        .min(last);
+        .min(max);
+    }
+
+    /// The largest scroll of the branch log in a pane `height` rows tall.
+    /// It puts the last line on the bottom row, and is 0 when the log
+    /// fits, as `max_scroll` in `files/diff_pane.rs` does.
+    fn max_log_scroll(&self, height: usize) -> usize {
+        self.log_len.saturating_sub(height)
     }
 
     /// The selected branch's log, loaded on first view.
@@ -457,7 +469,8 @@ impl History {
             None => {}
         }
         self.log_len = lines.len();
-        self.log_scroll = self.log_scroll.min(self.log_len.saturating_sub(1));
+        let height = pane::body_height(area).max(1);
+        self.log_scroll = self.log_scroll.min(self.max_log_scroll(height));
         lines.drain(..self.log_scroll);
         let body = pane::draw(frame, area, pane::Chrome::new(title, focused), theme);
         frame.render_widget(Paragraph::new(lines), body);
@@ -551,6 +564,13 @@ impl History {
     }
 
     fn forward_key(&mut self, key: KeyCode, height: usize) -> AppCommand {
+        // A lane has no preview: Shift+J/K scroll its log instead.
+        if matches!(self.screen, Screen::Branches) && self.selected_commit().is_none() {
+            if matches!(key, KeyCode::Char('J' | 'K')) {
+                self.scroll_log(key, height);
+            }
+            return AppCommand::Continue;
+        }
         self.preview().map_or(AppCommand::Continue, |preview| {
             preview.handle_key(key, height)
         })

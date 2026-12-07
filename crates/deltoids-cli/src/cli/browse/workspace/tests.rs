@@ -256,13 +256,24 @@ fn only_the_selected_lane_with_a_pull_request_reads_its_review() {
 /// directory holds the stubbed `but`; keep it alive.
 #[cfg(unix)]
 fn reviewing_workspace(dir: &Path) -> (Workspace, tempfile::TempDir) {
-    use crate::cli::browse::vcs::test_support::stub_but_reviewing;
     let stubs = tempfile::tempdir().unwrap();
     let review = but_fixture("but-branch-show-review.json");
+    reviewing_workspace_with(dir, stubs, &review)
+}
+
+/// [`reviewing_workspace`] with the review JSON at `review`, and the
+/// stubbed `but` in `stubs`.
+#[cfg(unix)]
+fn reviewing_workspace_with(
+    dir: &Path,
+    stubs: tempfile::TempDir,
+    review: &Path,
+) -> (Workspace, tempfile::TempDir) {
+    use crate::cli::browse::vcs::test_support::stub_but_reviewing;
     let but = stub_but_reviewing(
         stubs.path(),
         &but_fixture("but-status-review.json"),
-        &[("fix-tui-terminal-query", &review)],
+        &[("fix-tui-terminal-query", review)],
     );
     let workspace = Workspace::with_but(
         FilesMode::discover_at(dir, &Theme::default(), 60, Backend::GitButler),
@@ -712,7 +723,7 @@ fn the_main_view_shows_the_focused_branch_log() {
 }
 
 #[test]
-fn keys_in_the_focused_log_scroll_it() {
+fn keys_in_the_focused_log_leave_the_side_selection() {
     let dir = fixture();
     let mut workspace = workspace(dir.path());
     show(&mut workspace, '2');
@@ -721,7 +732,7 @@ fn keys_in_the_focused_log_scroll_it() {
     press(&mut workspace, &[KeyCode::Char('j')]);
 
     let right = right_text(&mut workspace);
-    assert!(!right.contains("shout greeting"), "{right}");
+    assert!(right.contains("shout greeting"), "{right}");
     assert!(right.contains("add greeting"), "{right}");
     // Still main's branch: the side selection did not move.
     assert!(!right.contains("add feature"), "{right}");
@@ -1433,25 +1444,116 @@ fn a_lane_with_a_pull_request_shows_its_header_above_its_log() {
 #[test]
 fn keys_in_one_burst_scroll_the_main_view_no_further_than_its_last_line() {
     let dir = fixture();
-    let (mut workspace, _stubs) = reviewing_workspace(dir.path());
+    let (mut workspace, _stubs) = reviewing_workspace_with_a_long_pr(dir.path());
     main_view_on_the_reviewed_lane(&mut workspace);
     focus_main(&mut workspace);
+    press(&mut workspace, &[KeyCode::Char('G')]);
+    let end = main_view_body(&mut workspace);
 
     press(
         &mut workspace,
         &[KeyCode::Char('G'), KeyCode::Char('j'), KeyCode::Char('k')],
     );
 
-    let body: Vec<String> = right_text(&mut workspace)
+    let body = main_view_body(&mut workspace);
+    assert!(
+        end.last().unwrap().starts_with(" failed to read commits"),
+        "{end:#?}"
+    );
+    assert_eq!(body[1..], end[..end.len() - 1], "{body:#?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn keys_do_not_scroll_a_lane_view_that_fits_the_pane() {
+    let dir = fixture();
+    let (mut workspace, _stubs) = reviewing_workspace(dir.path());
+    let top = main_view_on_the_reviewed_lane(&mut workspace);
+    focus_main(&mut workspace);
+
+    press(&mut workspace, &[KeyCode::Char('J'), KeyCode::Char('j')]);
+
+    let body = main_view_body(&mut workspace);
+    assert_eq!(body, top, "{body:#?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn shift_j_and_k_from_the_side_panel_scroll_a_lane_by_three_lines() {
+    let dir = fixture();
+    let (mut workspace, _stubs) = reviewing_workspace_with_a_long_pr(dir.path());
+    let top = main_view_on_the_reviewed_lane(&mut workspace);
+
+    press(&mut workspace, &[KeyCode::Char('J')]);
+    let down = main_view_body(&mut workspace);
+    press(&mut workspace, &[KeyCode::Char('K')]);
+    let back = main_view_body(&mut workspace);
+
+    assert_eq!(down[0], top[3], "{down:#?}");
+    assert_eq!(back[0], top[0], "{back:#?}");
+    assert!(left_focused(&mut workspace));
+}
+
+#[cfg(unix)]
+#[test]
+fn shift_j_and_k_in_the_focused_main_view_scroll_a_lane_by_three_lines() {
+    let dir = fixture();
+    let (mut workspace, _stubs) = reviewing_workspace_with_a_long_pr(dir.path());
+    let top = main_view_on_the_reviewed_lane(&mut workspace);
+    focus_main(&mut workspace);
+
+    press(&mut workspace, &[KeyCode::Char('J')]);
+    let down = main_view_body(&mut workspace);
+    press(&mut workspace, &[KeyCode::Char('K')]);
+    let back = main_view_body(&mut workspace);
+
+    assert_eq!(down[0], top[3], "{down:#?}");
+    assert_eq!(back[0], top[0], "{back:#?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn shift_j_and_j_stop_a_long_lane_view_with_its_last_line_on_the_bottom_row() {
+    for (key, main) in [('J', false), ('j', true)] {
+        let dir = fixture();
+        let (mut workspace, _stubs) = reviewing_workspace_with_a_long_pr(dir.path());
+        main_view_on_the_reviewed_lane(&mut workspace);
+        if main {
+            focus_main(&mut workspace);
+        }
+
+        press(&mut workspace, &[KeyCode::Char(key); 60]);
+
+        let body = main_view_body(&mut workspace);
+        assert!(
+            body.last().unwrap().starts_with(" failed to read commits"),
+            "{key}: {body:#?}"
+        );
+    }
+}
+
+/// The main view's lines below its title and rule, trimmed at the end.
+#[cfg(unix)]
+fn main_view_body(workspace: &mut Workspace) -> Vec<String> {
+    right_text(workspace)
         .lines()
         .skip(2)
-        .map(|line| line.trim().to_string())
-        .collect();
-    assert_eq!(body[0], "", "{body:#?}");
-    assert!(
-        body[1].starts_with("failed to read commits of refs/heads/fix-tui-terminal"),
-        "{body:#?}"
-    );
+        .map(|line| line.trim_end().to_string())
+        .collect()
+}
+
+/// [`reviewing_workspace`] with a PR description of 40 lines, too long
+/// for the main view.
+#[cfg(unix)]
+fn reviewing_workspace_with_a_long_pr(dir: &Path) -> (Workspace, tempfile::TempDir) {
+    let stubs = tempfile::tempdir().unwrap();
+    let recorded = std::fs::read_to_string(but_fixture("but-branch-show-review.json")).unwrap();
+    let mut review: serde_json::Value = serde_json::from_str(&recorded).unwrap();
+    let body: Vec<String> = (1..=40).map(|n| format!("- line {n}")).collect();
+    review["reviews"][0]["body"] = body.join("\n").into();
+    let path = stubs.path().join("review.json");
+    std::fs::write(&path, review.to_string()).unwrap();
+    reviewing_workspace_with(dir, stubs, &path)
 }
 
 #[cfg(unix)]

@@ -201,13 +201,51 @@ impl ThemeSettings {
         self.theme_with_syntax(&resolve_syntax_theme_from(&self.config, self.mode))
     }
 
+    /// The theme that a start in the mode of the syntax theme `name` gives,
+    /// with `name`. The `syntax_theme_light` key makes `name` light, and the
+    /// `syntax_theme_dark` key makes it dark. Else the lightness of its
+    /// background decides. A theme with no background keeps the mode. The
+    /// mode stays for the next pick, and no terminal query runs.
+    pub fn pick(&mut self, name: &str) -> Theme {
+        self.mode = self.mode_of(name).unwrap_or(self.mode);
+        self.theme_with_syntax(name)
+    }
+
+    fn mode_of(&self, name: &str) -> Option<ColorMode> {
+        if self.config.syntax_theme_light.as_deref() == Some(name) {
+            Some(ColorMode::Light)
+        } else if self.config.syntax_theme_dark.as_deref() == Some(name) {
+            Some(ColorMode::Dark)
+        } else {
+            mode_of_syntax_theme(name)
+        }
+    }
+
     /// The theme of these settings with the syntax theme `name` in place of
     /// the configured one. It sends no terminal query.
-    pub fn theme_with_syntax(&self, name: &str) -> Theme {
+    fn theme_with_syntax(&self, name: &str) -> Theme {
         let mut theme = resolve_theme(self.mode, &self.config);
         theme.syntax_theme_name = name.to_string();
         theme
     }
+}
+
+/// The mode that the background of the syntax theme `name` suits, or
+/// `None` when the theme sets no opaque background (the ANSI themes).
+#[cfg(not(target_arch = "wasm32"))]
+fn mode_of_syntax_theme(name: &str) -> Option<ColorMode> {
+    let background = theme_by_name(Some(name))
+        .settings
+        .background
+        .filter(|color| color.a == u8::MAX)?;
+    let luminance = 0.2126 * f32::from(background.r)
+        + 0.7152 * f32::from(background.g)
+        + 0.0722 * f32::from(background.b);
+    Some(if luminance > 127.5 {
+        ColorMode::Light
+    } else {
+        ColorMode::Dark
+    })
 }
 
 /// [`ThemeSettings::load`] without the file read and the terminal query:

@@ -49,18 +49,81 @@ fn a_new_theme_redraws_the_sidebar_in_it() {
 }
 
 #[test]
-fn picking_a_theme_in_a_light_terminal_keeps_the_light_diff_colors() {
+fn picking_tokyo_night_in_a_light_start_draws_it_in_dark_mode() {
     let mut theme = LiveTheme::new(ThemeSettings::for_mode(ColorMode::Light));
     let mut shell = shell_on(&theme);
     let mut state = make_state(&[resolved("a.rs")]);
 
     pick(&mut shell, &mut state, &mut theme, "TokyoNight");
 
-    let backgrounds = right_backgrounds(&test_screen::settled_with(&mut state, &theme));
+    let frame = test_screen::settled_with(&mut state, &theme);
+    let (diff, sidebar) = (right_backgrounds(&frame), left_backgrounds(&frame));
     assert!(
-        backgrounds.contains(&Color::Rgb(0xd0, 0xff, 0xd0)),
-        "{backgrounds:?}"
+        diff.contains(&Color::Rgb(0x00, 0x28, 0x00)) && sidebar.contains(&Color::Rgb(45, 63, 118)),
+        "diff: {diff:?}, sidebar: {sidebar:?}"
     );
+}
+
+/// The `[theme]` section of a user who pairs Solarized with the terminal.
+const SOLARIZED_PAIR: &str = r#"
+[theme]
+mode = "auto"
+syntax_theme_light = "Solarized (light)"
+syntax_theme_dark = "Solarized (dark)"
+"#;
+
+#[test]
+fn picking_the_light_theme_in_a_dark_start_draws_the_frame_of_a_light_start() {
+    let mut theme = LiveTheme::new(ThemeSettings::from_toml(SOLARIZED_PAIR, || {
+        Some(ColorMode::Dark)
+    }));
+    let mut shell = shell_on(&theme);
+    let mut state = make_state(&[resolved("a.rs")]);
+    test_screen::settled_with(&mut state, &theme);
+
+    pick(&mut shell, &mut state, &mut theme, "Solarized (light)");
+
+    let light_start = LiveTheme::new(ThemeSettings::from_toml(SOLARIZED_PAIR, || {
+        Some(ColorMode::Light)
+    }));
+    assert_eq!(
+        test_screen::settled_with(&mut state, &theme),
+        test_screen::settled_with(&mut make_state(&[resolved("a.rs")]), &light_start)
+    );
+}
+
+#[test]
+fn picking_the_dark_theme_in_a_light_start_draws_the_frame_of_a_dark_start() {
+    let mut theme = LiveTheme::new(ThemeSettings::from_toml(SOLARIZED_PAIR, || {
+        Some(ColorMode::Light)
+    }));
+    let mut shell = shell_on(&theme);
+    let mut state = make_state(&[resolved("a.rs")]);
+    test_screen::settled_with(&mut state, &theme);
+
+    pick(&mut shell, &mut state, &mut theme, "Solarized (dark)");
+
+    let dark_start = LiveTheme::new(ThemeSettings::from_toml(SOLARIZED_PAIR, || {
+        Some(ColorMode::Dark)
+    }));
+    assert_eq!(
+        test_screen::settled_with(&mut state, &theme),
+        test_screen::settled_with(&mut make_state(&[resolved("a.rs")]), &dark_start)
+    );
+}
+
+#[test]
+fn picking_a_theme_with_no_background_color_keeps_the_mode() {
+    let mut theme = LiveTheme::new(ThemeSettings::from_toml(SOLARIZED_PAIR, || {
+        Some(ColorMode::Light)
+    }));
+    let mut shell = shell_on(&theme);
+    let mut state = make_state(&[resolved("a.rs")]);
+
+    pick(&mut shell, &mut state, &mut theme, "ansi");
+
+    let diff = right_backgrounds(&test_screen::settled_with(&mut state, &theme));
+    assert!(diff.contains(&Color::Rgb(0xd0, 0xff, 0xd0)), "{diff:?}");
 }
 
 /// A shell whose picker opens on the syntax theme of `theme`.

@@ -23,7 +23,7 @@ impl LiveTheme {
 
     /// Swap in the theme of the syntax theme `name`.
     pub(super) fn pick(&mut self, shell: &mut Shell, name: &str) {
-        let next = self.settings.theme_with_syntax(name);
+        let next = self.settings.pick(name);
         shell.set_theme(&mut self.theme, next);
     }
 }

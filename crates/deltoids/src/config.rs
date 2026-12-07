@@ -70,8 +70,9 @@ pub struct Theme {
     /// Foreground for type-change status (piped-diff fallback letter).
     pub status_typechange: (u8, u8, u8),
     /// Registry name of the syntax theme used to color diff bodies and
-    /// breadcrumbs. Resolved by [`Theme::load`] (explicit `[theme]
-    /// syntax_theme` key → mode default) and passed to
+    /// breadcrumbs. Resolved by [`Theme::load`] (`[theme]
+    /// syntax_theme_light` or `syntax_theme_dark` key of the mode →
+    /// `syntax_theme` key → mode default) and passed to
     /// [`crate::theme_by_name`] by the renderers. `default`/`for_mode` set the
     /// mode default so a plain `Theme::default()` stays self-consistent.
     pub syntax_theme_name: String,
@@ -172,20 +173,28 @@ fn theme_from_config(
     let mode = load_color_mode(explicit, detect);
     syntax_theme_in(syntax_theme, || mode);
     let mut theme = resolve_theme(mode, overlay);
-    theme.syntax_theme_name = resolve_syntax_theme_from(overlay.syntax_theme.as_deref(), mode);
+    theme.syntax_theme_name = resolve_syntax_theme_from(overlay, mode);
     theme
 }
 
-/// The selected syntax-theme name for [`Theme::load`]: the `[theme]
-/// syntax_theme` key when the registry ([`theme_names`]) knows it, else the
-/// light/dark mode default, so a typo degrades to the default rather than a
+/// The selected syntax-theme name for [`Theme::load`]: the first of the
+/// `[theme] syntax_theme_light` or `syntax_theme_dark` key of `mode` and the
+/// `syntax_theme` key that the registry ([`theme_names`]) knows, else the
+/// light/dark mode default, so a typo degrades to the next name rather than a
 /// broken theme. Split out from config IO so it is unit-testable.
 #[cfg(not(target_arch = "wasm32"))]
-fn resolve_syntax_theme_from(explicit: Option<&str>, mode: ColorMode) -> String {
-    match explicit {
-        Some(name) if theme_names().contains(&name) => name.to_string(),
-        _ => default_syntax_theme_name(mode).to_string(),
-    }
+fn resolve_syntax_theme_from(overlay: &ThemeConfig, mode: ColorMode) -> String {
+    let for_mode = match mode {
+        ColorMode::Light => &overlay.syntax_theme_light,
+        ColorMode::Dark => &overlay.syntax_theme_dark,
+    };
+    [for_mode, &overlay.syntax_theme]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .find(|name| theme_names().contains(name))
+        .unwrap_or(default_syntax_theme_name(mode))
+        .to_string()
 }
 
 /// Read the user's `[theme]` config, returning `(explicit_mode, overlay)`.
@@ -463,7 +472,8 @@ fn apply_overlay(base: Theme, overlay: &ThemeConfig) -> Theme {
         status_typechange: parse_hex_color(&overlay.status_typechange)
             .unwrap_or(base.status_typechange),
         // Carried through unchanged; [`Theme::load`] overwrites it with the
-        // fully-resolved name (explicit key → mode default).
+        // fully-resolved name (key of the mode → `syntax_theme` → mode
+        // default).
         syntax_theme_name: base.syntax_theme_name,
     }
 }
@@ -482,6 +492,12 @@ struct ThemeConfig {
     /// Registry name of the syntax theme (e.g. `"TokyoNight"`, `"GitHub"`).
     /// Takes precedence over the mode default.
     syntax_theme: Option<String>,
+    /// Registry name of the syntax theme in light mode. Takes precedence over
+    /// `syntax_theme`.
+    syntax_theme_light: Option<String>,
+    /// Registry name of the syntax theme in dark mode. Takes precedence over
+    /// `syntax_theme`.
+    syntax_theme_dark: Option<String>,
     diff_added_bg: Option<String>,
     diff_added_emph_bg: Option<String>,
     diff_deleted_bg: Option<String>,
@@ -565,313 +581,4 @@ pub fn rgb_to_ansi_bg(r: u8, g: u8, b: u8) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::Cell;
-
-    #[test]
-    fn syntax_assets_after_theme_load_send_no_terminal_query() {
-        let slot = OnceLock::new();
-        theme_from_config(&slot, None, &ThemeConfig::default(), || {
-            Some(ColorMode::Light)
-        });
-
-        let later_queries = Cell::new(0);
-        syntax_theme_from_config(&slot, || {
-            later_queries.set(later_queries.get() + 1);
-            None
-        });
-
-        assert_eq!(later_queries.get(), 0);
-    }
-
-    #[test]
-    fn syntax_assets_use_the_mode_that_theme_load_found() {
-        let slot = OnceLock::new();
-        let theme = theme_from_config(&slot, None, &ThemeConfig::default(), || {
-            Some(ColorMode::Light)
-        });
-
-        // A lost second reply falls back to dark.
-        let assets_theme = syntax_theme_from_config(&slot, || None);
-
-        assert_eq!(
-            assets_theme.settings,
-            theme_by_name(Some(&theme.syntax_theme_name)).settings
-        );
-    }
-
-    #[test]
-    fn fixed_mode_sends_no_terminal_query() {
-        for mode in [ColorMode::Light, ColorMode::Dark] {
-            let slot = OnceLock::new();
-            let queries = Cell::new(0);
-            let detect = || {
-                queries.set(queries.get() + 1);
-                None
-            };
-
-            theme_from_config(&slot, Some(mode), &ThemeConfig::default(), detect);
-            syntax_theme_from_config(&slot, detect);
-
-            assert_eq!(queries.get(), 0, "{mode:?}");
-        }
-    }
-
-    #[test]
-    fn assets_loaded_for_a_mode_are_shared_with_later_loads() {
-        let for_mode = SyntaxAssets::load_for_mode(ColorMode::Dark).syntax_theme;
-
-        assert!(std::ptr::eq(for_mode, SyntaxAssets::load().syntax_theme));
-    }
-
-    #[test]
-    fn parse_hex_color_parses_with_hash() {
-        assert_eq!(parse_hex_color(&Some("#2a4556".into())), Some((42, 69, 86)));
-    }
-
-    #[test]
-    fn parse_hex_color_parses_without_hash() {
-        assert_eq!(parse_hex_color(&Some("2a4556".into())), Some((42, 69, 86)));
-    }
-
-    #[test]
-    fn parse_hex_color_returns_none_for_invalid() {
-        assert_eq!(parse_hex_color(&Some("invalid".into())), None);
-        assert_eq!(parse_hex_color(&Some("#12".into())), None);
-        assert_eq!(parse_hex_color(&None), None);
-    }
-
-    #[test]
-    fn for_mode_dark_matches_default() {
-        assert_eq!(Theme::for_mode(ColorMode::Dark), Theme::default());
-    }
-
-    #[test]
-    fn resolve_color_mode_uses_explicit_mode_when_set() {
-        assert_eq!(
-            resolve_color_mode(Some(ColorMode::Light), None),
-            ColorMode::Light
-        );
-    }
-
-    #[test]
-    fn resolve_color_mode_falls_back_to_dark_when_nothing_known() {
-        assert_eq!(resolve_color_mode(None, None), ColorMode::Dark);
-    }
-
-    #[test]
-    fn resolve_color_mode_uses_detected_mode_when_no_explicit() {
-        assert_eq!(
-            resolve_color_mode(None, Some(ColorMode::Light)),
-            ColorMode::Light
-        );
-    }
-
-    #[test]
-    fn resolve_color_mode_explicit_beats_detected() {
-        assert_eq!(
-            resolve_color_mode(Some(ColorMode::Dark), Some(ColorMode::Light)),
-            ColorMode::Dark
-        );
-    }
-
-    #[test]
-    fn resolve_theme_applies_field_overrides_on_top_of_palette() {
-        let overlay = ThemeConfig {
-            diff_added_bg: Some("#112233".into()),
-            status_added: Some("#445566".into()),
-            ..Default::default()
-        };
-        let theme = resolve_theme(ColorMode::Light, &overlay);
-        // Override wins for the specified fields.
-        assert_eq!(theme.diff_added_bg, (0x11, 0x22, 0x33));
-        assert_eq!(theme.status_added, (0x44, 0x55, 0x66));
-        // Other fields retain the light palette.
-        let light = Theme::for_mode(ColorMode::Light);
-        assert_eq!(theme.diff_deleted_bg, light.diff_deleted_bg);
-        assert_eq!(theme.separator, light.separator);
-        assert_eq!(theme.status_deleted, light.status_deleted);
-        assert_eq!(theme.status_partial, light.status_partial);
-    }
-
-    #[test]
-    fn parse_theme_config_extracts_light_mode() {
-        let toml = r#"
-            [theme]
-            mode = "light"
-        "#;
-        let (mode, _overlay) = parse_theme_config(toml).expect("valid TOML");
-        assert_eq!(mode, Some(ColorMode::Light));
-    }
-
-    #[test]
-    fn parse_theme_config_extracts_dark_mode() {
-        let toml = r#"
-            [theme]
-            mode = "dark"
-        "#;
-        let (mode, _overlay) = parse_theme_config(toml).expect("valid TOML");
-        assert_eq!(mode, Some(ColorMode::Dark));
-    }
-
-    #[test]
-    fn parse_theme_config_treats_auto_as_no_explicit_mode() {
-        let toml = r#"
-            [theme]
-            mode = "auto"
-        "#;
-        let (mode, _overlay) = parse_theme_config(toml).expect("valid TOML");
-        assert_eq!(mode, None);
-    }
-
-    #[test]
-    fn parse_theme_config_returns_none_when_mode_absent() {
-        let toml = r##"
-            [theme]
-            diff_added_bg = "#112233"
-        "##;
-        let (mode, overlay) = parse_theme_config(toml).expect("valid TOML");
-        assert_eq!(mode, None);
-        assert_eq!(overlay.diff_added_bg.as_deref(), Some("#112233"));
-    }
-
-    #[test]
-    fn parse_theme_config_rejects_unknown_mode() {
-        let toml = r#"
-            [theme]
-            mode = "sepia"
-        "#;
-        assert!(parse_theme_config(toml).is_none());
-    }
-
-    #[test]
-    fn light_mode_uses_light_syntax_theme_fallback() {
-        assert_eq!(default_syntax_theme_name(ColorMode::Light), "GitHub");
-    }
-
-    #[test]
-    fn dark_mode_uses_dark_syntax_theme_fallback() {
-        assert_eq!(
-            default_syntax_theme_name(ColorMode::Dark),
-            "Monokai Extended"
-        );
-    }
-
-    #[test]
-    fn for_mode_light_uses_light_diff_backgrounds() {
-        let theme = Theme::for_mode(ColorMode::Light);
-        assert_eq!(theme.diff_added_bg, (0xd0, 0xff, 0xd0));
-        assert_eq!(theme.diff_added_emph_bg, (0xa0, 0xef, 0xa0));
-        assert_eq!(theme.diff_deleted_bg, (0xff, 0xe0, 0xe0));
-        assert_eq!(theme.diff_deleted_emph_bg, (0xff, 0xc0, 0xc0));
-    }
-
-    #[test]
-    fn default_theme_has_expected_values() {
-        let theme = Theme::default();
-        assert_eq!(theme.diff_added_bg, (32, 48, 59));
-        assert_eq!(theme.diff_deleted_bg, (55, 34, 44));
-        assert_eq!(theme.separator, (122, 162, 247));
-        assert_eq!(theme.border, (122, 162, 247));
-        assert_eq!(theme.status_added, (158, 206, 106));
-        assert_eq!(theme.status_deleted, (247, 118, 142));
-        assert_eq!(theme.status_partial, (224, 175, 104));
-        assert_eq!(theme.status_copied, (125, 207, 255));
-        assert_eq!(theme.status_typechange, (187, 154, 247));
-    }
-
-    #[test]
-    fn rgb_to_ansi_fg_produces_correct_sequence() {
-        assert_eq!(rgb_to_ansi_fg(122, 162, 247), "\x1b[38;2;122;162;247m");
-    }
-
-    #[test]
-    fn rgb_to_ansi_bg_produces_correct_sequence() {
-        assert_eq!(rgb_to_ansi_bg(32, 48, 59), "\x1b[48;2;32;48;59m");
-    }
-
-    #[test]
-    fn registry_lists_vendored_and_bundled_themes() {
-        let names = theme_names();
-        assert!(
-            names.contains(&TOKYO_NIGHT_THEME_NAME),
-            "registry must include the vendored Tokyo Night, got {names:?}"
-        );
-        // The bundled themes we rely on for defaults.
-        assert!(names.contains(&"GitHub"));
-        assert!(names.contains(&"Monokai Extended"));
-        // Sorted and unique.
-        let mut sorted = names.to_vec();
-        sorted.sort_unstable();
-        assert_eq!(names, sorted.as_slice());
-    }
-
-    #[test]
-    fn tokyo_night_loads_from_vendored_dump() {
-        let theme = theme_by_name(Some(TOKYO_NIGHT_THEME_NAME));
-        assert_eq!(theme.name.as_deref(), Some("TokyoNight"));
-        // Background from assets/themes/tokyonight.tmTheme: #1a1b26.
-        let bg = theme
-            .settings
-            .background
-            .expect("tokyonight has a background");
-        assert_eq!((bg.r, bg.g, bg.b), (0x1a, 0x1b, 0x26));
-    }
-
-    #[test]
-    fn distinct_names_resolve_to_distinct_themes() {
-        let tokyo = theme_by_name(Some(TOKYO_NIGHT_THEME_NAME));
-        let github = theme_by_name(Some("GitHub"));
-        assert_ne!(
-            tokyo.settings.background, github.settings.background,
-            "Tokyo Night and GitHub should differ in background"
-        );
-    }
-
-    #[test]
-    fn syntax_theme_precedence_explicit_key_wins() {
-        // A valid explicit key beats the mode default.
-        let name = resolve_syntax_theme_from(Some(TOKYO_NIGHT_THEME_NAME), ColorMode::Dark);
-        assert_eq!(name, TOKYO_NIGHT_THEME_NAME);
-    }
-
-    #[test]
-    fn syntax_theme_precedence_falls_back_to_mode_default() {
-        // No key: dark → Monokai Extended, light → GitHub.
-        assert_eq!(
-            resolve_syntax_theme_from(None, ColorMode::Dark),
-            "Monokai Extended"
-        );
-        assert_eq!(resolve_syntax_theme_from(None, ColorMode::Light), "GitHub");
-    }
-
-    #[test]
-    fn syntax_theme_precedence_unknown_names_degrade() {
-        // An unknown explicit key falls through to the mode default.
-        let name = resolve_syntax_theme_from(Some("Nope"), ColorMode::Light);
-        assert_eq!(name, "GitHub");
-    }
-
-    #[test]
-    fn parse_theme_config_extracts_syntax_theme_key() {
-        let toml = r#"
-            [theme]
-            syntax_theme = "TokyoNight"
-        "#;
-        let (_mode, overlay) = parse_theme_config(toml).expect("valid TOML");
-        assert_eq!(overlay.syntax_theme.as_deref(), Some("TokyoNight"));
-    }
-
-    #[test]
-    fn unknown_and_none_fall_back_to_default() {
-        // Byte-identical to the pre-registry global default, so unspecified /
-        // unknown themes never drift the TUI/pager/serve output.
-        let default = default_syntax_theme();
-        assert_eq!(theme_by_name(None).settings, default.settings);
-        assert_eq!(
-            theme_by_name(Some("no-such-theme-xyz")).settings,
-            default.settings
-        );
-    }
-}
+mod tests;

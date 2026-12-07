@@ -25,11 +25,29 @@ mode = "auto"
 syntax_theme = "TokyoNight"
 ```
 
-When `syntax_theme` is not set, deltoids uses Monokai Extended on dark
-and GitHub on light.
+To use one syntax theme in a light terminal and another in a dark one,
+set `syntax_theme_light` and `syntax_theme_dark`:
+
+```toml
+[theme]
+mode = "auto"
+syntax_theme_light = "GitHub"
+syntax_theme_dark = "TokyoNight"
+```
+
+The mode picks one of the two. With `mode = "auto"`, deltoids reads the
+mode from the terminal background, and uses dark when the terminal does
+not answer. For that mode, deltoids uses the first theme it knows from
+this list:
+
+1. `syntax_theme_light` or `syntax_theme_dark`
+2. `syntax_theme`
+3. GitHub on light, Monokai Extended on dark
+
+A name that deltoids does not know counts as not set.
 
 In `deltoids tui`, press `t` to switch the syntax theme for the
-session. The picker starts from the theme set here.
+session. The picker starts from the theme that this section picks.
 
 You can also override single colors of the interface, such as diff
 backgrounds, borders, and status letters, with hex values in the same

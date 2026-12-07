@@ -92,6 +92,7 @@ use diff_pane::{DiffPane, Header, HunkLabels, SCROLL_STEP_LARGE, SCROLL_STEP_SMA
 #[cfg(test)]
 use model::build_model;
 use model::{Column, Model};
+pub(super) use pr_header::lines as pull_request_header;
 use reload::{Patches, ReloadOutcome, reload_working_tree};
 pub(super) use reviewed::ReviewMarks;
 use sidebar_pane::build_sidebar;

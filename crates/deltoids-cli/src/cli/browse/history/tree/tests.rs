@@ -102,6 +102,7 @@ fn each_ci_state_ends_the_lane_with_its_mark_in_its_color() {
             checks: Some(checks),
             title: None,
             url: None,
+            body: None,
         };
         let lines = Tree::new(content_with(pr)).lines(NOW, &theme);
 
@@ -122,15 +123,16 @@ fn titled(title: &str) -> PullRequest {
         checks: Some(Checks::Passing),
         title: Some(title.into()),
         url: Some("https://github.com/o/r/pull/31".into()),
+        body: None,
     }
 }
 
 #[test]
-fn a_titled_pull_request_shows_its_title_after_the_number_in_bold() {
+fn a_lane_row_shows_the_pull_request_number_in_bold_and_leaves_the_title_off() {
     let lines = Tree::new(content_with(titled("Fix it"))).lines(NOW, &Theme::default());
 
     let row = &lines[0];
-    assert_eq!(row.to_string(), "┊╭┄ to [top-feature] #31 ✓: Fix it");
+    assert_eq!(row.to_string(), "┊╭┄ to [top-feature] #31 ✓");
     let bold: Vec<&str> = row
         .spans
         .iter()
@@ -141,7 +143,7 @@ fn a_titled_pull_request_shows_its_title_after_the_number_in_bold() {
 }
 
 #[test]
-fn a_narrow_sidebar_clips_the_title_then_the_badge_before_the_lane_name() {
+fn a_narrow_sidebar_clips_the_badge_before_the_lane_name() {
     let lines = Tree::new(content_with(titled("Fix it"))).lines(NOW, &Theme::default());
     let clipped = |width| {
         let area = Rect::new(0, 0, width, 1);
@@ -152,7 +154,7 @@ fn a_narrow_sidebar_clips_the_title_then_the_badge_before_the_lane_name() {
             .collect::<String>()
     };
 
-    assert_eq!(clipped(30), "┊╭┄ to [top-feature] #31 ✓: Fi");
+    assert_eq!(clipped(26), "┊╭┄ to [top-feature] #31 ✓");
     assert_eq!(clipped(24), "┊╭┄ to [top-feature] #31");
     assert_eq!(clipped(20), "┊╭┄ to [top-feature]");
 }

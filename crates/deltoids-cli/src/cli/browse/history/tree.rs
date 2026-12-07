@@ -266,9 +266,8 @@ fn stacked_branch_line(branch: &Branch, notch: char, style: &Styles) -> Line<'st
     Line::from(spans)
 }
 
-/// `#31 ✓: Fix it`: the number with its digits in bold, then `✓`, `✗`
-/// or `…` when a check reports, then the title when `but` gave one. The
-/// mark comes before the title, so a long title clips first.
+/// `#31 ✓`: the number with its digits in bold, then `✓`, `✗` or `…`
+/// when a check reports.
 fn pr_badge(pr: &PullRequest, style: &Styles) -> Vec<Span<'static>> {
     let mut spans = vec![
         Span::raw("#"),
@@ -283,22 +282,17 @@ fn pr_badge(pr: &PullRequest, style: &Styles) -> Vec<Span<'static>> {
         spans.push(Span::raw(" "));
         spans.push(Span::styled(mark, color));
     }
-    if let Some(title) = &pr.title {
-        spans.push(Span::raw(format!(": {title}")));
-    }
     spans
 }
 
-/// The title of the main view on a lane with a pull request. It reads
-/// as the badge does, `#31 ✓: Fix it`, and fits `width` columns. A long PR
-/// title is cut and ends in `…`. With no PR title, nothing is cut.
+/// The title of the main view on a lane with a pull request: the badge,
+/// then the PR title when `but` gave one, `#31 ✓: Fix it`, fit to `width`
+/// columns. A long PR title is cut and ends in `…`.
 pub(super) fn pr_title(pr: &PullRequest, width: usize, theme: &Theme) -> Line<'static> {
     let mut spans = pr_badge(pr, &Styles::new(theme));
-    if pr.title.is_some()
-        && let Some(title) = spans.pop()
-    {
+    if let Some(title) = &pr.title {
         let room = width.saturating_sub(Line::from(spans.clone()).width());
-        spans.push(Span::raw(shorten_right(&title.content, room)));
+        spans.push(Span::raw(shorten_right(&format!(": {title}"), room)));
     }
     Line::from(spans)
 }

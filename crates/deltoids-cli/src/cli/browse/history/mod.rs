@@ -34,12 +34,13 @@ use deltoids::render_tui::rgb_to_color;
 use deltoids::{Theme, git};
 
 use super::double_click::DoubleClick;
-use super::files::{ReviewMarks, Snapshot, SnapshotPanel};
+use super::files::{ReviewMarks, Snapshot, SnapshotPanel, pull_request_header};
 use super::mode::{AppCommand, BackgroundWork, DrawBudget};
 use super::pane;
 use super::panel::{Panel, panel_title};
 use super::status::{self, Section};
-use super::vcs::{Branch, Vcs};
+use super::vcs::{Branch, PullRequest, Vcs};
+use crate::pull_request::PullRequestInfo;
 
 mod cursor;
 mod reword;
@@ -125,8 +126,10 @@ pub(super) struct History {
     branch_cursor: Cursor,
     /// Each branch's log for the branches screen's main view.
     logs: HashMap<String, Result<Vec<git::Commit>, String>>,
-    /// First log line on screen.
+    /// First line of the main view on screen.
     log_scroll: usize,
+    /// Lines in the main view at the last draw.
+    log_len: usize,
     commits: Option<CommitList>,
     /// The selected commit's diff, previewed in the main view.
     preview: Option<SnapshotPanel>,
@@ -179,6 +182,7 @@ impl History {
             branch_cursor,
             logs: HashMap::new(),
             log_scroll: 0,
+            log_len: 0,
             commits: None,
             preview: None,
             review_request: None,
@@ -356,11 +360,7 @@ impl History {
     }
 
     fn scroll_log(&mut self, key: KeyCode, height: usize) {
-        let len = match self.branch_log() {
-            Some(Ok(commits)) => commits.len(),
-            _ => 0,
-        };
-        let last = len.saturating_sub(1);
+        let last = self.log_len.saturating_sub(1);
         let page = height.max(1);
         self.log_scroll = match key {
             KeyCode::Char('j') | KeyCode::Down => self.log_scroll.saturating_add(1),
@@ -430,21 +430,24 @@ impl History {
 
     fn draw_branch_log(&mut self, frame: &mut Frame<'_>, area: Rect, focused: bool, theme: &Theme) {
         let width = usize::from(pane::body(area).width);
-        let title = match self.selected_branch().and_then(|branch| branch.pr.as_ref()) {
+        let pr = self.selected_branch().and_then(|branch| branch.pr.clone());
+        let title = match &pr {
             Some(pr) => tree::pr_title(pr, width, theme),
             None => panel_title("Log"),
         };
-        let now = self.now;
-        let scroll = self.log_scroll;
-        let lines = match self.branch_log() {
-            Some(Ok(commits)) => commits
-                .iter()
-                .skip(scroll)
-                .map(|c| commit_row(c, now, theme))
-                .collect(),
-            Some(Err(err)) => vec![Line::from(err.clone())],
+        let mut lines = match pr.as_ref().and_then(pull_request_info) {
+            Some(info) => pull_request_header(&info, width, theme),
             None => Vec::new(),
         };
+        let now = self.now;
+        match self.branch_log() {
+            Some(Ok(commits)) => lines.extend(commits.iter().map(|c| commit_row(c, now, theme))),
+            Some(Err(err)) => lines.push(Line::from(err.clone())),
+            None => {}
+        }
+        self.log_len = lines.len();
+        self.log_scroll = self.log_scroll.min(self.log_len.saturating_sub(1));
+        lines.drain(..self.log_scroll);
         let body = pane::draw(frame, area, pane::Chrome::new(title, focused), theme);
         frame.render_widget(Paragraph::new(lines), body);
     }
@@ -767,6 +770,20 @@ fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64)
+}
+
+/// The header of `pr` for the main view, once its review gave a title.
+/// `but` gives no author or branches, so the header leaves them out.
+fn pull_request_info(pr: &PullRequest) -> Option<PullRequestInfo> {
+    Some(PullRequestInfo {
+        number: pr.number,
+        title: pr.title.clone()?,
+        author: String::new(),
+        url: pr.url.clone().unwrap_or_default(),
+        base: String::new(),
+        head: String::new(),
+        body: pr.body.clone().unwrap_or_default(),
+    })
 }
 
 /// Where a list draws: its rows, its scrollbar's column, whether the

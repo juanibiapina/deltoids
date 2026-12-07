@@ -208,12 +208,26 @@ fn a_lane_without_a_pull_request_says_log_over_the_main_view() {
     assert_eq!(main_view_title_on("[feat-tui-repo-config]"), " Log");
 }
 
-/// The title row of the main view, once the PR titles are in and a
-/// click selects `lane`. Only `fix-tui-terminal-query` has a PR.
+/// The title row of the main view once a click selects `lane` and its
+/// review is in. Only `fix-tui-terminal-query` has a PR.
 #[cfg(unix)]
 fn main_view_title_on(lane: &str) -> String {
-    use crate::cli::browse::vcs::test_support::stub_but_reviewing;
     let dir = fixture();
+    let (mut workspace, _stubs) = reviewing_workspace(dir.path());
+    show(&mut workspace, '2');
+    // One click: a second one on the same row would open the review.
+    let row = row_of(&mut workspace, lane);
+    click(&mut workspace, 10, row);
+    let right = right_until(&mut workspace, |right| !right.starts_with(" #31\n"));
+    right.lines().next().unwrap().trim_end().to_string()
+}
+
+/// A GitButler workspace over `dir` whose lane `fix-tui-terminal-query`
+/// has PR #31, its review read from the recorded fixture. The returned
+/// directory holds the stubbed `but`; keep it alive.
+#[cfg(unix)]
+fn reviewing_workspace(dir: &Path) -> (Workspace, tempfile::TempDir) {
+    use crate::cli::browse::vcs::test_support::stub_but_reviewing;
     let stubs = tempfile::tempdir().unwrap();
     let review = but_fixture("but-branch-show-review.json");
     let but = stub_but_reviewing(
@@ -221,22 +235,24 @@ fn main_view_title_on(lane: &str) -> String {
         &but_fixture("but-status-review.json"),
         &[("fix-tui-terminal-query", &review)],
     );
-    let mut workspace = Workspace::with_but(
-        FilesMode::discover_at(dir.path(), &Theme::default(), 60, Backend::GitButler),
+    let workspace = Workspace::with_but(
+        FilesMode::discover_at(dir, &Theme::default(), 60, Backend::GitButler),
         Some(but.into_os_string()),
         Backend::GitButler,
     );
-    show(&mut workspace, '2');
+    (workspace, stubs)
+}
+
+/// The right column's text once `done` holds for it, or after 5 s.
+fn right_until(workspace: &mut Workspace, done: impl Fn(&str) -> bool) -> String {
     let start = std::time::Instant::now();
-    while !left_text(&mut workspace).contains("#31:")
-        && start.elapsed() < std::time::Duration::from_secs(5)
-    {
+    loop {
+        let right = right_text(workspace);
+        if done(&right) || start.elapsed() > std::time::Duration::from_secs(5) {
+            return right;
+        }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    let row = row_of(&mut workspace, lane);
-    click(&mut workspace, 10, row);
-    let right = right_text(&mut workspace);
-    right.lines().next().unwrap().trim_end().to_string()
 }
 
 #[test]
@@ -1328,39 +1344,84 @@ fn a_lane_with_a_pull_request_shows_its_number_and_a_lane_without_looks_as_befor
 
 #[cfg(unix)]
 #[test]
-fn a_lane_with_a_pull_request_shows_its_title_once_but_gives_it() {
-    use crate::cli::browse::vcs::test_support::stub_but_reviewing;
+fn a_lane_row_leaves_the_pull_request_title_to_the_main_view() {
     let dir = fixture();
-    let stubs = tempfile::tempdir().unwrap();
-    let review = but_fixture("but-branch-show-review.json");
-    let but = stub_but_reviewing(
-        stubs.path(),
-        &but_fixture("but-status-review.json"),
-        &[("fix-tui-terminal-query", &review)],
-    );
-    let mut workspace = Workspace::with_but(
-        FilesMode::discover_at(dir.path(), &Theme::default(), 60, Backend::GitButler),
-        Some(but.into_os_string()),
-        Backend::GitButler,
-    );
+    let (mut workspace, _stubs) = reviewing_workspace(dir.path());
     show(&mut workspace, '2');
+    let row = row_of(&mut workspace, "[fix-tui-terminal-query]");
+    click(&mut workspace, 10, row);
+    let right = right_until(&mut workspace, |right| right.starts_with(" #31:"));
+    assert!(right.starts_with(" #31:"), "{right}");
 
-    let start = std::time::Instant::now();
-    let lane = loop {
-        let lines = panel_lines(&mut workspace, '2');
-        let lane = lines
-            .into_iter()
-            .find(|l| l.contains("[fix-tui-terminal-query]"));
-        let waited = start.elapsed() > std::time::Duration::from_secs(5);
-        if waited || lane.as_ref().is_some_and(|l| l.contains(':')) {
-            break lane;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    };
+    let lane = panel_lines(&mut workspace, '2')
+        .into_iter()
+        .find(|l| l.contains("[fix-tui-terminal-query]"));
 
-    assert_eq!(
-        lane.as_deref(),
-        Some("┊╭┄ fi [fix-tui-terminal-query] #31: Q")
+    assert_eq!(lane.as_deref(), Some("┊╭┄ fi [fix-tui-terminal-query] #31"));
+}
+
+/// The main view's lines below its title and rule, trimmed, once a click selects
+/// the lane with PR #31 and its review is in.
+#[cfg(unix)]
+fn main_view_on_the_reviewed_lane(workspace: &mut Workspace) -> Vec<String> {
+    show(workspace, '2');
+    let row = row_of(workspace, "[fix-tui-terminal-query]");
+    click(workspace, 10, row);
+    right_until(workspace, |right| right.contains("pull request #31"))
+        .lines()
+        .skip(2)
+        .map(|line| line.trim_end().to_string())
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lane_with_a_pull_request_shows_its_header_above_its_log() {
+    let dir = fixture();
+    let (mut workspace, _stubs) = reviewing_workspace(dir.path());
+
+    let body = main_view_on_the_reviewed_lane(&mut workspace);
+
+    let header = [
+        " pull request #31",
+        " URL:    https://github.com/juanibiapina/deltoids/pull/31",
+        "",
+        "     Query the terminal color once in the TUI",
+        "",
+    ];
+    assert_eq!(body[..header.len()], header, "{body:#?}");
+    let description = body
+        .iter()
+        .position(|l| l.contains("With mode = \"auto\", a second color query sends its"));
+    let log = body
+        .iter()
+        .position(|l| l.contains("failed to read commits of refs/heads/fix-tui-terminal"));
+    assert_eq!(description, Some(header.len()), "{body:#?}");
+    assert!(log > description, "{body:#?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn keys_in_one_burst_scroll_the_main_view_no_further_than_its_last_line() {
+    let dir = fixture();
+    let (mut workspace, _stubs) = reviewing_workspace(dir.path());
+    main_view_on_the_reviewed_lane(&mut workspace);
+    focus_main(&mut workspace);
+
+    press(
+        &mut workspace,
+        &[KeyCode::Char('G'), KeyCode::Char('j'), KeyCode::Char('k')],
+    );
+
+    let body: Vec<String> = right_text(&mut workspace)
+        .lines()
+        .skip(2)
+        .map(|line| line.trim().to_string())
+        .collect();
+    assert_eq!(body[0], "", "{body:#?}");
+    assert!(
+        body[1].starts_with("failed to read commits of refs/heads/fix-tui-terminal"),
+        "{body:#?}"
     );
 }
 

@@ -16,7 +16,11 @@ use crate::pull_request::PullRequestInfo;
 const INDENT: &str = "    ";
 
 /// `info` as lines at most `width` columns wide, ending in a blank line.
-pub(super) fn lines(info: &PullRequestInfo, width: usize, theme: &Theme) -> Vec<Line<'static>> {
+pub(in crate::cli::browse) fn lines(
+    info: &PullRequestInfo,
+    width: usize,
+    theme: &Theme,
+) -> Vec<Line<'static>> {
     let accent = Style::default().fg(rgb_to_color(theme.status_added));
     let muted = Style::default().fg(rgb_to_color(theme.muted));
     let mut lines = vec![Line::from(vec![

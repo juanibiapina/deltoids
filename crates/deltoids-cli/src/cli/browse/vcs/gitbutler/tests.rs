@@ -310,6 +310,7 @@ fn a_lane_knows_the_pull_request_the_cache_of_but_holds() {
                     checks: None,
                     title: None,
                     url: None,
+                    body: None,
                 })
             ),
         ]
@@ -361,6 +362,7 @@ fn the_check_titles_give_the_ci_state_of_a_pull_request() {
             checks: Some(expected),
             title: None,
             url: None,
+            body: None,
         });
         assert_eq!(lanes[1].1, expected, "{ci}");
     }
@@ -380,6 +382,7 @@ fn a_malformed_ci_keeps_the_pull_request_without_a_ci_state() {
             checks: None,
             title: None,
             url: None,
+            body: None,
         });
         assert_eq!(lanes[1].1, expected, "{ci}");
     }
@@ -444,7 +447,7 @@ fn reviewed_lane_prs(reviews: &[(&str, &Path)]) -> Vec<(String, Option<PullReque
 
 #[cfg(unix)]
 #[test]
-fn a_lane_with_a_pull_request_gets_its_title_and_url_from_its_review() {
+fn a_lane_with_a_pull_request_gets_its_title_url_and_body_from_its_review() {
     let review = fixture("but-branch-show-review.json");
 
     let lanes = reviewed_lane_prs(&[("fix-tui-terminal-query", &review)]);
@@ -460,6 +463,10 @@ fn a_lane_with_a_pull_request_gets_its_title_and_url_from_its_review() {
                     checks: None,
                     title: Some("Query the terminal color once in the TUI".into()),
                     url: Some("https://github.com/juanibiapina/deltoids/pull/31".into()),
+                    body: Some(
+                        "**With `mode = \"auto\"`, a second color query sends its reply in as key presses. It can open the \"Discard changes\" dialog at start.**"
+                            .into()
+                    ),
                 })
             ),
         ]
@@ -500,6 +507,7 @@ fn a_failed_or_unreadable_review_keeps_the_pull_request_without_a_title() {
             checks: None,
             title: None,
             url: url.map(str::to_string),
+            body: None,
         });
         assert_eq!(lanes[1].1, expected, "{json:?}");
     }

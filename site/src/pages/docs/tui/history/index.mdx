@@ -80,18 +80,18 @@ page). In a repository that GitButler does not know yet, deltoids runs
   goes through `but`, so `but undo` brings the changes back.
 - Press `r` on a commit to reword it with `but reword`. `but undo`
   brings the old message back.
-- A lane with a pull request ends with its number, a CI mark, and the
-  PR title, as in `but status`. For example:
-  `[fix-tui-terminal-query] #31 ✓: Query the terminal color once in the TUI`.
-  The digits of the number are bold. The title shows a moment after the
-  number, because deltoids reads it on a background thread. A lane with
-  no PR shows no number, mark, or title.
+- A lane with a pull request ends with its number and a CI mark, for
+  example `[fix-tui-terminal-query] #31 ✓`. The digits of the number
+  are bold. A lane with no PR shows no number or mark.
 - The mark is `✓` when the checks pass, `✗` when a check fails, and `…`
   while checks are pending. A PR with no checks has no mark.
-- A narrow sidebar clips each row from the right. The title goes first,
-  then the mark, then the number. The lane name is cut last.
+- A narrow sidebar clips each row from the right. The mark goes first,
+  then the number. The lane name is cut last.
 - Select a lane with a PR, and the title of the main view reads
-  `#31 ✓: <title>` in place of `Log`. A long title ends in `…`.
+  `#31 ✓: <title>` in place of `Log`. A long title ends in `…`. Above
+  the lane's log, the main view shows the PR's URL, title, and
+  description. The title and description show a moment after the
+  number, because deltoids reads them on a background thread.
 - The PR data comes from the cache of `but`. deltoids does not ask the
   forge. `but pr new` and `but status --refresh-prs` update the cache.
 - The lanes reload when a ref moves, for example after a commit. A PR

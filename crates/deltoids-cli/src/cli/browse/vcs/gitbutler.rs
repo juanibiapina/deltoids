@@ -230,6 +230,7 @@ fn stacked(repo: &git::Repo, branch: StatusBranch) -> Branch {
             checks,
             title: None,
             url: None,
+            body: None,
         });
     let commits: Vec<StatusCommit> = branch.commits.into_iter().map(commit).collect();
     let mut row = match commits.first() {
@@ -276,6 +277,8 @@ pub(super) struct Review {
     pub(super) title: Option<String>,
     #[serde(default)]
     pub(super) url: Option<String>,
+    #[serde(default)]
+    pub(super) body: Option<String>,
 }
 
 /// The pull request of `lane`, from `but branch show <lane> --review`.

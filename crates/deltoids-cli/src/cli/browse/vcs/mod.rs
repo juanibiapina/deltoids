@@ -169,6 +169,8 @@ pub(in crate::cli::browse) struct PullRequest {
     pub(in crate::cli::browse) checks: Option<Checks>,
     pub(in crate::cli::browse) title: Option<String>,
     pub(in crate::cli::browse) url: Option<String>,
+    /// The description, in Markdown.
+    pub(in crate::cli::browse) body: Option<String>,
 }
 
 /// The state of a pull request's CI checks.
@@ -519,6 +521,7 @@ fn with_reviews(content: &mut OverviewContent, reviews: &HashMap<String, gitbutl
         {
             pr.title.clone_from(&review.title);
             pr.url.clone_from(&review.url);
+            pr.body.clone_from(&review.body);
         }
     }
 }

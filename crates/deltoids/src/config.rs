@@ -188,14 +188,6 @@ impl ThemeSettings {
         }
     }
 
-    /// The settings of an empty `config.toml` in `mode`.
-    pub fn for_mode(mode: ColorMode) -> Self {
-        Self {
-            mode,
-            config: ThemeConfig::default(),
-        }
-    }
-
     /// The theme of these settings. It sends no terminal query.
     pub fn theme(&self) -> Theme {
         self.theme_with_syntax(&resolve_syntax_theme_from(&self.config, self.mode))

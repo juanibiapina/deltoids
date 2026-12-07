@@ -46,7 +46,6 @@ use super::stage_panes::{PaneSpec, PaneTitle};
 use crate::pull_request::PullRequestInfo;
 
 pub(super) const SCROLL_STEP_SMALL: usize = 1;
-pub(super) const SCROLL_STEP_LARGE: usize = 3;
 
 /// The identity every retained block shares: its render `width` and the
 /// selected `syntax_theme` (a `&'static` registry name). A change to
@@ -1654,6 +1653,7 @@ mod tests {
         }
     }
     use crate::cli::browse::files::{Focus, handle_key};
+    use crate::cli::browse::scroll::SCROLL_STEP_LARGE;
 
     fn commit(message: &str) -> git::Commit {
         git::Commit {

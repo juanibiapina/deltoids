@@ -10,6 +10,9 @@
 //! events onto [`WheelScroll::advance`] and apply the returned step count to
 //! the pane's own motion (move a selection, scroll a line).
 
+/// The Shift+J/K step, in lines, in a diff and in a branch's log.
+pub(super) const SCROLL_STEP_LARGE: usize = 3;
+
 /// Wheel events that advance a [`ScrollKind::List`] pane's selection by one
 /// item. A single physical tick emits several events; dividing the count keeps
 /// one tick from jumping many items and makes movement proportional to how much

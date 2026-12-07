@@ -46,7 +46,7 @@ use ratatui::layout::{Position, Rect};
 
 use deltoids::{Diff, LineKind, Theme, git};
 
-use crate::cli::browse::scroll::{ScrollDir, ScrollKind, WheelScroll};
+use crate::cli::browse::scroll::{SCROLL_STEP_LARGE, ScrollDir, ScrollKind, WheelScroll};
 use crate::sidebar::{Root, Sidebar, display_path};
 
 use super::comment_view::render_comment_editor;
@@ -88,7 +88,7 @@ mod stage_panes;
 mod test_support;
 
 use crate::pull_request::PullRequestInfo;
-use diff_pane::{DiffPane, Header, HunkLabels, SCROLL_STEP_LARGE, SCROLL_STEP_SMALL};
+use diff_pane::{DiffPane, Header, HunkLabels, SCROLL_STEP_SMALL};
 #[cfg(test)]
 use model::build_model;
 use model::{Column, Model};

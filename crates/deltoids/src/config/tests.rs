@@ -307,6 +307,7 @@ fn loaded_syntax_theme(toml: &str, detected: Option<ColorMode>) -> String {
 }
 
 fn loaded_theme(toml: &str, detected: Option<ColorMode>) -> Theme {
+    assert!(parse_theme_config(toml).is_some(), "a valid config");
     settings_from_config(&OnceLock::new(), toml, || detected).theme()
 }
 

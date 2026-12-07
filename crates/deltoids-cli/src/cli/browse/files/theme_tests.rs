@@ -126,6 +126,36 @@ fn picking_a_theme_with_no_background_color_keeps_the_mode() {
     assert!(diff.contains(&Color::Rgb(0xd0, 0xff, 0xd0)), "{diff:?}");
 }
 
+#[test]
+fn picking_a_light_theme_that_the_config_does_not_name_draws_it_in_light_mode() {
+    let mut theme = LiveTheme::new(ThemeSettings::from_toml(SOLARIZED_PAIR, || {
+        Some(ColorMode::Dark)
+    }));
+    let mut shell = shell_on(&theme);
+    let mut state = make_state(&[resolved("a.rs")]);
+
+    pick(&mut shell, &mut state, &mut theme, "GitHub");
+
+    let diff = right_backgrounds(&test_screen::settled_with(&mut state, &theme));
+    assert!(diff.contains(&Color::Rgb(0xd0, 0xff, 0xd0)), "{diff:?}");
+}
+
+#[test]
+fn the_config_key_of_a_theme_beats_its_background() {
+    let config = r#"
+        [theme]
+        syntax_theme_light = "TokyoNight"
+    "#;
+    let mut theme = LiveTheme::new(ThemeSettings::from_toml(config, || Some(ColorMode::Dark)));
+    let mut shell = shell_on(&theme);
+    let mut state = make_state(&[resolved("a.rs")]);
+
+    pick(&mut shell, &mut state, &mut theme, "TokyoNight");
+
+    let diff = right_backgrounds(&test_screen::settled_with(&mut state, &theme));
+    assert!(diff.contains(&Color::Rgb(0xd0, 0xff, 0xd0)), "{diff:?}");
+}
+
 /// A shell whose picker opens on the syntax theme of `theme`.
 fn shell_on(theme: &Theme) -> Shell {
     Shell::new(

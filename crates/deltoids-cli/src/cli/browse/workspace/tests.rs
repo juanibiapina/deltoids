@@ -256,13 +256,24 @@ fn only_the_selected_lane_with_a_pull_request_reads_its_review() {
 /// directory holds the stubbed `but`; keep it alive.
 #[cfg(unix)]
 fn reviewing_workspace(dir: &Path) -> (Workspace, tempfile::TempDir) {
-    use crate::cli::browse::vcs::test_support::stub_but_reviewing;
     let stubs = tempfile::tempdir().unwrap();
     let review = but_fixture("but-branch-show-review.json");
+    reviewing_workspace_with(dir, stubs, &review)
+}
+
+/// [`reviewing_workspace`] with the review JSON at `review`, and the
+/// stubbed `but` in `stubs`.
+#[cfg(unix)]
+fn reviewing_workspace_with(
+    dir: &Path,
+    stubs: tempfile::TempDir,
+    review: &Path,
+) -> (Workspace, tempfile::TempDir) {
+    use crate::cli::browse::vcs::test_support::stub_but_reviewing;
     let but = stub_but_reviewing(
         stubs.path(),
         &but_fixture("but-status-review.json"),
-        &[("fix-tui-terminal-query", &review)],
+        &[("fix-tui-terminal-query", review)],
     );
     let workspace = Workspace::with_but(
         FilesMode::discover_at(dir, &Theme::default(), 60, Backend::GitButler),

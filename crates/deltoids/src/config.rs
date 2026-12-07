@@ -173,8 +173,19 @@ impl ThemeSettings {
     /// Read `config.toml` and resolve the color mode, as [`Theme::load`]
     /// does. The terminal query runs here, and only for `mode = "auto"`.
     pub fn load() -> Self {
-        let (explicit, config) = read_user_theme_config().unwrap_or_default();
-        settings_from_config(&SYNTAX_THEME, explicit, config, detect_color_mode)
+        let text = read_user_config().unwrap_or_default();
+        settings_from_config(&SYNTAX_THEME, &text, detect_color_mode)
+    }
+
+    /// The settings of the `config.toml` body `text`, which falls back to
+    /// the defaults when it does not parse. `detect` is the terminal query,
+    /// and it runs only when the config sets no explicit mode.
+    pub fn from_toml(text: &str, detect: impl FnOnce() -> Option<ColorMode>) -> Self {
+        let (explicit, config) = parse_theme_config(text).unwrap_or_default();
+        Self {
+            mode: load_color_mode(explicit, detect),
+            config,
+        }
     }
 
     /// The settings of an empty `config.toml` in `mode`.
@@ -205,13 +216,12 @@ impl ThemeSettings {
 #[cfg(not(target_arch = "wasm32"))]
 fn settings_from_config(
     syntax_theme: &OnceLock<SyntectTheme>,
-    explicit: Option<ColorMode>,
-    config: ThemeConfig,
+    text: &str,
     detect: impl FnOnce() -> Option<ColorMode>,
 ) -> ThemeSettings {
-    let mode = load_color_mode(explicit, detect);
-    syntax_theme_in(syntax_theme, || mode);
-    ThemeSettings { mode, config }
+    let settings = ThemeSettings::from_toml(text, detect);
+    syntax_theme_in(syntax_theme, || settings.mode);
+    settings
 }
 
 /// The selected syntax-theme name for [`Theme::load`]: the first of the
@@ -240,9 +250,15 @@ fn resolve_syntax_theme_from(overlay: &ThemeConfig, mode: ColorMode) -> String {
 /// the caller can fall back to defaults silently.
 #[cfg(not(target_arch = "wasm32"))]
 fn read_user_theme_config() -> Option<(Option<ColorMode>, ThemeConfig)> {
+    parse_theme_config(&read_user_config()?)
+}
+
+/// The text of the user's `config.toml`, or `None` when it is missing or
+/// unreadable.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_user_config() -> Option<String> {
     let path = config_file_path()?;
-    let contents = fs::read_to_string(&path).ok()?;
-    parse_theme_config(&contents)
+    fs::read_to_string(&path).ok()
 }
 
 #[cfg(not(target_arch = "wasm32"))]

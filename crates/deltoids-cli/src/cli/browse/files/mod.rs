@@ -258,10 +258,7 @@ impl FilesMode {
     ) -> Self {
         // Not a repo: degrade to the static empty state so the TUI still
         // opens.
-        let Some(vcs) = Vcs::discover_at(path).map(|vcs| {
-            let backend = super::command::repo_backend(vcs.repo(), backend);
-            vcs.with_backend(backend)
-        }) else {
+        let Some(vcs) = Vcs::discover_at(path).map(|vcs| vcs.with_backend(backend)) else {
             return Self::empty(theme, initial_diff_width);
         };
         let servers = vcs

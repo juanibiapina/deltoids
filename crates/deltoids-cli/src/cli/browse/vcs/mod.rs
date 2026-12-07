@@ -4,9 +4,10 @@
 //! [`Vcs`] answers every question the panels ask (the working tree's
 //! changes, the branch list, a branch's commits) and hands out a
 //! [`Writer`] for stage and discard. The TUI picks the [`Backend`] once,
-//! when it finds the repository: from `deltoids.tui.vcs` in the local git
-//! config of that repository (global and system git config do not count),
-//! else from `vcs` under `[tui]` in `config.toml`.
+//! at start, from the repository at the working directory: from
+//! `deltoids.tui.vcs` in the local git config of that repository (global
+//! and system git config do not count), else from `vcs` under `[tui]` in
+//! `config.toml`.
 //!
 //! - Git: staged and unstaged columns, local branches, and writes through
 //!   the index and the git CLI ([`git_writes`]).

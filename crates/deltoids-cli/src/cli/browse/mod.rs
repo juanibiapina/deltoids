@@ -32,6 +32,7 @@
 //! Idle timeouts draw only the single settled frame after fast rendering.
 
 use std::io;
+use std::path::Path;
 use std::time::{Duration, Instant};
 use watch::ChangeReceiver;
 
@@ -63,6 +64,7 @@ mod pane;
 mod panel;
 mod pull_request;
 mod scroll;
+mod settings;
 mod sidebar_width;
 mod status;
 mod suspend;
@@ -76,7 +78,7 @@ mod vcs;
 mod watch;
 mod workspace;
 
-use command::{CustomCommand, load_config};
+use command::CustomCommand;
 use events::read_event_burst;
 use files::FilesMode;
 use help::{HelpKey, HelpPopup};
@@ -142,7 +144,7 @@ fn run_mode<M: Mode>(make: impl FnOnce(&Theme, usize, Backend) -> M) -> Result<(
     let initial_diff_width =
         diff_scrollbar::body_width(sidebar_width::diff_pane_width(sidebar_w, total_width));
 
-    let config = load_config();
+    let config = settings::load(Path::new("."));
     let mut mode = make(&theme, initial_diff_width, config.backend);
 
     let mut shell = Shell::new(sidebar_pref, total_width, theme.syntax_theme_name.clone());

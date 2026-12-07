@@ -43,10 +43,39 @@ The `[tui]` section configures `deltoids tui` and `deltoids pr`.
 [tui]
 # Esc quits once there is nothing left to back out of (default: true).
 quit_on_esc = false
-# How deltoids tui reads and writes every repository: "git" (default)
-# or "gitbutler". deltoids pr ignores it.
+# How deltoids tui reads and writes a repository that has no
+# deltoids.tui.vcs key: "git" (default) or "gitbutler". deltoids pr
+# ignores it.
 vcs = "gitbutler"
 ```
+
+To set any `[tui]` key for one repository, run `git config` in that
+repository:
+
+```sh
+git config deltoids.tui.vcs gitbutler
+git config deltoids.tui.quitOnEsc false
+```
+
+The git name is the `[tui]` key with the underscores dropped. Git names
+allow no `_`, and the case does not matter. Both `quitOnEsc` and
+`quitonesc` set `quit_on_esc`, and `vcs` sets `vcs`. A name that matches
+no `[tui]` key has no effect.
+
+deltoids reads the value as a boolean for `true`, `false`, `yes`, `no`,
+`on`, and `off`. It reads a whole number or a decimal as a number, and
+anything else as a string. When a key does not accept the value, deltoids
+ignores it. The same key under `[tui]`, or else the default, then applies,
+and every other setting stays.
+
+The repository key wins over the same key under `[tui]`, which wins over
+the default. `deltoids tui` reads the keys once, at start, from the
+repository at its working directory. Only the repository's own config
+counts (`.git/config`, which linked worktrees share). A key in your
+global or system git config has no effect. A key set with
+`git config --worktree` or in a file that `.git/config` includes
+(`include` or `includeIf`) has no effect either. `deltoids pr` ignores
+`vcs`, in either place.
 
 ## Custom commands
 

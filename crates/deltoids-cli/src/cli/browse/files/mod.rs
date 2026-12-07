@@ -258,7 +258,10 @@ impl FilesMode {
     ) -> Self {
         // Not a repo: degrade to the static empty state so the TUI still
         // opens.
-        let Some(vcs) = Vcs::discover_at(path).map(|vcs| vcs.with_backend(backend)) else {
+        let Some(vcs) = Vcs::discover_at(path).map(|vcs| {
+            let backend = super::command::repo_backend(vcs.repo(), backend);
+            vcs.with_backend(backend)
+        }) else {
             return Self::empty(theme, initial_diff_width);
         };
         let servers = vcs
@@ -401,6 +404,12 @@ impl FilesMode {
     /// (history reads it on its own handle). `None` without a repo.
     pub(super) fn repo_dir(&self) -> Option<PathBuf> {
         self.vcs.as_ref().map(Vcs::repo_dir)
+    }
+
+    /// The mode the working tree's repository runs in. `None` without a
+    /// repo.
+    pub(super) fn backend(&self) -> Option<Backend> {
+        self.vcs.as_ref().map(Vcs::backend)
     }
 
     /// A note after the changes section's `[uncommitted]` header when it
@@ -1633,7 +1642,7 @@ fn handle_key_event(state: &mut FilesMode, key: KeyEvent, height: usize) -> AppC
 
 impl Mode for FilesMode {
     fn build(&mut self, theme: &Theme, diff_width: usize) {
-        let backend = self.vcs.as_ref().map_or(Backend::Git, Vcs::backend);
+        let backend = self.backend().unwrap_or(Backend::Git);
         *self = Self::discover(theme, diff_width, backend);
     }
 

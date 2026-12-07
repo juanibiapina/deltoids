@@ -41,8 +41,10 @@ In GitButler mode, set with `vcs = "gitbutler"` under [tui] in config.toml,
 the Status panel follows GitButler: it shows every uncommitted change in one
 column (GitButler has no staging, so Space and a change nothing), then each
 applied stack and the unapplied branches, and discard runs `but discard`, so
-`but undo` brings changes back. Without it, every repository works as plain
-git.
+`but undo` brings changes back. To use it for one repository only, run
+`git config deltoids.tui.vcs gitbutler` in that repository. A repository
+with neither setting works as plain git. Any other [tui] key works the
+same way, such as `git config deltoids.tui.quitOnEsc false`.
 
 Review comments, with a diff in the main view focused (0):
 - c:               comment on the diff line under the cursor

@@ -13,7 +13,10 @@ use deltoids::render_tui::rgb_to_color;
 use deltoids::{Theme, git};
 
 use super::branch_row;
-use crate::cli::browse::vcs::{Base, Branch, OverviewContent, Stack, StatusCommit};
+use crate::cli::browse::text::shorten_right;
+use crate::cli::browse::vcs::{
+    Base, Branch, Checks, OverviewContent, PullRequest, Stack, StatusCommit,
+};
 
 /// What a selection holds on to across refreshes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,6 +222,9 @@ struct Styles {
     branch: Style,
     commit_id: Style,
     muted: Style,
+    passing: Style,
+    failing: Style,
+    pr_number: Style,
 }
 
 impl Styles {
@@ -229,6 +235,9 @@ impl Styles {
             branch: fg(theme.status_added),
             commit_id: fg(theme.status_typechange),
             muted: fg(theme.muted),
+            passing: fg(theme.status_added),
+            failing: fg(theme.status_deleted),
+            pr_number: Style::default().add_modifier(Modifier::BOLD),
         }
     }
 }
@@ -249,6 +258,47 @@ fn stacked_branch_line(branch: &Branch, notch: char, style: &Styles) -> Line<'st
     if branch.commits.is_empty() {
         spans.push(Span::raw(" "));
         spans.push(Span::styled("(no commits)", style.muted));
+    }
+    if let Some(pr) = &branch.pr {
+        spans.push(Span::raw(" "));
+        spans.extend(pr_badge(pr, style));
+    }
+    Line::from(spans)
+}
+
+/// `#31 ✓: Fix it`: the number with its digits in bold, then `✓`, `✗`
+/// or `…` when a check reports, then the title when `but` gave one. The
+/// mark comes before the title, so a long title clips first.
+fn pr_badge(pr: &PullRequest, style: &Styles) -> Vec<Span<'static>> {
+    let mut spans = vec![
+        Span::raw("#"),
+        Span::styled(pr.number.to_string(), style.pr_number),
+    ];
+    if let Some(checks) = pr.checks {
+        let (mark, color) = match checks {
+            Checks::Passing => ("✓", style.passing),
+            Checks::Failing => ("✗", style.failing),
+            Checks::Pending => ("…", style.muted),
+        };
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(mark, color));
+    }
+    if let Some(title) = &pr.title {
+        spans.push(Span::raw(format!(": {title}")));
+    }
+    spans
+}
+
+/// The title of the main view on a lane with a pull request. It reads
+/// as the badge does, `#31 ✓: Fix it`, and fits `width` columns. A long PR
+/// title is cut and ends in `…`. With no PR title, nothing is cut.
+pub(super) fn pr_title(pr: &PullRequest, width: usize, theme: &Theme) -> Line<'static> {
+    let mut spans = pr_badge(pr, &Styles::new(theme));
+    if pr.title.is_some()
+        && let Some(title) = spans.pop()
+    {
+        let room = width.saturating_sub(Line::from(spans.clone()).width());
+        spans.push(Span::raw(shorten_right(&title.content, room)));
     }
     Line::from(spans)
 }
@@ -286,93 +336,4 @@ fn commit_line(commit: &StatusCommit, id_width: usize, style: &Styles) -> Line<'
 }
 
 #[cfg(test)]
-mod tests {
-    use ratatui::style::Color;
-
-    use super::*;
-    use crate::cli::browse::vcs::test_support::branch;
-
-    const NOW: i64 = 1_000_000;
-
-    fn content() -> OverviewContent {
-        let commit = git::Commit {
-            id: "ba53cbb5d02a88c42ed0fba5bb94092e594eeaad".into(),
-            short_id: "ba53cbb".into(),
-            summary: "top".into(),
-            message: "top".into(),
-            author: "t".into(),
-            email: "t@t".into(),
-            time: NOW,
-        };
-        let mut top = branch("top-feature");
-        top.id = Some("to".into());
-        top.commits = vec![StatusCommit {
-            id: "swuu".into(),
-            commit,
-        }];
-        OverviewContent {
-            stacks: vec![Stack {
-                branches: vec![top],
-            }],
-            others_heading: "unapplied",
-            base: Some(Base {
-                id: "3917b63b1afceb59f7c748f6bfe40c5c8bceeb93".into(),
-                target: Some("origin/main".into()),
-                date: "2026-10-14".into(),
-                summary: "init".into(),
-                behind: 2,
-            }),
-            others: Vec::new(),
-        }
-    }
-
-    fn fg_of(line: &Line<'_>, text: &str) -> Option<Color> {
-        line.spans.iter().find(|s| s.content == text)?.style.fg
-    }
-
-    #[test]
-    fn the_base_closes_the_stacks_under_the_upstream_lag() {
-        let tree = Tree::new(content());
-
-        let lines: Vec<String> = tree
-            .lines(NOW, &Theme::default())
-            .iter()
-            .map(Line::to_string)
-            .collect();
-
-        assert_eq!(
-            lines[lines.len() - 2..],
-            [
-                "┊ origin/main +2",
-                "┴ 3917b63 (common base, origin/main) 2026-10-14 init"
-            ]
-        );
-        assert!(!tree.is_selectable(lines.len() - 1));
-    }
-
-    #[test]
-    fn no_upstream_row_without_lag() {
-        let mut content = content();
-        content.base.as_mut().unwrap().behind = 0;
-
-        let lines = Tree::new(content).lines(NOW, &Theme::default());
-
-        assert!(!lines.iter().any(|line| line.to_string().contains("+0")));
-    }
-
-    #[test]
-    fn colors_come_from_the_theme() {
-        let theme = Theme {
-            separator: (1, 1, 1),
-            status_added: (2, 2, 2),
-            status_typechange: (4, 4, 4),
-            ..Theme::default()
-        };
-        let lines = Tree::new(content()).lines(NOW, &theme);
-        let rgb = |(r, g, b)| Some(Color::Rgb(r, g, b));
-
-        assert_eq!(fg_of(&lines[0], "to"), rgb(theme.separator));
-        assert_eq!(fg_of(&lines[0], "top-feature"), rgb(theme.status_added));
-        assert_eq!(fg_of(&lines[1], "swuu"), rgb(theme.status_typechange));
-    }
-}
+mod tests;

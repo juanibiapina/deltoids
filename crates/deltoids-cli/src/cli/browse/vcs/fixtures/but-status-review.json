@@ -1,0 +1,93 @@
+{
+  "uncommittedChanges": [],
+  "stacks": [
+    {
+      "cliId": "g0",
+      "assignedChanges": [],
+      "branches": [
+        {
+          "cliId": "at",
+          "name": "feat-tui-repo-config",
+          "commits": [
+            {
+              "cliId": "nxsw",
+              "changeId": "nxswwxoqxrxorqnplvsyorkynosrzvyv",
+              "commitId": "26fdf10bebf6024ca93aa9fe02229b2876b15b6e",
+              "createdAt": "2026-12-04T20:04:36+00:00",
+              "message": "Remove a test that repeats two others\n",
+              "authorName": "t",
+              "authorEmail": "t@t",
+              "conflicted": false,
+              "reviewId": null,
+              "changes": null
+            }
+          ],
+          "upstreamCommits": [],
+          "branchStatus": "completelyUnpushed",
+          "reviewId": null,
+          "ci": null
+        }
+      ]
+    },
+    {
+      "cliId": "h0",
+      "assignedChanges": [],
+      "branches": [
+        {
+          "cliId": "fi",
+          "name": "fix-tui-terminal-query",
+          "commits": [
+            {
+              "cliId": "pztu",
+              "changeId": "pztuqpkpqtlzkooyoxvosoqrlxvmmmlo",
+              "commitId": "3ebe27cd704673e9fb3bc721a65cb013221ffd46",
+              "createdAt": "2026-12-04T19:16:30+00:00",
+              "message": "Note the TUI color query fix in the changelog\n",
+              "authorName": "t",
+              "authorEmail": "t@t",
+              "conflicted": false,
+              "reviewId": null,
+              "changes": null
+            }
+          ],
+          "upstreamCommits": [],
+          "branchStatus": "nothingToPush",
+          "reviewId": "(#31)",
+          "ci": {
+            "pendingCheckTitles": [],
+            "passingCheckTitles": [],
+            "failingCheckTitles": [],
+            "status": "complete",
+            "conclusion": "unknown"
+          }
+        }
+      ]
+    }
+  ],
+  "mergeBase": {
+    "cliId": "",
+    "commitId": "4d422ccdcedcdc2c61f26797ebc24148d2ca8349",
+    "createdAt": "2026-12-02T12:03:14+00:00",
+    "message": "release: 0.21.0",
+    "authorName": "t",
+    "authorEmail": "t@t",
+    "conflicted": null,
+    "reviewId": null,
+    "changes": null
+  },
+  "upstreamState": {
+    "behind": 0,
+    "latestCommit": {
+      "cliId": "",
+      "commitId": "4d422ccdcedcdc2c61f26797ebc24148d2ca8349",
+      "createdAt": "2026-12-02T12:03:14+00:00",
+      "message": "release: 0.21.0",
+      "authorName": "t",
+      "authorEmail": "t@t",
+      "conflicted": null,
+      "reviewId": null,
+      "changes": null
+    },
+    "lastFetched": "2026-12-04T22:42:13.058+00:00"
+  }
+}

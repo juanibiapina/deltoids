@@ -1,0 +1,56 @@
+{
+  "branch": "fix-tui-terminal-query",
+  "commitsAhead": 3,
+  "commits": [
+    {
+      "sha": "3ebe27cd704673e9fb3bc721a65cb013221ffd46",
+      "short_sha": "3ebe27c",
+      "cli_id": "pztu",
+      "message": "Note the TUI color query fix in the changelog",
+      "author_name": "t",
+      "author_email": "t@t",
+      "timestamp": 1796411878,
+      "files_changed": 1,
+      "insertions": 4,
+      "deletions": 0,
+      "files": []
+    },
+    {
+      "sha": "2d2a70a2fcbb1c46724e3d4b8a189b731d65e985",
+      "short_sha": "2d2a70a",
+      "cli_id": "qwon",
+      "message": "Query the terminal color once in the TUI",
+      "author_name": "t",
+      "author_email": "t@t",
+      "timestamp": 1796411878,
+      "files_changed": 1,
+      "insertions": 97,
+      "deletions": 7,
+      "files": []
+    },
+    {
+      "sha": "1f725a2415f19672a97414305f8c3fb5aa438195",
+      "short_sha": "1f725a2",
+      "cli_id": "qvkz",
+      "message": "Pass in the terminal color query",
+      "author_name": "t",
+      "author_email": "t@t",
+      "timestamp": 1796411878,
+      "files_changed": 1,
+      "insertions": 32,
+      "deletions": 9,
+      "files": []
+    }
+  ],
+  "uncommittedFiles": [],
+  "reviews": [
+    {
+      "number": 31,
+      "url": "https://github.com/juanibiapina/deltoids/pull/31",
+      "unitSymbol": "#",
+      "title": "Query the terminal color once in the TUI",
+      "body": "**With `mode = \"auto\"`, a second color query sends its reply in as key presses. It can open the \"Discard changes\" dialog at start.**",
+      "draft": false
+    }
+  ]
+}

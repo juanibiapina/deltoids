@@ -2,12 +2,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use deltoids::git::StageChange;
+#[cfg(unix)]
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 #[cfg(unix)]
-use super::super::test_support::stub_but;
+use std::time::{Duration, Instant};
+
 use super::super::test_support::{adopt, but_log, fixture};
+#[cfg(unix)]
+use super::super::test_support::{stub_but, stub_but_reviewing};
 use super::super::{Backend, Base, Columns, DiscardKind, Vcs, Writer};
+#[cfg(unix)]
+use super::super::{Checks, PullRequest};
 use crate::test_git::TestRepo;
 
 fn commit_all(repo: &TestRepo, message: &str) {
@@ -268,6 +275,262 @@ fn the_base_carries_upstream_lag() {
     let base = vcs.overview().unwrap().base.unwrap();
 
     assert_eq!(base.behind, 1);
+}
+
+/// Each applied lane's name and pull request, from a stubbed `but status`
+/// that answers with `status`.
+#[cfg(unix)]
+fn lane_prs(status: &Path) -> Vec<(String, Option<PullRequest>)> {
+    let (dir, repo) = repo_with(&["a.txt"]);
+    enter_workspace(&repo);
+    let stubs = tempfile::tempdir().unwrap();
+    let mut vcs = gitbutler(dir.path()).with_but(stub_but(stubs.path(), status).into_os_string());
+    vcs.overview()
+        .unwrap()
+        .stacks
+        .into_iter()
+        .flat_map(|stack| stack.branches)
+        .map(|branch| (branch.name, branch.pr))
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lane_knows_the_pull_request_the_cache_of_but_holds() {
+    let lanes = lane_prs(&fixture("but-status-review.json"));
+
+    assert_eq!(
+        lanes,
+        [
+            ("feat-tui-repo-config".to_string(), None),
+            (
+                "fix-tui-terminal-query".to_string(),
+                Some(PullRequest {
+                    number: 31,
+                    checks: None,
+                    title: None,
+                    url: None,
+                })
+            ),
+        ]
+    );
+}
+
+/// `but-status-review.json` with the `reviewId` and `ci` of the lane
+/// `fix-tui-terminal-query` replaced, written into `dir`.
+#[cfg(unix)]
+fn review_status(dir: &Path, review_id: Value, ci: Value) -> PathBuf {
+    let text = fs::read_to_string(fixture("but-status-review.json")).unwrap();
+    let mut status: Value = serde_json::from_str(&text).unwrap();
+    let lane = &mut status["stacks"][1]["branches"][0];
+    assert_eq!(lane["name"], "fix-tui-terminal-query");
+    lane["reviewId"] = review_id;
+    lane["ci"] = ci;
+    let path = dir.join("status.json");
+    fs::write(&path, status.to_string()).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn the_check_titles_give_the_ci_state_of_a_pull_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = [
+        (json!({"passingCheckTitles": ["build"]}), Checks::Passing),
+        (
+            json!({"pendingCheckTitles": ["lint"], "passingCheckTitles": ["build"]}),
+            Checks::Pending,
+        ),
+        (
+            json!({
+                "failingCheckTitles": ["test"],
+                "pendingCheckTitles": ["lint"],
+                "passingCheckTitles": ["build"],
+                "conclusion": "unknown"
+            }),
+            Checks::Failing,
+        ),
+    ];
+    for (ci, expected) in cases {
+        let status = review_status(dir.path(), json!("(#31)"), ci.clone());
+
+        let lanes = lane_prs(&status);
+
+        let expected = Some(PullRequest {
+            number: 31,
+            checks: Some(expected),
+            title: None,
+            url: None,
+        });
+        assert_eq!(lanes[1].1, expected, "{ci}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_malformed_ci_keeps_the_pull_request_without_a_ci_state() {
+    let dir = tempfile::tempdir().unwrap();
+    for ci in [json!("green"), json!({"failingCheckTitles": "test"})] {
+        let status = review_status(dir.path(), json!("(#31)"), ci.clone());
+
+        let lanes = lane_prs(&status);
+
+        let expected = Some(PullRequest {
+            number: 31,
+            checks: None,
+            title: None,
+            url: None,
+        });
+        assert_eq!(lanes[1].1, expected, "{ci}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_malformed_review_id_gives_no_pull_request_and_keeps_the_lanes() {
+    let dir = tempfile::tempdir().unwrap();
+    let ci = json!({"passingCheckTitles": ["build"]});
+    for review_id in [json!("(#abc)"), json!("#31"), json!("(#)"), json!(31)] {
+        let status = review_status(dir.path(), review_id.clone(), ci.clone());
+
+        let lanes = lane_prs(&status);
+
+        assert_eq!(
+            lanes,
+            [
+                ("feat-tui-repo-config".to_string(), None),
+                ("fix-tui-terminal-query".to_string(), None),
+            ],
+            "{review_id}"
+        );
+    }
+}
+
+/// Poll `vcs` until the pull request titles arrive, for at most five
+/// seconds.
+#[cfg(unix)]
+fn wait_for_reviews(vcs: &mut Vcs) {
+    let start = Instant::now();
+    while !vcs.poll_reviews() {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "the pull request titles never arrived"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Each applied lane's name and pull request in the workspace of
+/// `but-status-review.json`, once `branch show --review` answered from
+/// `reviews`.
+#[cfg(unix)]
+fn reviewed_lane_prs(reviews: &[(&str, &Path)]) -> Vec<(String, Option<PullRequest>)> {
+    let (dir, repo) = repo_with(&["a.txt"]);
+    enter_workspace(&repo);
+    let stubs = tempfile::tempdir().unwrap();
+    let status = fixture("but-status-review.json");
+    let but = stub_but_reviewing(stubs.path(), &status, reviews);
+    let mut vcs = gitbutler(dir.path()).with_but(but.into_os_string());
+    let _ = vcs.overview();
+    wait_for_reviews(&mut vcs);
+    vcs.overview()
+        .unwrap()
+        .stacks
+        .into_iter()
+        .flat_map(|stack| stack.branches)
+        .map(|branch| (branch.name, branch.pr))
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lane_with_a_pull_request_gets_its_title_and_url_from_its_review() {
+    let review = fixture("but-branch-show-review.json");
+
+    let lanes = reviewed_lane_prs(&[("fix-tui-terminal-query", &review)]);
+
+    assert_eq!(
+        lanes,
+        [
+            ("feat-tui-repo-config".to_string(), None),
+            (
+                "fix-tui-terminal-query".to_string(),
+                Some(PullRequest {
+                    number: 31,
+                    checks: None,
+                    title: Some("Query the terminal color once in the TUI".into()),
+                    url: Some("https://github.com/juanibiapina/deltoids/pull/31".into()),
+                })
+            ),
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_or_unreadable_review_keeps_the_pull_request_without_a_title() {
+    let dir = tempfile::tempdir().unwrap();
+    let review = dir.path().join("review.json");
+    let cases = [
+        (None, None),
+        (Some("not json"), None),
+        (Some(r#"{"reviews": []}"#), None),
+        (
+            Some(r#"{"reviews": [{"number": 7, "title": "Other"}]}"#),
+            None,
+        ),
+        (
+            Some(r#"{"reviews": [{"number": 31, "url": "https://x/31"}]}"#),
+            Some("https://x/31"),
+        ),
+    ];
+    for (json, url) in cases {
+        let reviews: Vec<(&str, &Path)> = match json {
+            Some(json) => {
+                fs::write(&review, json).unwrap();
+                vec![("fix-tui-terminal-query", review.as_path())]
+            }
+            None => Vec::new(),
+        };
+
+        let lanes = reviewed_lane_prs(&reviews);
+
+        let expected = Some(PullRequest {
+            number: 31,
+            checks: None,
+            title: None,
+            url: url.map(str::to_string),
+        });
+        assert_eq!(lanes[1].1, expected, "{json:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn only_a_lane_with_a_pull_request_reads_its_review_and_only_after_a_ref_moves() {
+    let (dir, repo) = repo_with(&["a.txt"]);
+    enter_workspace(&repo);
+    let stubs = tempfile::tempdir().unwrap();
+    let status = fixture("but-status-review.json");
+    let review = fixture("but-branch-show-review.json");
+    let reviews = [("fix-tui-terminal-query", review.as_path())];
+    let but = stub_but_reviewing(stubs.path(), &status, &reviews);
+    let mut vcs = gitbutler(dir.path()).with_but(but.into_os_string());
+    let read = [
+        "status",
+        "branch list",
+        "branch show fix-tui-terminal-query --review",
+    ];
+
+    let _ = vcs.overview();
+    wait_for_reviews(&mut vcs);
+    let _ = vcs.overview();
+    assert_eq!(but_log(stubs.path()), read);
+
+    repo.git(&["branch", "new-branch"]);
+    let _ = vcs.overview();
+    wait_for_reviews(&mut vcs);
+    assert_eq!(but_log(stubs.path()), [read, read].concat());
 }
 
 #[cfg(unix)]

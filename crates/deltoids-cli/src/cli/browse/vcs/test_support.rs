@@ -18,6 +18,7 @@ pub(in crate::cli::browse) fn branch(name: &str) -> Branch {
         time: 0,
         commits: Vec::new(),
         truncated: false,
+        pr: None,
         base: None,
         rev: format!("refs/heads/{name}"),
     }
@@ -56,6 +57,35 @@ pub(in crate::cli::browse) fn stub_but(dir: &Path, status: &Path) -> PathBuf {
             message = dir.join("reword-message").display(),
             status = status.display(),
             branches = fixture("but-branch-list.json").display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+/// [`stub_but`], with `branch show <lane> --review` answered from the
+/// JSON that `reviews` gives for that lane. A lane `reviews` lacks
+/// fails with a JSON error. The stand-in logs each call as before.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn stub_but_reviewing(
+    dir: &Path,
+    status: &Path,
+    reviews: &[(&str, &Path)],
+) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let script = stub_but(dir, status);
+    let inner = dir.join("but-inner");
+    fs::rename(&script, &inner).unwrap();
+    let lanes: String = reviews
+        .iter()
+        .map(|(lane, json)| format!("    {lane}) cat '{}' ;;\n", json.display()))
+        .collect();
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ \"$4 $5\" = 'branch show' ]; then\n  '{inner}' \"$@\" > /dev/null\n  case \"$6\" in\n{lanes}    *) echo '{{\"message\":\"no review\"}}'; exit 1 ;;\n  esac\n  exit\nfi\nexec '{inner}' \"$@\"\n",
+            inner = inner.display(),
         ),
     )
     .unwrap();

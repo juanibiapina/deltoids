@@ -557,12 +557,7 @@ impl History {
                 preview.handle_mouse(mouse, height)
             }),
             MainView::Log => {
-                let key = match mouse.kind {
-                    MouseEventKind::ScrollDown => KeyCode::Down,
-                    MouseEventKind::ScrollUp => KeyCode::Up,
-                    _ => return AppCommand::Continue,
-                };
-                self.log.handle_key(key, height);
+                self.log.handle_mouse(mouse, height);
                 AppCommand::Continue
             }
         }

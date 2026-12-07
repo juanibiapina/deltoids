@@ -1,7 +1,7 @@
 //! The branch log in the main view: the selected branch's pull request
 //! header and commits, scrolled by keys and the wheel.
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
@@ -48,6 +48,16 @@ impl LogView {
             _ => return,
         }
         .min(max);
+    }
+
+    /// Scroll one line for a wheel event in a pane `height` rows tall.
+    /// Other mouse events do nothing.
+    pub(super) fn handle_mouse(&mut self, mouse: MouseEvent, height: usize) {
+        match mouse.kind {
+            MouseEventKind::ScrollDown => self.handle_key(KeyCode::Down, height),
+            MouseEventKind::ScrollUp => self.handle_key(KeyCode::Up, height),
+            _ => {}
+        }
     }
 
     /// Draw `lines` in `area` with `chrome`, from the scroll clamped

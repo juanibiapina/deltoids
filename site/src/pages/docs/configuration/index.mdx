@@ -52,6 +52,11 @@ every syntax theme.
 
 In `deltoids tui`, press `t` to switch the syntax theme for the
 session. The picker starts from the theme that this section picks.
+A pick also sets the mode, so the diff colors, borders, and selection
+match a start in that mode. The theme of `syntax_theme_light` sets
+light, and the theme of `syntax_theme_dark` sets dark. Any other theme
+sets the mode that suits its background. A theme with no background
+color, such as `ansi`, keeps the current mode.
 
 You can also override single colors of the interface, such as diff
 backgrounds, borders, and status letters, with hex values in the same

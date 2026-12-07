@@ -64,9 +64,10 @@ no `[tui]` key has no effect.
 
 deltoids reads the value as a boolean for `true`, `false`, `yes`, `no`,
 `on`, and `off`. It reads a whole number or a decimal as a number, and
-anything else as a string. When a key does not accept the value, deltoids
-ignores it. The same key under `[tui]`, or else the default, then applies,
-and every other setting stays.
+anything else as a string. When a key does not accept the value read that
+way, deltoids tries it as a string. When the key accepts neither, deltoids
+ignores the value. The same key under `[tui]`, or else the default, then
+applies, and every other setting stays.
 
 The repository key wins over the same key under `[tui]`, which wins over
 the default. `deltoids tui` reads the keys once, at start, from the

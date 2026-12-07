@@ -99,16 +99,17 @@ fn overlay_repo_keys(config: &mut toml::Table, repo_keys: &[(String, String)]) {
 }
 
 /// The `[tui]` keys that `repo_keys` set, each as the TOML value it
-/// spells. A name with no `[tui]` key, or a value that its `[tui]` key
-/// rejects, is left out.
+/// spells, or as a plain string when its key does not take that value. A
+/// name with no `[tui]` key, or a value that its key takes in neither
+/// form, is left out.
 fn repo_tui_table(repo_keys: &[(String, String)]) -> toml::Table {
     let mut table = toml::Table::new();
     for (name, value) in repo_keys {
         let Some(key) = tui_keys().iter().find(|key| same_key(key, name)) else {
             continue;
         };
-        let value = toml_value(value);
-        if fits(key, &value) {
+        let candidates = [toml_value(value), toml::Value::String(value.clone())];
+        if let Some(value) = candidates.into_iter().find(|value| fits(key, value)) {
             table.insert(key.to_string(), value);
         }
     }

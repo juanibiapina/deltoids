@@ -73,8 +73,10 @@ pub struct Theme {
     /// breadcrumbs. Resolved by [`Theme::load`] (`[theme]
     /// syntax_theme_light` or `syntax_theme_dark` key of the mode →
     /// `syntax_theme` key → mode default) and passed to
-    /// [`crate::theme_by_name`] by the renderers. `default`/`for_mode` set the
-    /// mode default so a plain `Theme::default()` stays self-consistent.
+    /// [`crate::theme_by_name`] by the renderers. `Theme::default` and
+    /// `Theme::for_mode` set the mode default name and keep the built-in
+    /// palette. Only `Theme::load` swaps in the dark diff backgrounds of
+    /// delta, in dark mode, for a name other than TokyoNight.
     pub syntax_theme_name: String,
 }
 
@@ -147,8 +149,9 @@ impl Theme {
     ///      [`terminal_colorsaurus`].
     ///   3. Fall back to [`ColorMode::Dark`].
     ///
-    /// Per-field hex overrides in the same `[theme]` section then patch the
-    /// chosen palette.
+    /// In dark mode, each syntax theme other than TokyoNight replaces the four
+    /// diff backgrounds of the palette with the dark ones of delta. Per-field
+    /// hex overrides in the same `[theme]` section then patch the palette.
     ///
     /// The mode also sets the default syntax theme, as
     /// [`SyntaxAssets::load_for_mode`] does. So after this call,
@@ -172,8 +175,9 @@ fn theme_from_config(
 ) -> Theme {
     let mode = load_color_mode(explicit, detect);
     syntax_theme_in(syntax_theme, || mode);
-    let mut theme = resolve_theme(mode, overlay);
-    theme.syntax_theme_name = resolve_syntax_theme_from(overlay, mode);
+    let syntax_theme_name = resolve_syntax_theme_from(overlay, mode);
+    let mut theme = resolve_theme(mode, &syntax_theme_name, overlay);
+    theme.syntax_theme_name = syntax_theme_name;
     theme
 }
 
@@ -438,13 +442,32 @@ fn default_syntax_theme_name(mode: ColorMode) -> &'static str {
 
 /// Resolve a [`Theme`] from a resolved color mode and user overrides.
 ///
-/// Pure: takes whatever mode the caller has already resolved and patches
-/// per-field hex overrides on top of the chosen built-in palette. The impure
-/// orchestration (file IO, terminal probing) lives in [`Theme::load`].
+/// Pure: takes the mode and syntax theme name that the caller already
+/// resolved. It patches per-field hex overrides on top of the chosen built-in
+/// palette. In dark mode, a name other than TokyoNight replaces the four diff
+/// backgrounds with the dark ones of delta. File IO and terminal probing
+/// live in [`Theme::load`].
 #[cfg(not(target_arch = "wasm32"))]
-fn resolve_theme(mode: ColorMode, overlay: &ThemeConfig) -> Theme {
-    let base = Theme::for_mode(mode);
+fn resolve_theme(mode: ColorMode, syntax_theme_name: &str, overlay: &ThemeConfig) -> Theme {
+    let base = match mode {
+        ColorMode::Dark if syntax_theme_name != TOKYO_NIGHT_THEME_NAME => {
+            with_delta_dark_diff_colors(Theme::for_mode(mode))
+        }
+        _ => Theme::for_mode(mode),
+    };
     apply_overlay(base, overlay)
+}
+
+/// `theme` with the dark diff backgrounds of delta 0.23.0 (`src/color.rs`).
+#[cfg(not(target_arch = "wasm32"))]
+fn with_delta_dark_diff_colors(theme: Theme) -> Theme {
+    Theme {
+        diff_added_bg: (0x00, 0x28, 0x00),
+        diff_added_emph_bg: (0x00, 0x60, 0x00),
+        diff_deleted_bg: (0x3f, 0x00, 0x01),
+        diff_deleted_emph_bg: (0x90, 0x10, 0x11),
+        ..theme
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

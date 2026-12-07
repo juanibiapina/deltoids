@@ -46,12 +46,16 @@ this list:
 
 A name that deltoids does not know counts as not set.
 
+The mode also picks the diff background colors. A light mode gets the
+light colors of delta. A dark mode gets the Tokyo Night colors with the
+TokyoNight theme. Every other dark theme gets the dark colors of delta.
+
 In `deltoids tui`, press `t` to switch the syntax theme for the
 session. The picker starts from the theme that this section picks.
 
 You can also override single colors of the interface, such as diff
 backgrounds, borders, and status letters, with hex values in the same
-`[theme]` section.
+`[theme]` section. A hex value wins over the colors above.
 
 ## TUI
 

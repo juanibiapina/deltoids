@@ -43,10 +43,12 @@ use super::vcs::{Branch, PullRequest, Vcs};
 use crate::pull_request::PullRequestInfo;
 
 mod cursor;
+mod log_view;
 mod reword;
 mod tree;
 
 use cursor::Cursor;
+use log_view::LogView;
 use reword::{RewordKey, RewordPopup};
 use tree::Tree;
 
@@ -58,6 +60,15 @@ const PAGE: usize = 200;
 enum Screen {
     Branches,
     Commits,
+}
+
+/// What the main view shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MainView {
+    /// The selected branch's log under its pull request header.
+    Log,
+    /// The selected commit's preview.
+    Commit,
 }
 
 /// The commits of one branch, loaded a page at a time.
@@ -126,10 +137,8 @@ pub(super) struct History {
     branch_cursor: Cursor,
     /// Each branch's log for the branches screen's main view.
     logs: HashMap<String, Result<Vec<git::Commit>, String>>,
-    /// First line of the main view on screen.
-    log_scroll: usize,
-    /// Lines in the main view at the last draw.
-    log_len: usize,
+    /// The branch log's scroll in the main view.
+    log: LogView,
     commits: Option<CommitList>,
     /// The selected commit's diff, previewed in the main view.
     preview: Option<SnapshotPanel>,
@@ -181,8 +190,7 @@ impl History {
             main_focused: false,
             branch_cursor,
             logs: HashMap::new(),
-            log_scroll: 0,
-            log_len: 0,
+            log: LogView::default(),
             commits: None,
             preview: None,
             review_request: None,
@@ -347,7 +355,7 @@ impl History {
                     let row = self.branch_cursor.selected;
                     self.branch_cursor.selected = tree.snap(row, row >= before);
                 }
-                self.log_scroll = 0;
+                self.log.reset();
             }
             Screen::Commits => {
                 if let Some(list) = self.commits.as_mut() {
@@ -359,31 +367,13 @@ impl History {
         }
     }
 
-    fn scroll_log(&mut self, key: KeyCode, height: usize) {
-        /// The Shift+J/K step. It is the same as `SCROLL_STEP_LARGE` in
-        /// `files/diff_pane.rs`, the step of Shift+J/K on a diff.
-        const SHIFT_SCROLL_STEP: usize = 3;
-        let page = height.max(1);
-        let max = self.max_log_scroll(page);
-        self.log_scroll = match key {
-            KeyCode::Char('j') | KeyCode::Down => self.log_scroll.saturating_add(1),
-            KeyCode::Char('k') | KeyCode::Up => self.log_scroll.saturating_sub(1),
-            KeyCode::Char('J') => self.log_scroll.saturating_add(SHIFT_SCROLL_STEP),
-            KeyCode::Char('K') => self.log_scroll.saturating_sub(SHIFT_SCROLL_STEP),
-            KeyCode::PageDown => self.log_scroll.saturating_add(page),
-            KeyCode::PageUp => self.log_scroll.saturating_sub(page),
-            KeyCode::Char('g') | KeyCode::Home => 0,
-            KeyCode::Char('G') | KeyCode::End => max,
-            _ => return,
+    /// What the main view shows: the selected branch's log on the
+    /// branches screen when no commit is selected, else a commit preview.
+    fn main_view(&self) -> MainView {
+        match self.screen {
+            Screen::Branches if self.tree_commit().is_none() => MainView::Log,
+            Screen::Branches | Screen::Commits => MainView::Commit,
         }
-        .min(max);
-    }
-
-    /// The largest scroll of the branch log in a pane `height` rows tall.
-    /// It puts the last line on the bottom row, and is 0 when the log
-    /// fits, as `max_scroll` in `files/diff_pane.rs` does.
-    fn max_log_scroll(&self, height: usize) -> usize {
-        self.log_len.saturating_sub(height)
     }
 
     /// The selected branch's log, loaded on first view.
@@ -468,12 +458,8 @@ impl History {
             Some(Err(err)) => lines.push(Line::from(err.clone())),
             None => {}
         }
-        self.log_len = lines.len();
-        let height = pane::body_height(area).max(1);
-        self.log_scroll = self.log_scroll.min(self.max_log_scroll(height));
-        lines.drain(..self.log_scroll);
-        let body = pane::draw(frame, area, pane::Chrome::new(title, focused), theme);
-        frame.render_widget(Paragraph::new(lines), body);
+        self.log
+            .draw(frame, area, pane::Chrome::new(title, focused), lines, theme);
     }
 
     fn draw_commit_diff(
@@ -518,7 +504,7 @@ impl History {
                 let len = self.branch_count();
                 let before = self.branch_cursor.selected;
                 let hit = self.branch_cursor.click(offset, len);
-                self.log_scroll = 0;
+                self.log.reset();
                 let selectable = self
                     .tree
                     .as_ref()
@@ -563,17 +549,38 @@ impl History {
         AppCommand::Continue
     }
 
-    fn forward_key(&mut self, key: KeyCode, height: usize) -> AppCommand {
-        // A lane has no preview: Shift+J/K scroll its log instead.
-        if matches!(self.screen, Screen::Branches) && self.selected_commit().is_none() {
-            if matches!(key, KeyCode::Char('J' | 'K')) {
-                self.scroll_log(key, height);
+    /// A mouse event over the main view: the preview takes it, or the
+    /// wheel scrolls the log one line.
+    fn main_mouse(&mut self, mouse: MouseEvent, height: usize) -> AppCommand {
+        match self.main_view() {
+            MainView::Commit => self.preview().map_or(AppCommand::Continue, |preview| {
+                preview.handle_mouse(mouse, height)
+            }),
+            MainView::Log => {
+                let key = match mouse.kind {
+                    MouseEventKind::ScrollDown => KeyCode::Down,
+                    MouseEventKind::ScrollUp => KeyCode::Up,
+                    _ => return AppCommand::Continue,
+                };
+                self.log.handle_key(key, height);
+                AppCommand::Continue
             }
-            return AppCommand::Continue;
         }
-        self.preview().map_or(AppCommand::Continue, |preview| {
-            preview.handle_key(key, height)
-        })
+    }
+
+    fn forward_key(&mut self, key: KeyCode, height: usize) -> AppCommand {
+        match self.main_view() {
+            // A lane has no preview: Shift+J/K scroll its log instead.
+            MainView::Log => {
+                if matches!(key, KeyCode::Char('J' | 'K')) {
+                    self.log.handle_key(key, height);
+                }
+                AppCommand::Continue
+            }
+            MainView::Commit => self.preview().map_or(AppCommand::Continue, |preview| {
+                preview.handle_key(key, height)
+            }),
+        }
     }
 }
 
@@ -621,7 +628,7 @@ impl Section for History {
         if let Ok(tree) = &self.tree {
             let start = if from_top { 0 } else { tree.len() };
             self.branch_cursor.selected = tree.snap(start, from_top);
-            self.log_scroll = 0;
+            self.log.reset();
         }
     }
 }
@@ -666,13 +673,9 @@ impl Panel for History {
         budget: DrawBudget,
     ) {
         self.main_rect = area;
-        match self.screen {
-            Screen::Branches if self.tree_commit().is_none() => {
-                self.draw_branch_log(frame, area, focused, theme, budget);
-            }
-            Screen::Branches | Screen::Commits => {
-                self.draw_commit_diff(frame, area, focused, theme, budget);
-            }
+        match self.main_view() {
+            MainView::Log => self.draw_branch_log(frame, area, focused, theme, budget),
+            MainView::Commit => self.draw_commit_diff(frame, area, focused, theme, budget),
         }
         if let Some(popup) = self.reword.as_mut() {
             popup.draw(frame, area, theme);
@@ -695,12 +698,12 @@ impl Panel for History {
             return self.forward_key(key, height);
         }
         if self.main_focused {
-            return match self.screen {
-                Screen::Branches if self.tree_commit().is_none() => {
-                    self.scroll_log(key, height);
+            return match self.main_view() {
+                MainView::Log => {
+                    self.log.handle_key(key, height);
                     AppCommand::Continue
                 }
-                Screen::Branches | Screen::Commits => self.forward_key(key, height),
+                MainView::Commit => self.forward_key(key, height),
             };
         }
         match key {
@@ -735,30 +738,17 @@ impl Panel for History {
         let double = self.double_click.press(&mouse);
         let position = Position::new(mouse.column, mouse.row);
         let in_main = self.main_rect.contains(position);
-        let to_commit = match self.screen {
-            Screen::Commits => in_main,
-            Screen::Branches => in_main && self.tree_commit().is_some(),
-        };
-        if to_commit {
-            return self.preview().map_or(AppCommand::Continue, |preview| {
-                preview.handle_mouse(mouse, height)
-            });
+        if in_main {
+            return self.main_mouse(mouse, height);
         }
-        let scroll = |history: &mut Self, key| {
-            if in_main {
-                history.scroll_log(key, height);
-            } else {
-                history.move_list(key, height);
-            }
-        };
         match mouse.kind {
-            MouseEventKind::Down(MouseButton::Left) if !in_main => {
+            MouseEventKind::Down(MouseButton::Left) => {
                 if self.click_row(mouse.row).is_some() && double {
                     self.open_selected();
                 }
             }
-            MouseEventKind::ScrollDown => scroll(self, KeyCode::Down),
-            MouseEventKind::ScrollUp => scroll(self, KeyCode::Up),
+            MouseEventKind::ScrollDown => self.move_list(KeyCode::Down, height),
+            MouseEventKind::ScrollUp => self.move_list(KeyCode::Up, height),
             _ => {}
         }
         AppCommand::Continue

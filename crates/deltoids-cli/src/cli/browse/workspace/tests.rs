@@ -2054,3 +2054,30 @@ fn a_file_reviewed_in_the_working_tree_stays_reviewed_in_its_commit() {
     assert!(rows.contains("say hi"), "{rows}");
     assert!(!rows.contains("greet.rs"), "{rows}");
 }
+
+#[cfg(unix)]
+#[test]
+fn the_wheel_over_a_lane_view_scrolls_it_one_line() {
+    let dir = fixture();
+    let (mut workspace, _stubs) = reviewing_workspace_with_a_long_pr(dir.path());
+    let top = main_view_on_the_reviewed_lane(&mut workspace);
+    let wheel = |workspace: &mut Workspace, kind| {
+        workspace.handle_mouse(
+            MouseEvent {
+                kind,
+                column: RIGHT,
+                row: 5,
+                modifiers: KeyModifiers::NONE,
+            },
+            PANE_HEIGHT,
+        );
+    };
+
+    wheel(&mut workspace, MouseEventKind::ScrollDown);
+    let down = main_view_body(&mut workspace);
+    wheel(&mut workspace, MouseEventKind::ScrollUp);
+    let back = main_view_body(&mut workspace);
+
+    assert_eq!(down[0], top[1], "{down:#?}");
+    assert_eq!(back[0], top[0], "{back:#?}");
+}

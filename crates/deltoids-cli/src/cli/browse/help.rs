@@ -45,7 +45,10 @@ pub(super) const KEY_SECTIONS: &[HelpSection] = &[
         title: "Moving",
         rows: &[
             ("j / k", "move in a list or between diff lines"),
-            ("Shift+J / K", "scroll diff three lines"),
+            (
+                "Shift+J / K",
+                "scroll three lines in a diff, or a branch's PR and log",
+            ),
             ("PgDn / PgUp", "page in current pane"),
             ("g / G, Home / End", "top / bottom of current pane"),
         ],

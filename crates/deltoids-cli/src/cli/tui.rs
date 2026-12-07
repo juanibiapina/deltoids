@@ -27,7 +27,8 @@ Keys:
                    its commits; on another branch, list its commits
 - Esc:             leave the main view, a commit list, or a review, or quit
 - Tab (main view): switch the staged / unstaged diff
-- Shift+J / K:     scroll the diff pane
+- Shift+J / K:     scroll a diff, or a branch's PR and log, three
+                   lines
 - PgUp / PgDn:     page the focused pane
 - < / >:           narrow / widen the sidebar (or drag the divider)
 - ?:               toggle the help popup

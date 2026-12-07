@@ -29,6 +29,9 @@
 //! Healthy watchers cause no periodic reloads; failures trigger explicit
 //! watcher recovery or read retries. Focus loss defers refreshes,
 //! recovery, and drawing while bounded watcher batches retain changes.
+//! The one exception is the refresh timer of `[tui] refresh_interval`: a
+//! tick that finds a change reloads the mode without focus. It draws one
+//! frame only when the reload changes the view or the refresh error line.
 //! Idle timeouts draw only the single settled frame after fast rendering.
 
 use std::io;
@@ -63,6 +66,7 @@ mod mode;
 mod pane;
 mod panel;
 mod pull_request;
+mod refresh;
 mod scroll;
 mod settings;
 mod sidebar_width;
@@ -84,6 +88,7 @@ use files::FilesMode;
 use help::{HelpKey, HelpPopup};
 use mode::{AppCommand, CustomRun, DrawBudget, Mode, Viewport};
 use pull_request::PullRequestMode;
+use refresh::{ChangeState, RefreshTimer};
 use sidebar_width::Preference;
 use terminal::TerminalSession;
 use theme_picker::{PickerAction, ThemePicker};
@@ -150,6 +155,7 @@ fn run_mode<M: Mode>(make: impl FnOnce(&Theme, usize, Backend) -> M) -> Result<(
     let mut shell = Shell::new(sidebar_pref, total_width, theme.syntax_theme_name.clone());
     shell.commands = config.commands;
     shell.quit_on_esc = config.quit_on_esc;
+    shell.refresh_timer = config.refresh_interval.map(RefreshTimer::new);
 
     let mut vp = Viewport::default();
     loop {
@@ -168,6 +174,7 @@ fn run_mode<M: Mode>(make: impl FnOnce(&Theme, usize, Backend) -> M) -> Result<(
         }
         shell.drain_watchers(&mut mode);
         shell.poll_background(&mut mode);
+        shell.tick_refresh(&mut mode);
         shell.reload_if_due(&mut mode, vp, &theme)?;
 
         if shell.needs_redraw() {
@@ -378,6 +385,8 @@ struct Shell {
     watch_error: Option<String>,
     watch_retry_at: Option<Instant>,
     watch_retry_delay: Duration,
+    /// The number of watcher batches that asked for a reload.
+    watch_changes: u64,
     reload_retry_at: Option<Instant>,
     refresh_now: bool,
     reload_error: Option<String>,
@@ -406,6 +415,13 @@ struct Shell {
     /// Whether `Esc` quits once the mode has nothing left to back out of
     /// (`[tui] quit_on_esc` in `config.toml`).
     quit_on_esc: bool,
+    /// The timer of `[tui] refresh_interval`, or `None` when the option
+    /// is off.
+    refresh_timer: Option<RefreshTimer>,
+    /// Set when a tick of the refresh timer finds a change. It lets one
+    /// reload through without focus. It also lets one frame through, but
+    /// only when the reload changes the view or the refresh error line.
+    timer_frame: bool,
 }
 
 impl Shell {
@@ -424,6 +440,7 @@ impl Shell {
             watch_error: None,
             watch_retry_at: None,
             watch_retry_delay: DEBOUNCE_DELAY,
+            watch_changes: 0,
             reload_retry_at: None,
             refresh_now: false,
             reload_error: None,
@@ -437,6 +454,8 @@ impl Shell {
             settle_pending: false,
             commands: Vec::new(),
             quit_on_esc: true,
+            refresh_timer: None,
+            timer_frame: false,
         }
     }
 
@@ -445,7 +464,7 @@ impl Shell {
     }
 
     fn needs_redraw(&self) -> bool {
-        self.interactive() && self.repaint
+        (self.interactive() || self.timer_frame) && self.repaint
     }
 
     fn poll_background(&mut self, mode: &mut impl Mode) -> bool {
@@ -522,6 +541,13 @@ impl Shell {
         if !self.interactive() {
             return;
         }
+        self.drain_watcher_visibly(mode);
+    }
+
+    /// Run `drain_watcher`, which can first install a failed watcher again
+    /// and takes no batch while no receiver exists. Set `self.repaint` when
+    /// the refresh error changed.
+    fn drain_watcher_visibly(&mut self, mode: &mut impl Mode) {
         let previous_error = self.refresh_error();
         self.drain_watcher(mode);
         self.repaint |= self.refresh_error() != previous_error;
@@ -542,7 +568,40 @@ impl Shell {
         let paths: Vec<_> = batch.paths.into_iter().collect();
         if batch.rescan || (!paths.is_empty() && mode.should_reload(&paths)) {
             self.dirty_since.get_or_insert_with(Instant::now);
+            self.watch_changes += 1;
         }
+    }
+
+    /// Take the pending watcher batch, with focus or without, and read the
+    /// state that the refresh timer compares with its last tick. The tree
+    /// gets a full scan only while no watcher runs.
+    ///
+    /// The check reloads nothing. As in the loop, the drain can install a
+    /// failed watcher again, and a batch it takes marks the mode dirty for
+    /// the next reload.
+    fn change_state(&mut self, mode: &mut impl Mode) -> ChangeState {
+        self.drain_watcher_visibly(mode);
+        let scan_tree = self.receiver.is_none();
+        ChangeState::new(self.watch_changes, mode.change_state(scan_tree))
+    }
+
+    /// On a due tick of the refresh timer, compare the state of the
+    /// repository with the last tick. On a change, reload now, also without
+    /// focus. Draw one frame only when the reload changes the view or the
+    /// refresh error line.
+    fn tick_refresh(&mut self, mode: &mut impl Mode) {
+        if !self.built {
+            return;
+        }
+        let Some(mut timer) = self.refresh_timer.take() else {
+            return;
+        };
+        if timer.tick(Instant::now(), || self.change_state(mode)) {
+            self.dirty_since.get_or_insert_with(Instant::now);
+            self.refresh_now = true;
+            self.timer_frame = true;
+        }
+        self.refresh_timer = Some(timer);
     }
 
     /// The draw budget for the current frame: `Full` when input has
@@ -553,6 +612,7 @@ impl Shell {
     /// next frame and is consumed here.
     fn take_draw_budget(&mut self) -> DrawBudget {
         self.repaint = false;
+        self.timer_frame = false;
         if std::mem::take(&mut self.force_full) || self.input_idle {
             self.settle_pending = false;
             DrawBudget::Full
@@ -646,7 +706,7 @@ impl Shell {
         vp: Viewport,
         theme: &Theme,
     ) -> Result<(), String> {
-        if !self.interactive() {
+        if !self.interactive() && !self.timer_frame {
             return Ok(());
         }
         let due = self.refresh_now
@@ -656,6 +716,7 @@ impl Shell {
         let retry_due = self.reload_retry_at.is_some_and(|at| Instant::now() >= at);
         if due || retry_due || self.resume_pending {
             if self.dirty_since.is_some() || self.reload_retry_at.is_some() {
+                self.record_refresh_state(mode);
                 let previous_error = self.refresh_error();
                 let result = mode.reload(vp, theme);
                 let changed = result.as_ref().is_ok_and(|changed| *changed);
@@ -664,12 +725,23 @@ impl Shell {
                 let failed = result.is_err() || mode.retry_reload();
                 self.reload_error = result.err();
                 self.reload_retry_at = failed.then(|| Instant::now() + READ_RETRY_DELAY);
-                self.repaint |= changed || self.refresh_error() != previous_error;
+                let visible_change = changed || self.refresh_error() != previous_error;
+                self.repaint |= visible_change;
                 self.force_full |= changed;
+                self.timer_frame &= visible_change;
             }
             self.resume_pending = false;
         }
         Ok(())
+    }
+
+    /// Give the refresh timer the state that the next reload reads, so
+    /// that its next tick does not reload the same change again.
+    fn record_refresh_state(&mut self, mode: &mut impl Mode) {
+        if let Some(mut timer) = self.refresh_timer.take() {
+            timer.record(self.change_state(mode));
+            self.refresh_timer = Some(timer);
+        }
     }
 
     /// Handle a key already in the shell. Global bindings are consumed

@@ -2081,3 +2081,21 @@ fn the_wheel_over_a_lane_view_scrolls_it_one_line() {
     assert_eq!(down[0], top[1], "{down:#?}");
     assert_eq!(back[0], top[0], "{back:#?}");
 }
+
+#[test]
+fn a_new_commit_changes_the_refresh_state_of_the_workspace() {
+    let dir = fixture();
+    let workspace = workspace(dir.path());
+    let before = workspace.change_state(false);
+    TestRepo::open(dir.path()).commit_at("say hi", 400);
+    assert_ne!(workspace.change_state(false), before);
+}
+
+#[test]
+fn with_the_tree_scanned_an_edit_changes_the_refresh_state_of_the_workspace() {
+    let dir = fixture();
+    let workspace = workspace(dir.path());
+    let before = workspace.change_state(true);
+    edit_unstaged(dir.path());
+    assert_ne!(workspace.change_state(true), before);
+}

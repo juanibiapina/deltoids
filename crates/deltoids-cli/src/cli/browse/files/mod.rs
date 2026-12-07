@@ -1813,6 +1813,11 @@ impl Mode for FilesMode {
         let workdir = self.vcs.as_ref()?.repo().workdir()?;
         Some(workdir.join(self.selected_file()?))
     }
+
+    fn change_state(&self, scan_tree: bool) -> Option<u64> {
+        let repo = self.vcs.as_ref()?.repo();
+        Some(super::refresh::repo_state(repo, scan_tree))
+    }
 }
 
 /// The changes section of the Status panel: the file tree.

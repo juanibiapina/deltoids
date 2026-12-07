@@ -430,14 +430,13 @@ impl History {
 
     fn draw_branch_log(&mut self, frame: &mut Frame<'_>, area: Rect, focused: bool, theme: &Theme) {
         let width = usize::from(pane::body(area).width);
-        let pr = self.selected_branch().and_then(|branch| branch.pr.clone());
-        let title = match &pr {
-            Some(pr) => tree::pr_title(pr, width, theme),
-            None => panel_title("Log"),
-        };
-        let mut lines = match pr.as_ref().and_then(pull_request_info) {
-            Some(info) => pull_request_header(&info, width, theme),
-            None => Vec::new(),
+        let (title, mut lines) = match self.selected_branch().and_then(|b| b.pr.as_ref()) {
+            Some(pr) => (
+                tree::pr_title(pr, width, theme),
+                pull_request_info(pr)
+                    .map_or_else(Vec::new, |info| pull_request_header(&info, width, theme)),
+            ),
+            None => (panel_title("Log"), Vec::new()),
         };
         let now = self.now;
         match self.branch_log() {

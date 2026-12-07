@@ -10,8 +10,9 @@ use crate::cli::browse;
 use crate::pull_request::PrRef;
 
 const OVERVIEW: &str = r#"Opens one GitHub pull request as a read-only review: its changed files on
-the left and their diff on the right, from the merge base to the pull
-request's head, as GitHub's "Files changed" tab shows it. The top row of
+the left and their diff on the right, from where the pull request
+branches off its base branch today to its head, so a pull request stacked
+on one that merged shows only its own changes. The top row of
 the file tree shows the pull request itself: its title, author, branches,
 link, and description, then its commits.
 

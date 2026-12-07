@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `deltoids pr`: a pull request stacked on one that has merged shows only its own commits and files. It showed the merged pull request's changes too until it was pushed again, and kept showing them after it merged itself.
 - TUI: with `[theme] mode = "auto"` (the default), the "Discard changes" dialog could open on its own at start. The terminal's reply to a second color query arrived as key presses. The TUI now asks the terminal once, before it takes over the screen.
 
 ## [0.21.0] - 2026-12-02

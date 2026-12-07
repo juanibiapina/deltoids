@@ -13,10 +13,24 @@ pub(super) struct Pull {
     pub(super) info: PullRequestInfo,
     /// The head commit's full id.
     pub(super) head: String,
-    /// The base branch's commit the pull request was last compared with.
+    /// The base branch's tip when the pull request last changed. It may
+    /// be stale, and serves only to fetch it along with the head.
     pub(super) base: String,
+    /// Where the comparison of the pull request starts.
+    pub(super) since: Since,
     /// Where to fetch the base repository from.
     pub(super) clone_url: String,
+}
+
+/// Where the comparison of a pull request starts.
+pub(super) enum Since {
+    /// The base branch's current tip, for an open pull request.
+    BranchTip,
+    /// The base branch just before this merge commit.
+    BeforeMerge(String),
+    /// [`Pull::base`], for a closed pull request, or one whose commits
+    /// landed unchanged, so that its merge commit is its head.
+    Base,
 }
 
 /// What GitHub's three-dot comparison of a pull request says.
@@ -33,6 +47,11 @@ struct PullJson {
     user: Option<User>,
     #[serde(default)]
     html_url: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    merged: bool,
+    merge_commit_sha: Option<String>,
     head: HeadJson,
     base: BaseJson,
 }
@@ -68,6 +87,11 @@ struct Sha {
 }
 
 #[derive(Deserialize)]
+struct RefJson {
+    object: Sha,
+}
+
+#[derive(Deserialize)]
 struct ComparePage {
     merge_base_commit: Sha,
     commits: Vec<CommitJson>,
@@ -95,6 +119,11 @@ struct Person {
 pub(super) fn pull(gh: &OsStr, pr: &PrRef) -> Result<Pull, String> {
     let path = format!("repos/{}/{}/pulls/{}", pr.owner, pr.repo, pr.number);
     let json: PullJson = parse(&api(gh, pr, &[&path])?, &path)?;
+    let since = match json.merge_commit_sha {
+        Some(merge) if json.merged && merge != json.head.sha => Since::BeforeMerge(merge),
+        _ if json.state == "open" => Since::BranchTip,
+        _ => Since::Base,
+    };
     Ok(Pull {
         info: PullRequestInfo {
             number: pr.number,
@@ -107,8 +136,16 @@ pub(super) fn pull(gh: &OsStr, pr: &PrRef) -> Result<Pull, String> {
         },
         head: json.head.sha,
         base: json.base.sha,
+        since,
         clone_url: json.base.repo.clone_url,
     })
+}
+
+/// The full id of the commit `branch` points at now.
+pub(super) fn branch_tip(gh: &OsStr, pr: &PrRef, branch: &str) -> Result<String, String> {
+    let path = format!("repos/{}/{}/git/ref/heads/{branch}", pr.owner, pr.repo);
+    let json: RefJson = parse(&api(gh, pr, &[&path])?, &path)?;
+    Ok(json.object.sha)
 }
 
 /// GitHub's comparison of `base...head` as it answers, every page of

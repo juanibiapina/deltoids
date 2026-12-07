@@ -37,9 +37,9 @@ deltoids pr https://github.com/owner/repo/pull/123
 This opens the pull request in the TUI as a read-only review. The top
 row shows its title, author, branches, link, and description, then its
 commits. Below it, the file tree leads to the diff from where the pull
-request branched off to its head, as GitHub's "Files changed" tab shows
-it. Comments and
-review guidance work as in a commit review.
+request branches off its base branch today to its head, so a pull
+request stacked on one that merged shows only its own changes. Comments
+and review guidance work as in a commit review.
 
 deltoids asks GitHub about the pull request through `gh`, so `gh` must
 be installed and logged in (`gh auth login`).

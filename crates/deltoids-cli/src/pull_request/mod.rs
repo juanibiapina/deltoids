@@ -1,9 +1,10 @@
 //! Open a GitHub pull request for review.
 //!
 //! [`Opener::open`] asks GitHub, through the `gh` CLI, for the pull
-//! request's head and the merge base its diff starts from, as GitHub's
-//! "Files changed" tab shows it. Then it makes sure both commits are in a
-//! local repository that the diff engine can read:
+//! request's head and the merge base its diff starts from: where the
+//! head branches off its base branch's current tip, or the tip just
+//! before the pull request merged. Then it makes sure both commits are in
+//! a local repository that the diff engine can read:
 //!
 //! - A clone of the pull request's repository that contains the working
 //!   directory: a remote of it names `owner/repo`. Missing commits are
@@ -114,7 +115,7 @@ impl Opener {
             }
         };
         let (compared, fetched) = std::thread::scope(|scope| {
-            let compared = scope.spawn(|| self.compare(pr, &pull.base, &pull.head));
+            let compared = scope.spawn(|| self.compare(pr, &pull));
             let fetched = if local.is_cache() {
                 local.fetch_commits(&[&pull.head, &pull.base])
             } else {
@@ -139,10 +140,19 @@ impl Opener {
         })
     }
 
-    /// GitHub's comparison of `base...head`. It never changes for the
-    /// same two commits, so it is kept in the cache directory and read
-    /// from there when the pull request opens again.
-    fn compare(&self, pr: &PrRef, base: &str, head: &str) -> Result<github::Compared, String> {
+    /// GitHub's comparison of `base...head`, where `base` is the base
+    /// branch's current tip for an open pull request, the base branch
+    /// before the merge for a merged one, and GitHub's `base.sha`
+    /// otherwise. It never changes for the same two ends, so it is kept
+    /// in the cache directory and read from there when the pull request
+    /// opens again.
+    fn compare(&self, pr: &PrRef, pull: &github::Pull) -> Result<github::Compared, String> {
+        let base = match &pull.since {
+            github::Since::BranchTip => github::branch_tip(&self.gh, pr, &pull.info.base)?,
+            github::Since::BeforeMerge(merge) => format!("{merge}~1"),
+            github::Since::Base => pull.base.clone(),
+        };
+        let (base, head) = (base.as_str(), pull.head.as_str());
         let kept = self.cache.as_ref().map(|root| {
             root.join("deltoids")
                 .join("github")

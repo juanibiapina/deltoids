@@ -1456,6 +1456,68 @@ fn keys_in_one_burst_scroll_the_main_view_no_further_than_its_last_line() {
 
 #[cfg(unix)]
 #[test]
+fn shift_j_and_k_from_the_side_panel_scroll_a_lane_by_one_line() {
+    let dir = fixture();
+    let (mut workspace, _stubs) = reviewing_workspace(dir.path());
+    let top = main_view_on_the_reviewed_lane(&mut workspace);
+
+    press(&mut workspace, &[KeyCode::Char('J')]);
+    let down = main_view_body(&mut workspace);
+    press(&mut workspace, &[KeyCode::Char('K')]);
+    let back = main_view_body(&mut workspace);
+
+    assert_eq!(down[0], top[1], "{down:#?}");
+    assert_eq!(back[0], top[0], "{back:#?}");
+    assert!(left_focused(&mut workspace));
+}
+
+#[cfg(unix)]
+#[test]
+fn shift_j_and_k_in_the_focused_main_view_scroll_a_lane_by_one_line() {
+    let dir = fixture();
+    let (mut workspace, _stubs) = reviewing_workspace(dir.path());
+    let top = main_view_on_the_reviewed_lane(&mut workspace);
+    focus_main(&mut workspace);
+
+    press(&mut workspace, &[KeyCode::Char('J')]);
+    let down = main_view_body(&mut workspace);
+    press(&mut workspace, &[KeyCode::Char('K')]);
+    let back = main_view_body(&mut workspace);
+
+    assert_eq!(down[0], top[1], "{down:#?}");
+    assert_eq!(back[0], top[0], "{back:#?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn shift_j_scrolls_a_lane_no_further_than_its_last_line() {
+    let dir = fixture();
+    let (mut workspace, _stubs) = reviewing_workspace(dir.path());
+    main_view_on_the_reviewed_lane(&mut workspace);
+
+    press(&mut workspace, &[KeyCode::Char('J'); 50]);
+    press(&mut workspace, &[KeyCode::Char('K')]);
+
+    let body = main_view_body(&mut workspace);
+    assert_eq!(body[0], "", "{body:#?}");
+    assert!(
+        body[1].starts_with(" failed to read commits of refs/heads/fix-tui-terminal"),
+        "{body:#?}"
+    );
+}
+
+/// The main view's lines below its title and rule, trimmed at the end.
+#[cfg(unix)]
+fn main_view_body(workspace: &mut Workspace) -> Vec<String> {
+    right_text(workspace)
+        .lines()
+        .skip(2)
+        .map(|line| line.trim_end().to_string())
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
 fn the_cursor_skips_rows_that_are_not_branches_or_commits() {
     let dir = fixture();
     let stubs = tempfile::tempdir().unwrap();

@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TUI: set any `[tui]` key for one repository with `git config deltoids.tui.<key> <value>`, such as `git config deltoids.tui.vcs gitbutler` to open only that repository in GitButler mode. It overrides the same key in `config.toml`.
 - `syntax_theme_light` and `syntax_theme_dark` under `[theme]` in `config.toml` set one syntax theme for a light terminal and one for a dark terminal. With `mode = "auto"`, deltoids picks the one that matches the terminal background.
 
+### Changed
+
+- Use the dark diff colors of delta in dark mode.
+
 ### Fixed
 
 - TUI: with `[theme] mode = "auto"` (the default), the "Discard changes" dialog could open on its own at start. The terminal's reply to a second color query arrived as key presses. The TUI now asks the terminal once, before it takes over the screen.

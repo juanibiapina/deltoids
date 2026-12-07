@@ -14,7 +14,8 @@ pub(super) struct Pull {
     /// The head commit's full id.
     pub(super) head: String,
     /// The base branch's tip when the pull request last changed. It may
-    /// be stale, and serves only to fetch it along with the head.
+    /// be stale: it is fetched along with the head, and the comparison
+    /// starts from it only for [`Since::Base`].
     pub(super) base: String,
     /// Where the comparison of the pull request starts.
     since: Since,

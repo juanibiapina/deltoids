@@ -140,18 +140,12 @@ impl Opener {
         })
     }
 
-    /// GitHub's comparison of `base...head`, where `base` is the base
-    /// branch's current tip for an open pull request, the base branch
-    /// before the merge for a merged one, and GitHub's `base.sha`
-    /// otherwise. It never changes for the same two ends, so it is kept
-    /// in the cache directory and read from there when the pull request
-    /// opens again.
+    /// GitHub's comparison of `base...head`, from
+    /// [`github::Pull::compare_base`]. It never changes for the same two
+    /// ends, so it is kept in the cache directory and read from there when
+    /// the pull request opens again.
     fn compare(&self, pr: &PrRef, pull: &github::Pull) -> Result<github::Compared, String> {
-        let base = match &pull.since {
-            github::Since::BranchTip => github::branch_tip(&self.gh, pr, &pull.info.base)?,
-            github::Since::BeforeMerge(merge) => format!("{merge}~1"),
-            github::Since::Base => pull.base.clone(),
-        };
+        let base = pull.compare_base(&self.gh, pr)?;
         let (base, head) = (base.as_str(), pull.head.as_str());
         let kept = self.cache.as_ref().map(|root| {
             root.join("deltoids")

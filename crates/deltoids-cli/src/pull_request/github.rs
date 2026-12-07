@@ -17,13 +17,13 @@ pub(super) struct Pull {
     /// be stale, and serves only to fetch it along with the head.
     pub(super) base: String,
     /// Where the comparison of the pull request starts.
-    pub(super) since: Since,
+    since: Since,
     /// Where to fetch the base repository from.
     pub(super) clone_url: String,
 }
 
 /// Where the comparison of a pull request starts.
-pub(super) enum Since {
+enum Since {
     /// The base branch's current tip, for an open pull request.
     BranchTip,
     /// The base branch just before this merge commit.
@@ -141,8 +141,22 @@ pub(super) fn pull(gh: &OsStr, pr: &PrRef) -> Result<Pull, String> {
     })
 }
 
+impl Pull {
+    /// The commit the comparison of the pull request starts from: the
+    /// base branch's current tip for an open pull request, the base
+    /// branch just before the merge for a merged one, and [`Pull::base`]
+    /// otherwise.
+    pub(super) fn compare_base(&self, gh: &OsStr, pr: &PrRef) -> Result<String, String> {
+        match &self.since {
+            Since::BranchTip => branch_tip(gh, pr, &self.info.base),
+            Since::BeforeMerge(merge) => Ok(format!("{merge}~1")),
+            Since::Base => Ok(self.base.clone()),
+        }
+    }
+}
+
 /// The full id of the commit `branch` points at now.
-pub(super) fn branch_tip(gh: &OsStr, pr: &PrRef, branch: &str) -> Result<String, String> {
+fn branch_tip(gh: &OsStr, pr: &PrRef, branch: &str) -> Result<String, String> {
     let path = format!("repos/{}/{}/git/ref/heads/{branch}", pr.owner, pr.repo);
     let json: RefJson = parse(&api(gh, pr, &[&path])?, &path)?;
     Ok(json.object.sha)

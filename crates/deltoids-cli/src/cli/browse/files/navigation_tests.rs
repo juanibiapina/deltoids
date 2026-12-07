@@ -867,7 +867,7 @@ fn the_border_shows_indexing_progress_and_the_footer_the_lookup() {
     }));
 
     Mode::handle_key(&mut state, KeyCode::Esc, PANE_HEIGHT);
-    let mut work = Mode::background(&mut state, true);
+    let mut work = BackgroundWork::default();
     assert!(
         eventually(|| {
             work = Mode::background(&mut state, true);

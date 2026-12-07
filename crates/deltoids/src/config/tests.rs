@@ -115,7 +115,7 @@ fn resolve_theme_applies_field_overrides_on_top_of_palette() {
         status_added: Some("#445566".into()),
         ..Default::default()
     };
-    let theme = resolve_theme(ColorMode::Light, "GitHub", &overlay);
+    let theme = resolve_theme(ColorMode::Light, &overlay);
     // Override wins for the specified fields.
     assert_eq!(theme.diff_added_bg, (0x11, 0x22, 0x33));
     assert_eq!(theme.status_added, (0x44, 0x55, 0x66));
@@ -202,8 +202,8 @@ fn for_mode_light_uses_light_diff_backgrounds() {
 #[test]
 fn default_theme_has_expected_values() {
     let theme = Theme::default();
-    assert_eq!(theme.diff_added_bg, (32, 48, 59));
-    assert_eq!(theme.diff_deleted_bg, (55, 34, 44));
+    assert_eq!(theme.diff_added_bg, (0x00, 0x28, 0x00));
+    assert_eq!(theme.diff_deleted_bg, (0x3f, 0x00, 0x01));
     assert_eq!(theme.separator, (122, 162, 247));
     assert_eq!(theme.border, (122, 162, 247));
     assert_eq!(theme.status_added, (158, 206, 106));
@@ -455,26 +455,7 @@ fn diff_backgrounds(theme: &Theme) -> [(u8, u8, u8); 4] {
 }
 
 #[test]
-fn tokyo_night_keeps_the_tokyo_night_diff_colors_in_dark_mode() {
-    let toml = r#"
-        [theme]
-        syntax_theme_dark = "TokyoNight"
-    "#;
-
-    let theme = loaded_theme(toml, Some(ColorMode::Dark));
-
-    assert_eq!(
-        diff_backgrounds(&theme),
-        [(32, 48, 59), (44, 90, 102), (55, 34, 44), (113, 49, 55)]
-    );
-}
-
-#[test]
-fn dark_themes_other_than_tokyo_night_get_the_delta_dark_diff_colors() {
-    let solarized = r#"
-        [theme]
-        syntax_theme_dark = "Solarized (dark)"
-    "#;
+fn every_dark_theme_gets_the_delta_dark_diff_colors() {
     let delta_dark = [
         (0x00, 0x28, 0x00),
         (0x00, 0x60, 0x00),
@@ -482,14 +463,10 @@ fn dark_themes_other_than_tokyo_night_get_the_delta_dark_diff_colors() {
         (0x90, 0x10, 0x11),
     ];
 
-    for toml in [solarized, ""] {
-        let theme = loaded_theme(toml, Some(ColorMode::Dark));
-        assert_eq!(
-            diff_backgrounds(&theme),
-            delta_dark,
-            "{}",
-            theme.syntax_theme_name
-        );
+    for name in ["TokyoNight", "Solarized (dark)", "Monokai Extended"] {
+        let toml = format!("[theme]\nsyntax_theme_dark = \"{name}\"");
+        let theme = loaded_theme(&toml, Some(ColorMode::Dark));
+        assert_eq!(diff_backgrounds(&theme), delta_dark, "{name}");
     }
 }
 

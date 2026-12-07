@@ -73,34 +73,33 @@ pub struct Theme {
     /// breadcrumbs. Resolved by [`Theme::load`] (`[theme]
     /// syntax_theme_light` or `syntax_theme_dark` key of the mode →
     /// `syntax_theme` key → mode default) and passed to
-    /// [`crate::theme_by_name`] by the renderers. `Theme::default` and
-    /// `Theme::for_mode` set the mode default name and keep the built-in
-    /// palette. Only `Theme::load` swaps in the dark diff backgrounds of
-    /// delta, in dark mode, for a name other than TokyoNight.
+    /// [`crate::theme_by_name`] by the renderers. `default`/`for_mode` set the
+    /// mode default so a plain `Theme::default()` stays self-consistent.
     pub syntax_theme_name: String,
 }
 
 impl Default for Theme {
     fn default() -> Self {
-        // Tokyo Night inspired RGB values.
+        // Tokyo Night inspired RGB values, with the dark diff backgrounds of
+        // delta 0.23.0 (`src/color.rs`).
         Self {
-            diff_added_bg: (32, 48, 59),         // #20303b
-            diff_added_emph_bg: (44, 90, 102),   // #2c5a66
-            diff_deleted_bg: (55, 34, 44),       // #37222c
-            diff_deleted_emph_bg: (113, 49, 55), // #713137
-            definition_changed_bg: (55, 48, 34), // #373022
-            separator: (122, 162, 247),          // #7aa2f7
-            border: (122, 162, 247),             // #7aa2f7
-            border_active: (255, 150, 108),      // #ff966c
-            line_number: (122, 162, 247),        // #7aa2f7
-            muted: (86, 95, 137),                // #565f89
-            selection_bg: (45, 63, 118),         // #2d3f76
-            status_added: (158, 206, 106),       // #9ece6a
-            status_deleted: (247, 118, 142),     // #f7768e
-            status_modified: (247, 118, 142),    // #f7768e
-            status_partial: (224, 175, 104),     // #e0af68
-            status_copied: (125, 207, 255),      // #7dcfff
-            status_typechange: (187, 154, 247),  // #bb9af7
+            diff_added_bg: (0x00, 0x28, 0x00),        // #002800
+            diff_added_emph_bg: (0x00, 0x60, 0x00),   // #006000
+            diff_deleted_bg: (0x3f, 0x00, 0x01),      // #3f0001
+            diff_deleted_emph_bg: (0x90, 0x10, 0x11), // #901011
+            definition_changed_bg: (55, 48, 34),      // #373022
+            separator: (122, 162, 247),               // #7aa2f7
+            border: (122, 162, 247),                  // #7aa2f7
+            border_active: (255, 150, 108),           // #ff966c
+            line_number: (122, 162, 247),             // #7aa2f7
+            muted: (86, 95, 137),                     // #565f89
+            selection_bg: (45, 63, 118),              // #2d3f76
+            status_added: (158, 206, 106),            // #9ece6a
+            status_deleted: (247, 118, 142),          // #f7768e
+            status_modified: (247, 118, 142),         // #f7768e
+            status_partial: (224, 175, 104),          // #e0af68
+            status_copied: (125, 207, 255),           // #7dcfff
+            status_typechange: (187, 154, 247),       // #bb9af7
             syntax_theme_name: default_syntax_theme_name(ColorMode::Dark).to_string(),
         }
     }
@@ -149,9 +148,8 @@ impl Theme {
     ///      [`terminal_colorsaurus`].
     ///   3. Fall back to [`ColorMode::Dark`].
     ///
-    /// In dark mode, each syntax theme other than TokyoNight replaces the four
-    /// diff backgrounds of the palette with the dark ones of delta. Per-field
-    /// hex overrides in the same `[theme]` section then patch the palette.
+    /// Per-field hex overrides in the same `[theme]` section then patch the
+    /// chosen palette.
     ///
     /// The mode also sets the default syntax theme, as
     /// [`SyntaxAssets::load_for_mode`] does. So after this call,
@@ -175,9 +173,8 @@ fn theme_from_config(
 ) -> Theme {
     let mode = load_color_mode(explicit, detect);
     syntax_theme_in(syntax_theme, || mode);
-    let syntax_theme_name = resolve_syntax_theme_from(overlay, mode);
-    let mut theme = resolve_theme(mode, &syntax_theme_name, overlay);
-    theme.syntax_theme_name = syntax_theme_name;
+    let mut theme = resolve_theme(mode, overlay);
+    theme.syntax_theme_name = resolve_syntax_theme_from(overlay, mode);
     theme
 }
 
@@ -442,32 +439,13 @@ fn default_syntax_theme_name(mode: ColorMode) -> &'static str {
 
 /// Resolve a [`Theme`] from a resolved color mode and user overrides.
 ///
-/// Pure: takes the mode and syntax theme name that the caller already
-/// resolved. It patches per-field hex overrides on top of the chosen built-in
-/// palette. In dark mode, a name other than TokyoNight replaces the four diff
-/// backgrounds with the dark ones of delta. File IO and terminal probing
-/// live in [`Theme::load`].
+/// Pure: takes whatever mode the caller has already resolved and patches
+/// per-field hex overrides on top of the chosen built-in palette. The impure
+/// orchestration (file IO, terminal probing) lives in [`Theme::load`].
 #[cfg(not(target_arch = "wasm32"))]
-fn resolve_theme(mode: ColorMode, syntax_theme_name: &str, overlay: &ThemeConfig) -> Theme {
-    let base = match mode {
-        ColorMode::Dark if syntax_theme_name != TOKYO_NIGHT_THEME_NAME => {
-            with_delta_dark_diff_colors(Theme::for_mode(mode))
-        }
-        _ => Theme::for_mode(mode),
-    };
+fn resolve_theme(mode: ColorMode, overlay: &ThemeConfig) -> Theme {
+    let base = Theme::for_mode(mode);
     apply_overlay(base, overlay)
-}
-
-/// `theme` with the dark diff backgrounds of delta 0.23.0 (`src/color.rs`).
-#[cfg(not(target_arch = "wasm32"))]
-fn with_delta_dark_diff_colors(theme: Theme) -> Theme {
-    Theme {
-        diff_added_bg: (0x00, 0x28, 0x00),
-        diff_added_emph_bg: (0x00, 0x60, 0x00),
-        diff_deleted_bg: (0x3f, 0x00, 0x01),
-        diff_deleted_emph_bg: (0x90, 0x10, 0x11),
-        ..theme
-    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

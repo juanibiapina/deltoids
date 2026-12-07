@@ -971,7 +971,7 @@ mod tests {
         let theme = Theme::default();
         let hunk = rust_function_hunk();
         let lines = render_hunk(&hunk, Some("Rust"), 80, BgFill::AnsiErase, &theme);
-        assert!(lines.iter().any(|l| l.contains("\x1b[48;2;32;48;59m")));
+        assert!(lines.iter().any(|l| l.contains("\x1b[48;2;0;40;0m")));
     }
 
     #[test]
@@ -996,8 +996,8 @@ mod tests {
         // No ancestors -> a 3-line line-number box precedes the change run
         // (removed first, added second).
         assert_eq!(lines.len(), 5);
-        assert!(lines[3].contains("\x1b[48;2;113;49;55m"), "minus emph bg");
-        assert!(lines[4].contains("\x1b[48;2;44;90;102m"), "plus emph bg");
+        assert!(lines[3].contains("\x1b[48;2;144;16;17m"), "minus emph bg");
+        assert!(lines[4].contains("\x1b[48;2;0;96;0m"), "plus emph bg");
     }
 
     /// Classify each rendered line as `-`/`+`/`.` by which diff background it
@@ -1007,10 +1007,10 @@ mod tests {
         lines
             .iter()
             .map(|l| {
-                let removed = l.contains("\x1b[48;2;55;34;44m") // deleted base
-                    || l.contains("\x1b[48;2;113;49;55m"); // deleted emph
-                let added = l.contains("\x1b[48;2;32;48;59m") // added base
-                    || l.contains("\x1b[48;2;44;90;102m"); // added emph
+                let removed = l.contains("\x1b[48;2;63;0;1m") // deleted base
+                    || l.contains("\x1b[48;2;144;16;17m"); // deleted emph
+                let added = l.contains("\x1b[48;2;0;40;0m") // added base
+                    || l.contains("\x1b[48;2;0;96;0m"); // added emph
                 match (removed, added) {
                     (true, _) => '-',
                     (false, true) => '+',
@@ -1082,11 +1082,11 @@ mod tests {
         let lines = render_hunk(&hunk, Some("Rust"), 80, BgFill::AnsiErase, &theme);
         for line in &lines {
             assert!(
-                !line.contains("\x1b[48;2;113;49;55m"),
+                !line.contains("\x1b[48;2;144;16;17m"),
                 "minus should not have emph bg: {line}"
             );
             assert!(
-                !line.contains("\x1b[48;2;44;90;102m"),
+                !line.contains("\x1b[48;2;0;96;0m"),
                 "plus should not have emph bg: {line}"
             );
         }

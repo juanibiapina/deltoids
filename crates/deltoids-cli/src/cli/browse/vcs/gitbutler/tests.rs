@@ -409,15 +409,16 @@ fn a_malformed_review_id_gives_no_pull_request_and_keeps_the_lanes() {
     }
 }
 
-/// Poll `vcs` until the pull request titles arrive, for at most five
-/// seconds.
+/// Ask `vcs` for the review of `branch` and poll until it arrives, for
+/// at most five seconds.
 #[cfg(unix)]
-fn wait_for_reviews(vcs: &mut Vcs) {
+fn read_review(vcs: &mut Vcs, branch: &Branch) {
+    vcs.request_review(branch);
     let start = Instant::now();
     while !vcs.poll_reviews() {
         assert!(
             start.elapsed() < Duration::from_secs(5),
-            "the pull request titles never arrived"
+            "the review never arrived"
         );
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -435,8 +436,7 @@ fn reviewed_lane_prs(reviews: &[(&str, &Path)]) -> Vec<(String, Option<PullReque
     let but = stub_but_reviewing(stubs.path(), &status, reviews);
     let mut vcs = gitbutler(dir.path()).with_but(but.into_os_string());
     let with_pr = lane(&mut vcs, "fix-tui-terminal-query");
-    vcs.request_review(&with_pr);
-    wait_for_reviews(&mut vcs);
+    read_review(&mut vcs, &with_pr);
     vcs.overview()
         .unwrap()
         .stacks
@@ -546,8 +546,7 @@ fn only_the_lane_asked_for_reads_its_review_once_per_ref_move() {
     assert_eq!(but_log(stubs.path()), workspace);
 
     let with_pr = lane(&mut vcs, "fix-tui-terminal-query");
-    vcs.request_review(&with_pr);
-    wait_for_reviews(&mut vcs);
+    read_review(&mut vcs, &with_pr);
     vcs.request_review(&with_pr);
     assert!(!vcs.poll_reviews());
     assert_eq!(but_log(stubs.path()), [&workspace[..], &show].concat());
@@ -556,8 +555,7 @@ fn only_the_lane_asked_for_reads_its_review_once_per_ref_move() {
     let with_pr = lane(&mut vcs, "fix-tui-terminal-query");
     let title = with_pr.pr.as_ref().and_then(|pr| pr.title.as_deref());
     assert_eq!(title, Some("Query the terminal color once in the TUI"));
-    vcs.request_review(&with_pr);
-    wait_for_reviews(&mut vcs);
+    read_review(&mut vcs, &with_pr);
     assert_eq!(
         but_log(stubs.path()),
         [&workspace[..], &show, &workspace, &show].concat()
@@ -575,8 +573,7 @@ fn a_failed_review_is_not_read_again_until_a_ref_moves() {
     let mut vcs = gitbutler(dir.path()).with_but(but.into_os_string());
 
     let with_pr = lane(&mut vcs, "fix-tui-terminal-query");
-    vcs.request_review(&with_pr);
-    wait_for_reviews(&mut vcs);
+    read_review(&mut vcs, &with_pr);
     vcs.request_review(&with_pr);
     assert!(!vcs.poll_reviews());
 

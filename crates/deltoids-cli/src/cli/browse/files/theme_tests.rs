@@ -50,7 +50,7 @@ fn a_new_theme_redraws_the_sidebar_in_it() {
 
 #[test]
 fn picking_tokyo_night_in_a_light_start_draws_it_in_dark_mode() {
-    let mut theme = LiveTheme::new(ThemeSettings::for_mode(ColorMode::Light));
+    let mut theme = LiveTheme::new(ThemeSettings::from_toml("", || Some(ColorMode::Light)));
     let mut shell = shell_on(&theme);
     let mut state = make_state(&[resolved("a.rs")]);
 

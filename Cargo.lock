@@ -3421,6 +3421,7 @@ dependencies = [
 name = "tests"
 version = "0.21.0"
 dependencies = [
+ "libc",
  "tempfile",
 ]
 

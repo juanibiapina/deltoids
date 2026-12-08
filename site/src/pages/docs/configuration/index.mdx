@@ -50,8 +50,15 @@ The mode also picks the diff background colors: the light colors of
 delta in light mode, and the dark colors of delta in dark mode, for
 every syntax theme.
 
+With `mode = "auto"`, the TUI also follows the terminal when it switches
+between light and dark, in terminals that report the switch (DEC mode
+2031). It changes the colors and the syntax theme to those of the new
+mode, and reads the terminal colors again when its pane regains focus.
+
 In `deltoids tui`, press `t` to switch the syntax theme for the
-session. The picker starts from the theme that this section picks.
+session. The picker starts from the theme that this section picks. When
+the terminal switches between light and dark, the TUI goes back to the
+syntax theme of the new mode.
 
 You can also override single colors of the interface, such as diff
 backgrounds, borders, and status letters, with hex values in the same

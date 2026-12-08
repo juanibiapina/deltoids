@@ -11,7 +11,7 @@ use std::rc::Rc;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 
-use deltoids::Theme;
+use deltoids::{ColorMode, Theme};
 
 use super::*;
 
@@ -312,6 +312,24 @@ fn t_opens_theme_picker_and_picking_applies_and_closes() {
         other => panic!("expected SetSyntaxTheme, got {other:?}"),
     }
     assert!(s.theme_picker.is_none());
+}
+
+#[test]
+fn a_new_theme_draws_in_full_and_the_picker_opens_on_its_syntax_theme() {
+    let (mut mode, _) = one_mode();
+    let mut s = shell();
+    s.note_input(false);
+    let mut theme = Theme::default();
+
+    s.set_theme(&mut theme, Theme::for_mode(ColorMode::Light));
+
+    assert_eq!(theme, Theme::for_mode(ColorMode::Light));
+    assert_eq!(s.take_draw_budget(), DrawBudget::Full);
+    s.handle_key(&mut mode, KeyCode::Char('t'), 4);
+    assert_eq!(
+        s.handle_key(&mut mode, KeyCode::Enter, 4),
+        AppCommand::SetSyntaxTheme("GitHub")
+    );
 }
 
 #[test]

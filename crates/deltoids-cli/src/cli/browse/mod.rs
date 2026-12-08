@@ -48,10 +48,11 @@ use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::widgets::Paragraph;
 
-use deltoids::Theme;
 use deltoids::render_tui::rgb_to_color;
+use deltoids::{Theme, ThemeSettings};
 
 mod clipboard;
+mod color_scheme;
 mod command;
 mod comment_view;
 mod comments;
@@ -83,7 +84,7 @@ mod watch;
 mod workspace;
 
 use command::CustomCommand;
-use events::read_event_burst;
+use events::TerminalInput;
 use files::FilesMode;
 use help::{HelpKey, HelpPopup};
 use mode::{AppCommand, CustomRun, DrawBudget, Mode, Viewport};
@@ -137,8 +138,10 @@ pub(crate) fn run_pull_request(
 /// Run the TUI on the mode `make` returns for the theme, the starting
 /// diff width, and the configured Git or GitButler mode.
 fn run_mode<M: Mode>(make: impl FnOnce(&Theme, usize, Backend) -> M) -> Result<(), String> {
-    let mut theme = Theme::load();
+    let mut settings = ThemeSettings::load();
+    let mut theme = settings.theme();
     let session = TerminalSession::enter()?;
+    let mut input = TerminalInput::new(settings.follows_terminal());
     let backend = buffered_backend();
     let mut terminal =
         Terminal::new(backend).map_err(|err| format!("failed to create screen: {err}"))?;
@@ -164,11 +167,19 @@ fn run_mode<M: Mode>(make: impl FnOnce(&Theme, usize, Backend) -> M) -> Result<(
         }
         // Drain queued input before refreshes, including focus loss that
         // arrived while the previous synchronous operation was finishing.
-        let queued = read_event_burst(Duration::ZERO)?;
+        let queued = input.read_burst(Duration::ZERO)?;
+        follow_mode_change(&mut input, &mut settings, &mut shell, &mut theme);
         if !queued.is_empty() {
             shell.note_input(false);
             let cmd = shell.apply_events(&mut mode, queued, vp)?;
-            if apply_app_command(cmd, &mut terminal, &mut mode, &mut shell, &mut theme) {
+            if apply_app_command(
+                cmd,
+                &mut terminal,
+                &mut mode,
+                &mut shell,
+                &mut theme,
+                &mut input,
+            ) {
                 break;
             }
         }
@@ -194,15 +205,24 @@ fn run_mode<M: Mode>(make: impl FnOnce(&Theme, usize, Backend) -> M) -> Result<(
         } else {
             shell.poll_timeout()
         };
-        let burst = read_event_burst(timeout)?;
+        let burst = input.read_burst(timeout)?;
+        follow_mode_change(&mut input, &mut settings, &mut shell, &mut theme);
         shell.note_input(burst.is_empty());
         let cmd = shell.apply_events(&mut mode, burst, vp)?;
-        if apply_app_command(cmd, &mut terminal, &mut mode, &mut shell, &mut theme) {
+        if apply_app_command(
+            cmd,
+            &mut terminal,
+            &mut mode,
+            &mut shell,
+            &mut theme,
+            &mut input,
+        ) {
             break;
         }
     }
 
     // Restore the user's terminal before watcher teardown finishes.
+    drop(input);
     drop(session);
     Ok(())
 }
@@ -299,6 +319,20 @@ fn repaint_if_resized<B: ratatui::backend::Backend>(
         .map_err(|err| format!("failed to clear screen: {err:?}"))
 }
 
+/// Install the theme of the light/dark mode the terminal switched to.
+fn follow_mode_change(
+    input: &mut TerminalInput,
+    settings: &mut ThemeSettings,
+    shell: &mut Shell,
+    theme: &mut Theme,
+) {
+    if let Some(mode) = input.take_mode_change()
+        && settings.set_mode(mode)
+    {
+        shell.set_theme(theme, settings.theme());
+    }
+}
+
 /// Apply one [`AppCommand`] bubbled up from `apply_events`, in the loop that
 /// owns the terminal. Returns `true` when the app should quit.
 ///
@@ -311,6 +345,7 @@ fn apply_app_command(
     mode: &mut impl Mode,
     shell: &mut Shell,
     theme: &mut Theme,
+    input: &mut TerminalInput,
 ) -> bool {
     match cmd {
         AppCommand::Quit => return true,
@@ -321,6 +356,7 @@ fn apply_app_command(
         // / rebuilt regardless).
         AppCommand::Run(run) => {
             if run.subprocess {
+                input.handoff();
                 let _ = suspend::run_foreground(terminal, &run.command);
                 shell.foreground_returned();
             } else {
@@ -334,20 +370,22 @@ fn apply_app_command(
             let result = clipboard::copy(&text);
             mode.report_copy(result);
         }
-        // Apply a live syntax-theme switch. Updating the shared `Theme`
-        // changes every diff cache's epoch (which now includes the theme
-        // name), so the forced `Full` frame re-highlights every cached block
-        // without re-parsing.
+        // Apply a live syntax-theme switch. The new theme changes every diff
+        // cache's epoch, so the forced `Full` frame re-highlights every
+        // cached block without re-parsing.
         AppCommand::SetSyntaxTheme(name) => {
-            theme.syntax_theme_name = name.to_string();
-            shell.force_full = true;
-            shell.repaint = true;
+            let next = Theme {
+                syntax_theme_name: name.to_string(),
+                ..theme.clone()
+            };
+            shell.set_theme(theme, next);
         }
         // An `$EDITOR` run for a panel's text: suspend, edit, restore, and
         // hand the outcome back so the panel reads the file or keeps its
         // text.
         AppCommand::Edit(path) => {
             let result = suspend::editor_command(&path).and_then(|command| {
+                input.handoff();
                 let result = suspend::edit(terminal, &command);
                 shell.foreground_returned();
                 result
@@ -821,6 +859,15 @@ impl Shell {
             }
             _ => mode.handle_key_event(event, height),
         }
+    }
+
+    /// Install `next` as the theme of the running TUI, and draw the next
+    /// frame in full with it. The picker marks its syntax theme.
+    fn set_theme(&mut self, theme: &mut Theme, next: Theme) {
+        self.syntax_theme = next.syntax_theme_name.clone();
+        *theme = next;
+        self.force_full = true;
+        self.repaint = true;
     }
 
     /// Drive the open theme picker with one key. Picking bubbles an

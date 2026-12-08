@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TUI: show the pull request number and CI state of each GitButler lane, and its title and description in the main view.
 - TUI: Shift+J/K scroll a branch's log.
 - TUI: `refresh_interval` under `[tui]` reloads a pane without focus on a timer.
+- TUI: with `[theme] mode = "auto"`, follow the terminal when it switches between light and dark.
 
 ### Changed
 

@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TUI: Shift+J/K scroll a branch's log.
 - TUI: `refresh_interval` under `[tui]` reloads a pane without focus on a timer.
 - TUI: with `[theme] mode = "auto"`, follow the terminal when it switches between light and dark.
-- TUI: press `R` to refresh panes without focus on a timer until the TUI quits.
+- TUI: press `R` to refresh panes without focus on a timer until the TUI quits. The left column shows `auto refresh` while a timer runs.
 
 ### Changed
 

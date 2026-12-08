@@ -1,9 +1,10 @@
 //! A pane of the two columns: a title row over a body, with no frame.
 //!
 //! The title row names the pane on the left and carries badges and a
-//! footer at its right end. A rule under it sets it off from the body. The pane's last column, on every row, is
-//! its scrollbar's, so a pane whose last column is the divider scrolls
-//! along it. A message, while there is one, covers the right end of
+//! footer at its right end. A rule under it sets it off from the body,
+//! and can carry a label at its right end. The pane's last column, on
+//! every row, is its scrollbar's, so a pane whose last column is the
+//! divider scrolls along it. A message, while there is one, covers the right end of
 //! the last row. Callers draw into [`body`] and never offset by hand.
 
 use ratatui::Frame;
@@ -124,6 +125,36 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, chrome: Chrome, theme: &Th
             .set_string(area.x, area.y + 1, rule, style);
     }
     body(area)
+}
+
+/// Write ` label ` in the muted colour at the right end of the rule
+/// under the pane's title, one rule cell before the pane's last column.
+/// Draw it after the pane. It drops when two rule cells do not fit
+/// before it, or when anything other than the rule, such as a popup,
+/// covers a cell it would take.
+pub(crate) fn draw_rule_label(frame: &mut Frame<'_>, area: Rect, label: &str, theme: &Theme) {
+    if area.height < HEAD_ROWS {
+        return;
+    }
+    let text = format!(" {label} ");
+    let width = Line::from(text.as_str()).width() as u16;
+    let Some(start) = area.right().checked_sub(width + 2) else {
+        return;
+    };
+    if start < area.x.saturating_add(2) {
+        return;
+    }
+    let y = area.y + 1;
+    let border = rgb_to_color(theme.border);
+    let buffer = frame.buffer_mut();
+    let bare_rule = (start - 2..area.right() - 1).all(|x| {
+        let cell = &buffer[(x, y)];
+        cell.symbol() == "\u{2500}" && cell.fg == border
+    });
+    if bare_rule {
+        let muted = Style::default().fg(rgb_to_color(theme.muted));
+        buffer.set_string(start, y, text, muted);
+    }
 }
 
 /// Feedback for the last action at the right end of the pane's last
@@ -345,6 +376,57 @@ mod tests {
         let buffer = terminal.backend().buffer();
         let last: String = (0..10).map(|x| buffer[(x, 2)].symbol()).collect();
         assert_eq!(last, " xxCopied ");
+    }
+
+    /// The cells of the rule row of a pane `width` wide, after
+    /// `before` runs on the drawn pane and the label is drawn.
+    fn rule_row(width: u16, before: impl FnOnce(&mut Frame<'_>)) -> Vec<ratatui::buffer::Cell> {
+        let theme = Theme::default();
+        let mut terminal = Terminal::new(TestBackend::new(width, 3)).unwrap();
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                draw(
+                    frame,
+                    area,
+                    Chrome::new(Line::from("Status"), false),
+                    &theme,
+                );
+                before(frame);
+                draw_rule_label(frame, area, "auto refresh 2s", &theme);
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..width).map(|x| buffer[(x, 1)].clone()).collect()
+    }
+
+    fn symbols(cells: &[ratatui::buffer::Cell]) -> String {
+        cells.iter().map(|cell| cell.symbol()).collect()
+    }
+
+    #[test]
+    fn a_rule_label_sits_at_the_right_end_of_the_rule_in_the_muted_colour() {
+        let cells = rule_row(30, |_| {});
+        let rule = |n| "\u{2500}".repeat(n);
+        assert_eq!(
+            symbols(&cells),
+            format!("{} auto refresh 2s {}", rule(11), rule(2))
+        );
+        let muted = rgb_to_color(Theme::default().muted);
+        assert!(cells[11..28].iter().all(|cell| cell.fg == muted));
+    }
+
+    #[test]
+    fn a_rule_label_drops_when_it_does_not_fit() {
+        assert_eq!(symbols(&rule_row(20, |_| {})), "\u{2500}".repeat(20));
+    }
+
+    #[test]
+    fn a_rule_label_drops_under_a_popup() {
+        let cells = rule_row(30, |frame| {
+            frame.buffer_mut()[(20, 1)].set_symbol("x");
+        });
+        assert!(!symbols(&cells).contains("auto"));
     }
 
     #[test]

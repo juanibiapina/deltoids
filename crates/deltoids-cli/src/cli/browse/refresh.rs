@@ -49,6 +49,11 @@ impl RefreshTimer {
         }
     }
 
+    /// The mark that tells the user the timer runs, and how often.
+    pub(super) fn label(&self) -> String {
+        format!("auto refresh {}s", self.every.as_secs_f64())
+    }
+
     /// When the interval since the last due tick has passed, read `state`
     /// and tell whether it differs from the last state. The first tick
     /// only records a baseline.
@@ -111,6 +116,13 @@ mod tests {
 
     fn state(repo: u64) -> ChangeState {
         ChangeState::new(0, Some(repo))
+    }
+
+    #[test]
+    fn the_label_gives_the_interval_in_seconds() {
+        let label = |every| RefreshTimer::new(every).label();
+        assert_eq!(label(Duration::from_secs(2)), "auto refresh 2s");
+        assert_eq!(label(Duration::from_millis(500)), "auto refresh 0.5s");
     }
 
     #[test]

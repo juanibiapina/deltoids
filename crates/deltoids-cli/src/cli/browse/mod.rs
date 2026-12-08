@@ -32,7 +32,8 @@
 //! The one exception is the refresh timer of `[tui] refresh_interval`, which
 //! the `R` key also turns on: a tick that finds a change reloads the mode
 //! without focus. It draws one frame only when the reload changes the
-//! view or the refresh error line.
+//! view or the refresh error line. While the timer runs, the left
+//! column's rule shows it.
 //! Idle timeouts draw only the single settled frame after fast rendering.
 
 use std::io;
@@ -244,6 +245,7 @@ fn draw_frame(
     let theme_picker = shell.theme_picker.as_ref();
     let active_theme = shell.syntax_theme.as_str();
     let refresh_error = shell.refresh_error();
+    let refresh_label = shell.refresh_timer.as_ref().map(RefreshTimer::label);
     let help = shell.help.as_mut();
     repaint_if_resized(terminal, &mut shell.screen_resized)?;
     let area = terminal
@@ -258,6 +260,9 @@ fn draw_frame(
                 mode.draw(frame, left, right, theme, budget);
             }
             pane::draw_junction(frame, divider, area, theme);
+            if let Some(label) = &refresh_label {
+                pane::draw_rule_label(frame, left, label, theme);
+            }
             if let Some(help) = help {
                 let commands: Vec<_> = commands
                     .iter()

@@ -74,7 +74,8 @@ position when a refresh only changes other files.
 
 A pane without focus refreshes when it gets focus again. To refresh it on
 a timer, set [`refresh_interval`](/docs/configuration/#refresh-interval),
-or press `R` to turn that timer on every 2 seconds until the TUI quits.
+or press `R` to turn that timer on or off until the TUI quits. `R` turns
+it on at `refresh_interval`, or every 2 seconds when that is not set.
 While the timer runs, the rule under the left column's title shows
 `auto refresh` and the interval.
 

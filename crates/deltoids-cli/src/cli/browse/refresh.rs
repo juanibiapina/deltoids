@@ -29,7 +29,8 @@ impl ChangeState {
     }
 }
 
-/// The interval of the refresh timer that `R` turns on.
+/// The interval of the refresh timer that `R` turns on when
+/// `[tui] refresh_interval` is not set.
 pub(super) const KEY_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 
 /// The timer of `[tui] refresh_interval` or of the `R` key. Each due tick

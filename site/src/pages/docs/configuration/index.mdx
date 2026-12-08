@@ -167,8 +167,9 @@ The value is in seconds, an integer or a float, such as `2` or `0.5`. A
 value below `0.25` counts as `0.25`, because the TUI wakes every 250 ms.
 Without the key there is no timer. An invalid value, such as `0`, a
 negative number, or a string, also turns the timer off. The rest of
-`[tui]` still applies. Press `R` in the TUI to turn the timer on for the
-running TUI only, every 2 seconds.
+`[tui]` still applies. Press `R` in the TUI to turn the timer on or off for
+the running TUI only. It turns on at `refresh_interval`, or every 2
+seconds without the key.
 
 Each tick compares the refs with the last tick. It also takes the
 changes that the file watcher saw. It checks the working tree only when

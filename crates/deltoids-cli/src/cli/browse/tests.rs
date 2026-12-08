@@ -877,10 +877,23 @@ fn r_turns_the_refresh_timer_on_for_a_pane_without_focus() {
 }
 
 #[test]
-fn r_keeps_a_configured_refresh_interval() {
+fn r_turns_a_running_refresh_timer_off() {
     let (mut mode, files) = one_mode();
     let mut shell = timed_shell();
     files.borrow_mut().repo_state = Some(1);
+    shell.handle_key(&mut mode, KeyCode::Char('R'), 4);
+    shell.focused = Some(false);
+    tick(&mut shell, &mut mode);
+    assert_eq!(files.borrow().scans, Vec::<bool>::new());
+}
+
+#[test]
+fn r_turns_the_refresh_timer_back_on_at_the_configured_interval() {
+    let (mut mode, files) = one_mode();
+    let mut shell = timed_shell();
+    shell.refresh_interval = Duration::ZERO;
+    files.borrow_mut().repo_state = Some(1);
+    shell.handle_key(&mut mode, KeyCode::Char('R'), 4);
     shell.handle_key(&mut mode, KeyCode::Char('R'), 4);
     tick(&mut shell, &mut mode);
     tick(&mut shell, &mut mode);

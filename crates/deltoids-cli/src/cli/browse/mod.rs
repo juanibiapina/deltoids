@@ -30,7 +30,7 @@
 //! watcher recovery or read retries. Focus loss defers refreshes,
 //! recovery, and drawing while bounded watcher batches retain changes.
 //! The one exception is the refresh timer of `[tui] refresh_interval`, which
-//! the `R` key also turns on: a tick that finds a change reloads the mode
+//! the `R` key turns off and on: a tick that finds a change reloads the mode
 //! without focus. It draws one frame only when the reload changes the
 //! view or the refresh error line. While the timer runs, the left
 //! column's rule shows it.
@@ -161,6 +161,9 @@ fn run_mode<M: Mode>(make: impl FnOnce(&Theme, usize, Backend) -> M) -> Result<(
     shell.commands = config.commands;
     shell.quit_on_esc = config.quit_on_esc;
     shell.refresh_timer = config.refresh_interval.map(RefreshTimer::new);
+    if let Some(every) = config.refresh_interval {
+        shell.refresh_interval = every;
+    }
 
     let mut vp = Viewport::default();
     loop {
@@ -460,8 +463,11 @@ struct Shell {
     /// (`[tui] quit_on_esc` in `config.toml`).
     quit_on_esc: bool,
     /// The timer of `[tui] refresh_interval` or of the `R` key, or `None`
-    /// while neither turned it on.
+    /// while it is off. `R` turns it off and on.
     refresh_timer: Option<RefreshTimer>,
+    /// The interval of the timer that `R` turns on: `[tui] refresh_interval`
+    /// when it is set, else [`refresh::KEY_REFRESH_INTERVAL`].
+    refresh_interval: Duration,
     /// Set when a tick of the refresh timer finds a change. It lets one
     /// reload through without focus. It also lets one frame through, but
     /// only when the reload changes the view or the refresh error line.
@@ -499,6 +505,7 @@ impl Shell {
             commands: Vec::new(),
             quit_on_esc: true,
             refresh_timer: None,
+            refresh_interval: refresh::KEY_REFRESH_INTERVAL,
             timer_frame: false,
         }
     }
@@ -841,8 +848,10 @@ impl Shell {
                 AppCommand::Continue
             }
             KeyCode::Char('R') => {
-                self.refresh_timer
-                    .get_or_insert_with(|| RefreshTimer::new(refresh::KEY_REFRESH_INTERVAL));
+                self.refresh_timer = match self.refresh_timer {
+                    Some(_) => None,
+                    None => Some(RefreshTimer::new(self.refresh_interval)),
+                };
                 AppCommand::Continue
             }
             KeyCode::Char('>') => {

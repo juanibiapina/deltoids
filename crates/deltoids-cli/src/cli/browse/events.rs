@@ -62,7 +62,9 @@ impl TerminalInput {
                 Poll::Ready(Ok(report)) => self.scheme.report(report),
                 Poll::Ready(Err(err)) => return Err(err),
                 Poll::Pending if self.burst_done(&burst, deadline) => return Ok(burst),
-                Poll::Pending => {}
+                Poll::Pending => {
+                    thread::park_timeout(deadline.saturating_duration_since(Instant::now()));
+                }
             }
         }
     }
@@ -74,15 +76,10 @@ impl TerminalInput {
         burst.push(event);
     }
 
-    /// Whether the burst ends at a moment with nothing to read; otherwise
-    /// wait for the reader's wake or the deadline.
+    /// Whether the burst ends now that nothing is left to read. Otherwise
+    /// the loop parks until the reader's wake or the deadline.
     fn burst_done(&self, burst: &[Event], deadline: Instant) -> bool {
-        let now = Instant::now();
-        if !burst.is_empty() || self.scheme.has_change() || now >= deadline {
-            return true;
-        }
-        thread::park_timeout(deadline - now);
-        false
+        !burst.is_empty() || self.scheme.has_change() || Instant::now() >= deadline
     }
 
     fn poll(&mut self) -> Poll<Result<TerminalEvent, String>> {
@@ -109,9 +106,7 @@ impl TerminalInput {
     /// still in flight, so none reaches the child. The next read takes the
     /// input back and turns the reports on again.
     pub fn handoff(&mut self) {
-        self.scheme.disable();
-        self.stream = None;
-        self.scheme.drain();
+        self.scheme.handoff(self.stream.take());
     }
 }
 

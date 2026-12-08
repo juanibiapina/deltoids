@@ -26,16 +26,7 @@ pub(super) const PANE_HEIGHT: usize = HEIGHT as usize - 2;
 
 /// The settled screen, one string per row.
 pub(super) fn screen(mode: &mut impl Mode) -> Vec<String> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let rows = text(&draw(mode));
-        let work = mode.background(true);
-        if !work.pending && !work.changed {
-            return rows;
-        }
-        assert!(Instant::now() < deadline, "background never settled");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    text(&settled_with(mode, &Theme::default()))
 }
 
 /// The left column of the settled screen.

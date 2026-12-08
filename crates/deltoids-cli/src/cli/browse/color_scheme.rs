@@ -151,10 +151,12 @@ impl SchemeFollower {
         }
     }
 
-    /// Wait for the replies to queries in flight, before a child gets the
-    /// terminal. Call after [`Self::disable`] and after dropping the event
-    /// stream. On a timeout the child still runs.
-    pub(super) fn drain(&mut self) {
+    /// Give the terminal to a child: turn 2031 off, stop `stream`'s
+    /// reader, and wait for the replies to queries in flight, so none
+    /// reaches the child. On a timeout the child still runs.
+    pub(super) fn handoff(&mut self, stream: Option<TerminalEventStream>) {
+        self.disable();
+        drop(stream);
         if self.phase != Phase::Off {
             let _ = self.handoff.drain(HANDOFF_TIMEOUT);
         }

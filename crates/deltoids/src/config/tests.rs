@@ -64,6 +64,14 @@ fn only_auto_mode_follows_the_terminal() {
 }
 
 #[test]
+fn auto_mode_does_not_follow_a_terminal_that_did_not_answer() {
+    let (explicit, config) = parse_theme_config("").expect("a valid config");
+    let settings = ThemeSettings::from_config(&OnceLock::new(), explicit, config, || None);
+
+    assert!(!settings.follows_terminal());
+}
+
+#[test]
 fn terminal_colors_decide_the_mode() {
     let light_text = Some((0xcc, 0xcc, 0xcc));
     let dark_text = Some((0x1f, 0x1f, 0x1f));

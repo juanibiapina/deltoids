@@ -214,12 +214,13 @@ impl ThemeSettings {
         config: ThemeConfig,
         detect: impl FnOnce() -> Option<ColorMode>,
     ) -> Self {
-        let mode = load_color_mode(explicit, detect);
+        let detected = if explicit.is_none() { detect() } else { None };
+        let mode = resolve_color_mode(explicit, detected);
         syntax_theme_in(syntax_theme, || mode);
         Self {
             config,
             mode,
-            follows: explicit.is_none(),
+            follows: detected.is_some(),
         }
     }
 
@@ -231,7 +232,9 @@ impl ThemeSettings {
         theme
     }
 
-    /// Whether the mode follows the terminal: `mode = "auto"` or no mode.
+    /// Whether the mode follows the terminal: `mode = "auto"` or no mode,
+    /// and the terminal answered the startup color query. A terminal that
+    /// did not answer it would not answer the TUI's later queries either.
     pub fn follows_terminal(&self) -> bool {
         self.follows
     }

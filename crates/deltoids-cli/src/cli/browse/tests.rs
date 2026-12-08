@@ -870,13 +870,7 @@ fn r_turns_the_refresh_timer_on_for_a_pane_without_focus() {
     let mut shell = shell();
     shell.take_draw_budget();
     files.borrow_mut().repo_state = Some(1);
-    shell
-        .apply_events(
-            &mut mode,
-            vec![Event::Key(key(KeyCode::Char('R')))],
-            Viewport::default(),
-        )
-        .unwrap();
+    shell.handle_key(&mut mode, KeyCode::Char('R'), 4);
     shell.focused = Some(false);
     tick(&mut shell, &mut mode);
     assert_eq!(files.borrow().scans.len(), 1);
@@ -887,13 +881,7 @@ fn r_keeps_a_configured_refresh_interval() {
     let (mut mode, files) = one_mode();
     let mut shell = timed_shell();
     files.borrow_mut().repo_state = Some(1);
-    shell
-        .apply_events(
-            &mut mode,
-            vec![Event::Key(key(KeyCode::Char('R')))],
-            Viewport::default(),
-        )
-        .unwrap();
+    shell.handle_key(&mut mode, KeyCode::Char('R'), 4);
     tick(&mut shell, &mut mode);
     tick(&mut shell, &mut mode);
     assert_eq!(files.borrow().scans.len(), 2);

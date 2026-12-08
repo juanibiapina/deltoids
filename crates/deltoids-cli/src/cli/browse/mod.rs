@@ -835,7 +835,6 @@ impl Shell {
                 self.theme_picker = Some(ThemePicker::open(&self.syntax_theme));
                 AppCommand::Continue
             }
-            // `R` turns the refresh timer on, and keeps one already running.
             KeyCode::Char('R') => {
                 self.refresh_timer
                     .get_or_insert_with(|| RefreshTimer::new(refresh::KEY_REFRESH_INTERVAL));

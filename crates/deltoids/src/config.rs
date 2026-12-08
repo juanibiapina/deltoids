@@ -17,7 +17,7 @@ use serde::Deserialize;
 use syntect::highlighting::Theme as SyntectTheme;
 use syntect::parsing::{SyntaxReference, SyntaxSet};
 #[cfg(not(target_arch = "wasm32"))]
-use terminal_colorsaurus::{QueryOptions, ThemeMode, theme_mode};
+use terminal_colorsaurus::{Color as TerminalColor, QueryOptions, ThemeMode, theme_mode};
 
 /// Whether the surrounding terminal is light or dark.
 ///
@@ -27,6 +27,31 @@ use terminal_colorsaurus::{QueryOptions, ThemeMode, theme_mode};
 pub enum ColorMode {
     Light,
     Dark,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ColorMode {
+    /// The mode of a terminal with these default colors, by the rule
+    /// [`terminal_colorsaurus`] applies at start: dark when the background
+    /// is darker than the foreground. Without a foreground, a background
+    /// lighter than middle gray is light.
+    pub fn from_terminal_colors(fg: Option<(u8, u8, u8)>, bg: (u8, u8, u8)) -> ColorMode {
+        let bg = perceived_lightness(bg);
+        let fg = fg.map_or(0.5, perceived_lightness);
+        if bg < fg {
+            ColorMode::Dark
+        } else if bg > fg || bg > 0.5 {
+            ColorMode::Light
+        } else {
+            ColorMode::Dark
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn perceived_lightness((r, g, b): (u8, u8, u8)) -> f32 {
+    let widen = |channel: u8| u16::from(channel) * 257;
+    TerminalColor::rgb(widen(r), widen(g), widen(b)).perceived_lightness()
 }
 
 /// Theme colors used by deltoids rendering.
@@ -156,26 +181,65 @@ impl Theme {
     /// [`SyntaxAssets::load`] sends no second terminal query.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load() -> Self {
-        let (explicit, overlay) = read_user_theme_config().unwrap_or_default();
-        theme_from_config(&SYNTAX_THEME, explicit, &overlay, detect_color_mode)
+        ThemeSettings::load().theme()
     }
 }
 
-/// [`Theme::load`] without the file read and the terminal query: `detect`
-/// runs only when the config sets no explicit mode. The mode also fills the
-/// `syntax_theme` slot when it is empty.
+/// The user's `[theme]` config and the color mode it currently applies to.
+///
+/// [`Theme::load`] builds the theme once. The TUI keeps the settings to
+/// build the theme again when the terminal switches between light and dark.
 #[cfg(not(target_arch = "wasm32"))]
-fn theme_from_config(
-    syntax_theme: &OnceLock<SyntectTheme>,
-    explicit: Option<ColorMode>,
-    overlay: &ThemeConfig,
-    detect: impl FnOnce() -> Option<ColorMode>,
-) -> Theme {
-    let mode = load_color_mode(explicit, detect);
-    syntax_theme_in(syntax_theme, || mode);
-    let mut theme = resolve_theme(mode, overlay);
-    theme.syntax_theme_name = resolve_syntax_theme_from(overlay, mode);
-    theme
+#[derive(Debug)]
+pub struct ThemeSettings {
+    config: ThemeConfig,
+    mode: ColorMode,
+    follows: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ThemeSettings {
+    /// Read the config and resolve the mode, as [`Theme::load`] describes.
+    pub fn load() -> Self {
+        let (explicit, config) = read_user_theme_config().unwrap_or_default();
+        Self::from_config(&SYNTAX_THEME, explicit, config, detect_color_mode)
+    }
+
+    /// [`ThemeSettings::load`] without the file read and the terminal
+    /// query: `detect` runs only when the config sets no explicit mode. The
+    /// mode also fills the `syntax_theme` slot when it is empty.
+    fn from_config(
+        syntax_theme: &OnceLock<SyntectTheme>,
+        explicit: Option<ColorMode>,
+        config: ThemeConfig,
+        detect: impl FnOnce() -> Option<ColorMode>,
+    ) -> Self {
+        let mode = load_color_mode(explicit, detect);
+        syntax_theme_in(syntax_theme, || mode);
+        Self {
+            config,
+            mode,
+            follows: explicit.is_none(),
+        }
+    }
+
+    /// The palette of the mode with the hex overrides on top, and the
+    /// syntax theme of the mode.
+    pub fn theme(&self) -> Theme {
+        let mut theme = resolve_theme(self.mode, &self.config);
+        theme.syntax_theme_name = resolve_syntax_theme_from(&self.config, self.mode);
+        theme
+    }
+
+    /// Whether the mode follows the terminal: `mode = "auto"` or no mode.
+    pub fn follows_terminal(&self) -> bool {
+        self.follows
+    }
+
+    /// Switch to `mode`. Returns whether the mode changed.
+    pub fn set_mode(&mut self, mode: ColorMode) -> bool {
+        std::mem::replace(&mut self.mode, mode) != mode
+    }
 }
 
 /// The selected syntax-theme name for [`Theme::load`]: the first of the
@@ -472,7 +536,7 @@ struct ConfigFile {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 struct ThemeConfig {
     /// `"light"`, `"dark"`, or `"auto"` (default).
     mode: Option<String>,

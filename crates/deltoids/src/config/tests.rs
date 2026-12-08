@@ -1,6 +1,91 @@
 use super::*;
 use std::cell::Cell;
 
+/// [`Theme::load`] without the file read and the terminal query.
+fn theme_from_config(
+    syntax_theme: &OnceLock<SyntectTheme>,
+    explicit: Option<ColorMode>,
+    overlay: &ThemeConfig,
+    detect: impl FnOnce() -> Option<ColorMode>,
+) -> Theme {
+    ThemeSettings::from_config(syntax_theme, explicit, overlay.clone(), detect).theme()
+}
+
+fn auto_settings(toml: &str, detected: ColorMode) -> ThemeSettings {
+    let (explicit, config) = parse_theme_config(toml).expect("a valid config");
+    ThemeSettings::from_config(&OnceLock::new(), explicit, config, || Some(detected))
+}
+
+#[test]
+fn a_mode_change_builds_the_palette_and_syntax_theme_of_the_new_mode() {
+    let mut settings = auto_settings(
+        r##"
+        [theme]
+        syntax_theme_light = "Solarized (light)"
+        syntax_theme_dark = "Solarized (dark)"
+        muted = "#123456"
+    "##,
+        ColorMode::Dark,
+    );
+
+    assert!(settings.set_mode(ColorMode::Light));
+    let theme = settings.theme();
+
+    assert_eq!(theme.diff_added_bg, (0xd0, 0xff, 0xd0));
+    assert_eq!(theme.syntax_theme_name, "Solarized (light)");
+    assert_eq!(theme.muted, (0x12, 0x34, 0x56));
+}
+
+#[test]
+fn a_mode_change_falls_back_to_syntax_theme_then_the_mode_default() {
+    let mut shared = auto_settings("[theme]\nsyntax_theme = \"TokyoNight\"\n", ColorMode::Dark);
+    let mut plain = auto_settings("", ColorMode::Dark);
+
+    shared.set_mode(ColorMode::Light);
+    plain.set_mode(ColorMode::Light);
+
+    assert_eq!(shared.theme().syntax_theme_name, "TokyoNight");
+    assert_eq!(shared.theme().diff_added_bg, (0xd0, 0xff, 0xd0));
+    assert_eq!(plain.theme().syntax_theme_name, "GitHub");
+}
+
+#[test]
+fn setting_the_same_mode_is_no_change() {
+    let mut settings = auto_settings("", ColorMode::Dark);
+
+    assert!(!settings.set_mode(ColorMode::Dark));
+}
+
+#[test]
+fn only_auto_mode_follows_the_terminal() {
+    assert!(auto_settings("", ColorMode::Dark).follows_terminal());
+    assert!(auto_settings("[theme]\nmode = \"auto\"\n", ColorMode::Dark).follows_terminal());
+    assert!(!auto_settings("[theme]\nmode = \"dark\"\n", ColorMode::Dark).follows_terminal());
+}
+
+#[test]
+fn terminal_colors_decide_the_mode() {
+    let light_text = Some((0xcc, 0xcc, 0xcc));
+    let dark_text = Some((0x1f, 0x1f, 0x1f));
+
+    assert_eq!(
+        ColorMode::from_terminal_colors(light_text, (0x1a, 0x1b, 0x26)),
+        ColorMode::Dark
+    );
+    assert_eq!(
+        ColorMode::from_terminal_colors(dark_text, (0xfa, 0xfa, 0xfa)),
+        ColorMode::Light
+    );
+    assert_eq!(
+        ColorMode::from_terminal_colors(None, (0xfa, 0xfa, 0xfa)),
+        ColorMode::Light
+    );
+    assert_eq!(
+        ColorMode::from_terminal_colors(None, (0x1a, 0x1b, 0x26)),
+        ColorMode::Dark
+    );
+}
+
 #[test]
 fn syntax_assets_after_theme_load_send_no_terminal_query() {
     let slot = OnceLock::new();

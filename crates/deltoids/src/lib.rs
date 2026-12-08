@@ -22,6 +22,8 @@ mod symbols;
 pub mod symlink;
 mod syntax;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use config::ThemeSettings;
 pub use config::{
     ColorMode, SyntaxAssets, TOKYO_NIGHT_THEME_NAME, Theme, theme_by_name, theme_names,
 };

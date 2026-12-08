@@ -4,8 +4,9 @@
 //! footer at its right end. A rule under it sets it off from the body,
 //! and can carry a label at its right end. The pane's last column, on
 //! every row, is its scrollbar's, so a pane whose last column is the
-//! divider scrolls along it. A message, while there is one, covers the right end of
-//! the last row. Callers draw into [`body`] and never offset by hand.
+//! divider scrolls along it. A message, while there is one, covers the
+//! right end of the last row. Callers draw into [`body`] and never
+//! offset by hand.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -56,6 +57,9 @@ const TITLE_FLOOR: usize = 12;
 
 /// Rows above a pane's body: the title row and the rule under it.
 const HEAD_ROWS: u16 = 2;
+
+/// The symbol of the rule under the title row.
+const RULE: &str = "\u{2500}";
 
 /// Where a pane's content goes: below the title row and its rule, one
 /// column in from the pane's left edge, left of the scrollbar column.
@@ -119,7 +123,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, chrome: Chrome, theme: &Th
     }
     if area.height > 1 {
         let style = Style::default().fg(rgb_to_color(theme.border));
-        let rule = "\u{2500}".repeat(usize::from(area.width));
+        let rule = RULE.repeat(usize::from(area.width));
         frame
             .buffer_mut()
             .set_string(area.x, area.y + 1, rule, style);
@@ -138,18 +142,19 @@ pub(crate) fn draw_rule_label(frame: &mut Frame<'_>, area: Rect, label: &str, th
     }
     let text = format!(" {label} ");
     let width = Line::from(text.as_str()).width() as u16;
-    let Some(start) = area.right().checked_sub(width + 2) else {
+    let Some(start) = area
+        .right()
+        .checked_sub(width + 2)
+        .filter(|&start| start >= area.x.saturating_add(2))
+    else {
         return;
     };
-    if start < area.x.saturating_add(2) {
-        return;
-    }
     let y = area.y + 1;
     let border = rgb_to_color(theme.border);
     let buffer = frame.buffer_mut();
     let bare_rule = (start - 2..area.right() - 1).all(|x| {
         let cell = &buffer[(x, y)];
-        cell.symbol() == "\u{2500}" && cell.fg == border
+        cell.symbol() == RULE && cell.fg == border
     });
     if bare_rule {
         let muted = Style::default().fg(rgb_to_color(theme.muted));
@@ -269,7 +274,7 @@ pub(crate) fn draw_junction(frame: &mut Frame<'_>, x: u16, area: Rect, theme: &T
     let buffer = frame.buffer_mut();
     buffer[(x, y)].set_symbol("\u{253c}").set_style(style);
     if x + 1 < area.right() {
-        buffer[(x + 1, y)].set_symbol("\u{2500}").set_style(style);
+        buffer[(x + 1, y)].set_symbol(RULE).set_style(style);
     }
 }
 
@@ -407,7 +412,7 @@ mod tests {
     #[test]
     fn a_rule_label_sits_at_the_right_end_of_the_rule_in_the_muted_colour() {
         let cells = rule_row(30, |_| {});
-        let rule = |n| "\u{2500}".repeat(n);
+        let rule = |n| RULE.repeat(n);
         assert_eq!(
             symbols(&cells),
             format!("{} auto refresh 2s {}", rule(11), rule(2))
@@ -418,7 +423,7 @@ mod tests {
 
     #[test]
     fn a_rule_label_drops_when_it_does_not_fit() {
-        assert_eq!(symbols(&rule_row(20, |_| {})), "\u{2500}".repeat(20));
+        assert_eq!(symbols(&rule_row(20, |_| {})), RULE.repeat(20));
     }
 
     #[test]

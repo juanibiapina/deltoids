@@ -10,6 +10,7 @@
 //! window survives cursor and focus changes; comments remain an overlay.
 
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use crossterm::event::KeyCode;
 use ratatui::layout::{Alignment, Rect};
@@ -47,14 +48,26 @@ use crate::pull_request::PullRequestInfo;
 
 pub(super) const SCROLL_STEP_SMALL: usize = 1;
 
-/// The identity every retained block shares: its render `width` and the
-/// selected `syntax_theme` (a `&'static` registry name). A change to
+/// The identity every retained block shares: its render `width` and a
+/// hash of the whole `theme`, palette and syntax theme name. A change to
 /// either invalidates the whole store, since each alters every block's
 /// rendered rows.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct CacheEpoch {
     pub(super) width: usize,
-    pub(super) syntax_theme: &'static str,
+    pub(super) theme: u64,
+}
+
+impl CacheEpoch {
+    /// The epoch of blocks rendered `width` columns wide with `theme`.
+    pub(super) fn new(width: usize, theme: &Theme) -> Self {
+        let mut hasher = DefaultHasher::new();
+        theme.hash(&mut hasher);
+        Self {
+            width,
+            theme: hasher.finish(),
+        }
+    }
 }
 
 /// What tops a snapshot's window above its files: the pull request it
@@ -947,10 +960,7 @@ impl DiffPane {
                 .clone()
                 .map(|range| spec.order[range].to_vec()),
             header: self.header.key(),
-            epoch: CacheEpoch {
-                width,
-                syntax_theme: deltoids::theme_name_key(&theme.syntax_theme_name),
-            },
+            epoch: CacheEpoch::new(width, theme),
             blocks: self.cache.revision,
             comments: comments.revision(),
             labels: labels.revision,
@@ -1053,10 +1063,7 @@ impl DiffPane {
         labels: &HunkLabels<'_>,
     ) {
         self.adopt_spec(spec, width, labels.hide_low);
-        let epoch = CacheEpoch {
-            width,
-            syntax_theme: deltoids::theme_name_key(&theme.syntax_theme_name),
-        };
+        let epoch = CacheEpoch::new(width, theme);
         let shown = if summary {
             BlockKind::Definitions
         } else {
@@ -1645,12 +1652,9 @@ mod tests {
     use crate::cli::browse::files::test_support::*;
 
     fn cache_epoch(width: usize) -> CacheEpoch {
-        CacheEpoch {
-            width,
-            // Match the theme the render path keys on (test_support `theme()`),
-            // so a render-produced epoch compares equal to this helper's.
-            syntax_theme: deltoids::theme_name_key(&theme().syntax_theme_name),
-        }
+        // Match the theme the render path keys on (test_support `theme()`),
+        // so a render-produced epoch compares equal to this helper's.
+        CacheEpoch::new(width, &theme())
     }
     use crate::cli::browse::files::{Focus, handle_key};
     use crate::cli::browse::scroll::SCROLL_STEP_LARGE;
@@ -1952,14 +1956,14 @@ mod tests {
     #[test]
     fn diff_cache_syntax_theme_change_clears_store() {
         let mut cache = DiffCache::default();
-        let mono = CacheEpoch {
-            width: 80,
-            syntax_theme: "Monokai Extended",
-        };
-        let tokyo = CacheEpoch {
-            syntax_theme: "TokyoNight",
-            ..mono
-        };
+        let mono = CacheEpoch::new(80, &theme());
+        let tokyo = CacheEpoch::new(
+            80,
+            &Theme {
+                syntax_theme_name: "TokyoNight".to_string(),
+                ..theme()
+            },
+        );
         cache.insert(mono, 0, vec![DiffRow::plain(Line::from("a"))]);
         assert!(cache.contains(mono, 0));
         // A live theme switch changes the epoch, so the store is dropped and

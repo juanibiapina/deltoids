@@ -86,6 +86,8 @@ mod snapshot;
 mod stage_panes;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod theme_tests;
 
 use crate::pull_request::PullRequestInfo;
 use diff_pane::{DiffPane, Header, HunkLabels, SCROLL_STEP_SMALL};
@@ -1827,6 +1829,7 @@ impl Section for FilesMode {
     }
 
     fn draw_list(&mut self, frame: &mut ratatui::Frame<'_>, list: ListArea, theme: &Theme) {
+        self.sidebar.set_theme(theme);
         self.sidebar_rect = list.body;
         self.sidebar_body = list.body;
         self.sidebar.reveal_selected(list.body.height as usize);
@@ -1879,6 +1882,7 @@ impl panel::Panel for FilesMode {
         focused: bool,
         theme: &Theme,
     ) {
+        self.sidebar.set_theme(theme);
         self.sidebar_rect = area;
         self.sidebar_body = pane::body(area);
         self.sidebar.reveal_selected(pane::body_height(area));
@@ -2122,11 +2126,8 @@ mod tests {
     }
 
     fn cache_epoch(width: usize) -> CacheEpoch {
-        CacheEpoch {
-            width,
-            // Match the theme the render path keys on (test_support `theme()`).
-            syntax_theme: deltoids::theme_name_key(&theme().syntax_theme_name),
-        }
+        // Match the theme the render path keys on (test_support `theme()`).
+        CacheEpoch::new(width, &theme())
     }
 
     /// A file whose diff has context, a removed line, and an added line at

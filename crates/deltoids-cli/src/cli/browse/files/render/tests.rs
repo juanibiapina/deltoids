@@ -3,13 +3,6 @@ use std::time::{Duration, Instant};
 
 use crate::cli::browse::files::test_support::{model_of, theme};
 
-fn epoch(width: usize, theme: &Theme) -> CacheEpoch {
-    CacheEpoch {
-        width,
-        syntax_theme: deltoids::theme_name_key(&theme.syntax_theme_name),
-    }
-}
-
 fn finish(cache: &mut DiffCache) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while cache.pending() {
@@ -27,7 +20,7 @@ fn retention_pressure_keeps_the_selected_file_and_stops_when_preparation_finishe
         ..DiffCache::default()
     };
     let theme = theme();
-    let epoch = epoch(80, &theme);
+    let epoch = CacheEpoch::new(80, &theme);
     cache.request(
         epoch,
         &model,
@@ -70,13 +63,10 @@ fn changing_render_settings_rejects_old_width_and_theme_results() {
     let model = model_of(&["a.txt", "b.txt", "c.txt"]);
     let mut cache = DiffCache::default();
     let initial_theme = theme();
-    let initial = epoch(80, &initial_theme);
+    let initial = CacheEpoch::new(80, &initial_theme);
     let mut changed_theme = initial_theme.clone();
     changed_theme.syntax_theme_name = "TokyoNight".into();
-    let changed = CacheEpoch {
-        width: 12,
-        syntax_theme: "TokyoNight",
-    };
+    let changed = CacheEpoch::new(12, &changed_theme);
     cache.request(
         initial,
         &model,
@@ -111,7 +101,7 @@ fn a_directory_viewport_can_render_its_last_file_before_the_directory_finishes()
     let model = model_of(&refs);
     let order: Vec<_> = (0..100).collect();
     let theme = theme();
-    let epoch = epoch(80, &theme);
+    let epoch = CacheEpoch::new(80, &theme);
     let mut cache = DiffCache::default();
     cache.request(
         epoch,

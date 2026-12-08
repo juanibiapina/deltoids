@@ -32,7 +32,7 @@ pub enum ColorMode {
 /// Theme colors used by deltoids rendering.
 ///
 /// All colors are stored as RGB tuples `(r, g, b)`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Theme {
     /// Background for added diff lines.
     pub diff_added_bg: (u8, u8, u8),
@@ -408,20 +408,6 @@ pub fn theme_by_name(name: Option<&str>) -> &'static SyntectTheme {
 /// All registry theme names, sorted. Backs the frontends' theme pickers.
 pub fn theme_names() -> &'static [&'static str] {
     &theme_registry().names
-}
-
-/// The registry's `&'static` spelling of `name`, or `""` when unknown.
-///
-/// Lets a `Copy` cache key (e.g. the TUI's `CacheEpoch`) carry the theme
-/// identity without owning a `String`: two epochs compare equal iff they
-/// name the same registry theme. Unknown names collapse to `""`, which is
-/// harmless because selection is always constrained to registry names.
-pub fn theme_name_key(name: &str) -> &'static str {
-    theme_names()
-        .iter()
-        .copied()
-        .find(|candidate| *candidate == name)
-        .unwrap_or("")
 }
 
 /// The bundled syntax set used for both highlighting and stable language

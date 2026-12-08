@@ -23,8 +23,7 @@ pub mod symlink;
 mod syntax;
 
 pub use config::{
-    ColorMode, SyntaxAssets, TOKYO_NIGHT_THEME_NAME, Theme, theme_by_name, theme_name_key,
-    theme_names,
+    ColorMode, SyntaxAssets, TOKYO_NIGHT_THEME_NAME, Theme, theme_by_name, theme_names,
 };
 pub use definitions::{
     Aspects, DefinitionChange, DefinitionDiff, DefinitionKind, Place, Status, TopLevelChange,

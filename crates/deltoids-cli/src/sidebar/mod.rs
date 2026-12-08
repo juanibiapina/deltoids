@@ -215,6 +215,14 @@ impl Sidebar {
         sidebar
     }
 
+    /// Draw the rows with `theme` from now on, also after a rebuild.
+    pub fn set_theme(&mut self, theme: &Theme) {
+        if self.theme != *theme {
+            self.theme = theme.clone();
+            self.render_all();
+        }
+    }
+
     /// Put `root` above the tree, a rule between them, and select it.
     pub fn set_root(&mut self, root: Root) {
         self.rows.splice(0..0, [Row::Root(root.clone()), Row::Rule]);

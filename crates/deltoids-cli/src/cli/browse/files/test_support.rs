@@ -269,12 +269,7 @@ pub(super) fn make_mouse_mods(
     row: u16,
     modifiers: crossterm::event::KeyModifiers,
 ) -> MouseEvent {
-    MouseEvent {
-        kind,
-        column: col,
-        row,
-        modifiers,
-    }
+    MouseEvent::new(kind, col, row, modifiers)
 }
 
 pub(super) use crate::test_git::TestRepo;

@@ -21,6 +21,12 @@ path = "src/lib.rs"
 # resolves a SINGLE crossterm and feature-unifies `use-dev-tty` onto it.
 # Otherwise our DSR queries (e.g. `get_cursor_position`) route through
 # ratatui's `use-dev-tty`-less 0.29 backend and busy-spin forever on macOS.
+#
+# `[patch.crates-io]` in the workspace `Cargo.toml` replaces that one
+# crossterm, ratatui's copy included, with the juanibiapina/crossterm fork
+# (crossterm master plus the OpenAI codex fork's patches). `event-stream`
+# brings its `TerminalEventStream`, the only reader of the terminal's
+# light/dark reports (DEC mode 2031) and color replies (OSC 10/11).
 [[bin]]
 name = "deltoids"
 path = "src/bin/deltoids.rs"
@@ -28,10 +34,11 @@ path = "src/bin/deltoids.rs"
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 crossbeam-channel = "0.5"
-crossterm = { version = "0.29", features = ["use-dev-tty"] }
+crossterm = { version = "0.29", features = ["use-dev-tty", "event-stream"] }
 deltoids = { path = "../deltoids", features = ["blob-resolve", "ratatui"] }
 deltoids-jev = { path = "../deltoids-jev" }
 deltoids-review = { path = "../deltoids-review" }
+futures-core = "0.3"
 gix = { version = "0.90", default-features = false, features = ["index", "sha1"] }
 globset = "0.4"
 jiff = "0.2.38"

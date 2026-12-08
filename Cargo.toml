@@ -20,6 +20,9 @@ too_many_arguments = "deny"
 too_many_lines = "deny"
 excessive_nesting = "deny"
 
+[patch.crates-io]
+crossterm = { git = "https://github.com/juanibiapina/crossterm", rev = "160bf380185d4c67d0ead3e01d3d519b9e55fdeb" }
+
 # The profile that 'cargo dist' will build with
 [profile.dist]
 inherits = "release"

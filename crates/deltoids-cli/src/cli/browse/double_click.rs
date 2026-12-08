@@ -74,12 +74,7 @@ mod tests {
     use super::*;
 
     fn event(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
-        MouseEvent {
-            kind,
-            column,
-            row,
-            modifiers: KeyModifiers::NONE,
-        }
+        MouseEvent::new(kind, column, row, KeyModifiers::NONE)
     }
 
     fn left(column: u16, row: u16) -> MouseEvent {

@@ -156,12 +156,7 @@ fn key(code: KeyCode) -> KeyEvent {
 }
 
 fn mouse(kind: MouseEventKind, col: u16, row: u16) -> MouseEvent {
-    MouseEvent {
-        kind,
-        column: col,
-        row,
-        modifiers: KeyModifiers::NONE,
-    }
+    MouseEvent::new(kind, col, row, KeyModifiers::NONE)
 }
 
 #[test]

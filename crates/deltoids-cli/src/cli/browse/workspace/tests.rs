@@ -108,12 +108,12 @@ fn press(workspace: &mut Workspace, keys: &[KeyCode]) {
 
 fn click(workspace: &mut Workspace, column: u16, row: u16) {
     workspace.handle_mouse(
-        MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
+        MouseEvent::new(
+            MouseEventKind::Down(MouseButton::Left),
             column,
             row,
-            modifiers: KeyModifiers::NONE,
-        },
+            KeyModifiers::NONE,
+        ),
         PANE_HEIGHT,
     );
 }
@@ -2063,12 +2063,7 @@ fn the_wheel_over_a_lane_view_scrolls_it_one_line() {
     let top = main_view_on_the_reviewed_lane(&mut workspace);
     let wheel = |workspace: &mut Workspace, kind| {
         workspace.handle_mouse(
-            MouseEvent {
-                kind,
-                column: RIGHT,
-                row: 5,
-                modifiers: KeyModifiers::NONE,
-            },
+            MouseEvent::new(kind, RIGHT, 5, KeyModifiers::NONE),
             PANE_HEIGHT,
         );
     };

@@ -30,6 +30,7 @@ pub(super) const KEY_SECTIONS: &[HelpSection] = &[
             ("?", "toggle this help"),
             ("t", "pick syntax theme"),
             ("< / >", "narrow / widen sidebar"),
+            ("R", "refresh panes without focus every 2s"),
             ("q", "quit"),
         ],
     },

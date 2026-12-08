@@ -29,6 +29,9 @@ impl ChangeState {
     }
 }
 
+/// The interval of the refresh timer that `R` turns on.
+pub(super) const KEY_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
+
 /// The timer of `[tui] refresh_interval`. Each due tick compares the state
 /// of the repository with the state of the last tick.
 pub(super) struct RefreshTimer {

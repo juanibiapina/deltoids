@@ -29,9 +29,10 @@
 //! Healthy watchers cause no periodic reloads; failures trigger explicit
 //! watcher recovery or read retries. Focus loss defers refreshes,
 //! recovery, and drawing while bounded watcher batches retain changes.
-//! The one exception is the refresh timer of `[tui] refresh_interval`: a
-//! tick that finds a change reloads the mode without focus. It draws one
-//! frame only when the reload changes the view or the refresh error line.
+//! The one exception is the refresh timer of `[tui] refresh_interval`, which
+//! the `R` key also turns on: a tick that finds a change reloads the mode
+//! without focus. It draws one frame only when the reload changes the
+//! view or the refresh error line.
 //! Idle timeouts draw only the single settled frame after fast rendering.
 
 use std::io;
@@ -453,8 +454,8 @@ struct Shell {
     /// Whether `Esc` quits once the mode has nothing left to back out of
     /// (`[tui] quit_on_esc` in `config.toml`).
     quit_on_esc: bool,
-    /// The timer of `[tui] refresh_interval`, or `None` when the option
-    /// is off.
+    /// The timer of `[tui] refresh_interval` or of the `R` key, or `None`
+    /// while neither turned it on.
     refresh_timer: Option<RefreshTimer>,
     /// Set when a tick of the refresh timer finds a change. It lets one
     /// reload through without focus. It also lets one frame through, but
@@ -832,6 +833,12 @@ impl Shell {
             // `t` opens the syntax-theme picker, seeded at the current theme.
             KeyCode::Char('t') => {
                 self.theme_picker = Some(ThemePicker::open(&self.syntax_theme));
+                AppCommand::Continue
+            }
+            // `R` turns the refresh timer on, and keeps one already running.
+            KeyCode::Char('R') => {
+                self.refresh_timer
+                    .get_or_insert_with(|| RefreshTimer::new(refresh::KEY_REFRESH_INTERVAL));
                 AppCommand::Continue
             }
             KeyCode::Char('>') => {

@@ -865,6 +865,41 @@ fn without_a_refresh_interval_no_tick_reads_or_reloads_the_repo() {
 }
 
 #[test]
+fn r_turns_the_refresh_timer_on_for_a_pane_without_focus() {
+    let (mut mode, files) = one_mode();
+    let mut shell = shell();
+    shell.take_draw_budget();
+    files.borrow_mut().repo_state = Some(1);
+    shell
+        .apply_events(
+            &mut mode,
+            vec![Event::Key(key(KeyCode::Char('R')))],
+            Viewport::default(),
+        )
+        .unwrap();
+    shell.focused = Some(false);
+    tick(&mut shell, &mut mode);
+    assert_eq!(files.borrow().scans.len(), 1);
+}
+
+#[test]
+fn r_keeps_a_configured_refresh_interval() {
+    let (mut mode, files) = one_mode();
+    let mut shell = timed_shell();
+    files.borrow_mut().repo_state = Some(1);
+    shell
+        .apply_events(
+            &mut mode,
+            vec![Event::Key(key(KeyCode::Char('R')))],
+            Viewport::default(),
+        )
+        .unwrap();
+    tick(&mut shell, &mut mode);
+    tick(&mut shell, &mut mode);
+    assert_eq!(files.borrow().scans.len(), 2);
+}
+
+#[test]
 fn the_refresh_timer_waits_for_the_build() {
     let (mut mode, files) = one_mode();
     let mut shell = timed_shell();

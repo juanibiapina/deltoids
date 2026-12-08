@@ -143,7 +143,7 @@ work against the current selection.
 
 Custom keys cannot override these built-in keys:
 
-- `q`, `?`, `t`, `<`, `>`, `\`, and `f`, everywhere.
+- `q`, `?`, `t`, `R`, `<`, `>`, `\`, and `f`, everywhere.
 - `h`, `l`, `r`, `i`, and `Enter` in the diff.
 - `Space`, `a`, and `d` in the file list of the working tree.
 
@@ -167,7 +167,8 @@ The value is in seconds, an integer or a float, such as `2` or `0.5`. A
 value below `0.25` counts as `0.25`, because the TUI wakes every 250 ms.
 Without the key there is no timer. An invalid value, such as `0`, a
 negative number, or a string, also turns the timer off. The rest of
-`[tui]` still applies.
+`[tui]` still applies. Press `R` in the TUI to turn the timer on for the
+running TUI only, every 2 seconds.
 
 Each tick compares the refs with the last tick. It also takes the
 changes that the file watcher saw. It checks the working tree only when

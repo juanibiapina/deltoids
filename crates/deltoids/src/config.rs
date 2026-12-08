@@ -536,7 +536,7 @@ struct ConfigFile {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 struct ThemeConfig {
     /// `"light"`, `"dark"`, or `"auto"` (default).
     mode: Option<String>,

@@ -5,8 +5,10 @@
 //! when the terminal reports it as reset, so it never takes the mode from
 //! another program. On a change report or on focus regain it reads the
 //! terminal's default colors (OSC 10/11) and decides the mode from them.
-//! Every query batch ends with a 2031 status request, whose reply marks
-//! the end of the batch's color replies.
+//! Every query batch ends with a 2031 status request and a DA1 request.
+//! The status reply marks the end of the batch's color replies. The DA1
+//! reply, which practically every terminal sends, ends the input reader's
+//! hold on Escape.
 
 use std::io::{self, Write};
 use std::time::Duration;
@@ -16,6 +18,7 @@ use crossterm::style::Color;
 use deltoids::ColorMode;
 
 const STATUS: &[u8] = b"\x1b[?2031$p";
+const DA1: &[u8] = b"\x1b[c";
 const ENABLE: &[u8] = b"\x1b[?2031h";
 const DISABLE: &[u8] = b"\x1b[?2031l";
 const COLOR_QUERY: &[u8] = b"\x1b]10;?\x1b\\\x1b]11;?\x1b\\";
@@ -89,9 +92,9 @@ impl SchemeFollower {
     /// reader is at a boundary. Called before each poll of `stream`.
     pub(super) fn query(&mut self, stream: &TerminalEventStream) {
         let (parts, next): (&[&[u8]], _) = match self.phase {
-            Phase::Probe => (&[STATUS], Phase::AwaitReset),
-            Phase::Enable => (&[ENABLE, COLOR_QUERY, STATUS], Phase::Listening),
-            Phase::Refresh => (&[COLOR_QUERY, STATUS], Phase::Listening),
+            Phase::Probe => (&[STATUS, DA1], Phase::AwaitReset),
+            Phase::Enable => (&[ENABLE, COLOR_QUERY, STATUS, DA1], Phase::Listening),
+            Phase::Refresh => (&[COLOR_QUERY, STATUS, DA1], Phase::Listening),
             Phase::Off | Phase::AwaitReset | Phase::Listening => return,
         };
         // A false answer is retried at the next poll.

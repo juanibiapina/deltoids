@@ -26,7 +26,8 @@ const LIGHT_ADDED_BG: &str = "48;2;208;255;208";
 const LIGHT_SYNTAX_FG: &str = "38;2;167;29;93";
 /// Titles of the help popup, the theme picker, and the discard dialog.
 /// None of them may open: a color report read as keys would open them.
-const POPUP_TITLES: [&str; 3] = ["Help─", "Syntax theme", "Discard changes"];
+const POPUP_TITLES: [&str; 3] = ["─Help", "Syntax theme", "Discard changes"];
+const HELP_TITLE: &str = "─Help";
 const WAIT: Duration = Duration::from_secs(10);
 const ROWS: u16 = 40;
 const COLS: u16 = 120;
@@ -45,10 +46,40 @@ fn deltoids_binary() -> PathBuf {
         .join("deltoids")
 }
 
+/// Which queries the harness answers, as different terminals do.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+enum Profile {
+    /// Answers nothing.
+    Silent,
+    /// Answers DA1 only.
+    Da1Only,
+    /// Answers OSC 10/11 and DA1, not DECRQM.
+    ColorsNoDecrqm,
+    /// Answers DECRQM for 2031 with status 0 (mode not recognized).
+    NoMode2031,
+    /// Supports 2031, as Herdr and Ghostty do.
+    #[default]
+    Mode2031,
+}
+
+impl Profile {
+    fn answers(self, query: Query) -> bool {
+        match self {
+            Profile::Silent => false,
+            Profile::Da1Only => matches!(query, Query::DeviceAttributes),
+            Profile::ColorsNoDecrqm => !matches!(query, Query::ReportingStatus),
+            Profile::NoMode2031 | Profile::Mode2031 => true,
+        }
+    }
+}
+
 /// What the harness has seen of the TUI's output, and the colors it
 /// answers with.
 #[derive(Default)]
 struct Screen {
+    profile: Profile,
+    /// Write each reply's ESC alone, then the rest 30 ms later.
+    split_replies: bool,
     output: Vec<u8>,
     scanned: usize,
     light: bool,
@@ -120,7 +151,7 @@ fn scan_terminator(rest: &[u8], query: Query, prefix_len: usize) -> Scan {
 
 impl Screen {
     /// Answer every complete query written since the last call.
-    fn answer_queries(&mut self) -> Vec<u8> {
+    fn answer_queries(&mut self) -> Vec<Vec<u8>> {
         let mut replies = Vec::new();
         while let Some(esc) = self.output[self.scanned..].iter().position(|&b| b == 0x1b) {
             let start = self.scanned + esc;
@@ -132,12 +163,22 @@ impl Screen {
                 Scan::Skip(len) => self.scanned = start + len,
                 Scan::Found(query, len) => {
                     self.scanned = start + len;
-                    replies.extend(self.reply(query));
+                    replies.push(self.answer(query));
                 }
             }
         }
         self.scanned = self.output.len();
         replies
+    }
+
+    fn answer(&mut self, query: Query) -> Vec<u8> {
+        if !self.profile.answers(query) {
+            return Vec::new();
+        }
+        if self.profile == Profile::NoMode2031 && matches!(query, Query::ReportingStatus) {
+            return b"\x1b[?2031;0$y".to_vec();
+        }
+        self.reply(query)
     }
 
     fn reply(&mut self, query: Query) -> Vec<u8> {
@@ -271,19 +312,38 @@ fn pump(mut reader: File, screen: Arc<Mutex<Screen>>, master: Arc<Mutex<File>>) 
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => return,
         };
-        let replies = {
+        let (replies, split) = {
             let mut screen = screen.lock().unwrap();
             screen.output.extend_from_slice(&buf[..read]);
-            screen.answer_queries()
+            (screen.answer_queries(), screen.split_replies)
         };
-        if !replies.is_empty() {
-            let _ = master.lock().unwrap().write_all(&replies);
+        for reply in replies {
+            write_reply(&master, &reply, split);
         }
+    }
+}
+
+/// Write one reply. A split reply arrives as its ESC, then the rest 30 ms
+/// later, longer than any keyboard wait for a lone Escape.
+fn write_reply(master: &Mutex<File>, reply: &[u8], split: bool) {
+    if reply.is_empty() {
+        return;
+    }
+    if split {
+        let _ = master.lock().unwrap().write_all(&reply[..1]);
+        thread::sleep(Duration::from_millis(30));
+        let _ = master.lock().unwrap().write_all(&reply[1..]);
+    } else {
+        let _ = master.lock().unwrap().write_all(reply);
     }
 }
 
 impl Terminal {
     fn start(config: &str) -> Self {
+        Self::start_as(config, Profile::Mode2031)
+    }
+
+    fn start_as(config: &str, profile: Profile) -> Self {
         let repo = fixture_repo();
         let home = config_home(config);
         let (master, slave) = open_pty();
@@ -292,7 +352,10 @@ impl Terminal {
         let master = File::from(master);
         let reader = master.try_clone().unwrap();
         let master = Arc::new(Mutex::new(master));
-        let screen = Arc::new(Mutex::new(Screen::default()));
+        let screen = Arc::new(Mutex::new(Screen {
+            profile,
+            ..Screen::default()
+        }));
         let (pump_screen, pump_master) = (Arc::clone(&screen), Arc::clone(&master));
         thread::spawn(move || pump(reader, pump_screen, pump_master));
         Self {
@@ -372,6 +435,49 @@ impl Terminal {
         panic!(
             "{what}: no {needle:?} within {WAIT:?}. Backgrounds of the frame redrawn after a resize: {:?}",
             backgrounds(&self.output_from(redraw))
+        );
+    }
+
+    /// Wait until the TUI has written nothing for `quiet`.
+    fn wait_quiet(&self, quiet: Duration) {
+        let mut len = self.output_len();
+        let mut since = Instant::now();
+        while since.elapsed() < quiet {
+            thread::sleep(Duration::from_millis(1));
+            let now = self.output_len();
+            if now != len {
+                len = now;
+                since = Instant::now();
+            }
+        }
+    }
+
+    /// Send `bytes` and return the time until the TUI writes output.
+    fn time_redraw(&self, bytes: &[u8]) -> Duration {
+        let before = self.output_len();
+        let start = Instant::now();
+        self.send(bytes);
+        while self.output_len() == before {
+            assert!(start.elapsed() < WAIT, "no redraw after {bytes:?}");
+            thread::sleep(Duration::from_millis(1));
+        }
+        start.elapsed()
+    }
+
+    /// Open the help popup and return the offset after its title.
+    fn open_help(&self) -> usize {
+        self.wait_quiet(Duration::from_millis(100));
+        let from = self.output_len();
+        self.send(b"?");
+        let at = self.expect(from, HELP_TITLE, "help popup");
+        self.wait_quiet(Duration::from_millis(100));
+        at
+    }
+
+    fn assert_running(&mut self) {
+        assert!(
+            self.child.try_wait().unwrap().is_none(),
+            "deltoids exited: a key or reply was read as Escape"
         );
     }
 
@@ -482,5 +588,97 @@ fn subprocess_command_hands_off_color_reports() {
 
     let to_light = terminal.switch(true);
     terminal.expect(to_light, LIGHT_ADDED_BG, "light palette after the child");
+    terminal.quit();
+}
+
+/// Escape and `?` both close the help popup. Time how long each takes
+/// to redraw, five rounds each.
+fn time_help_closes(terminal: &Terminal) -> (Vec<Duration>, Vec<Duration>) {
+    let (mut escapes, mut questions) = (Vec::new(), Vec::new());
+    for _ in 0..5 {
+        terminal.open_help();
+        escapes.push(terminal.time_redraw(b"\x1b"));
+        terminal.open_help();
+        questions.push(terminal.time_redraw(b"?"));
+    }
+    (escapes, questions)
+}
+
+/// Escape closes the help popup as fast as `?` does, and no Escape waits
+/// for a color reply the terminal never sends.
+fn escape_is_immediate(profile: Profile) {
+    let mut terminal = Terminal::start_as("", profile);
+    terminal.expect(0, DARK_ADDED_BG, "first frame");
+    // The sidebar redraws on its own shortly after the first frame.
+    terminal.wait_quiet(Duration::from_millis(500));
+    let (escapes, questions) = time_help_closes(&terminal);
+    let slowest = *escapes.iter().max().unwrap();
+    let gap = escapes
+        .iter()
+        .min()
+        .unwrap()
+        .saturating_sub(*questions.iter().min().unwrap());
+    eprintln!("{profile:?}: Escape {escapes:?}, `?` {questions:?}, gap {gap:?}");
+    terminal.assert_running();
+    if matches!(profile, Profile::Silent | Profile::Da1Only) {
+        assert!(
+            !terminal.output_from(0).contains("\x1b[?2031$p"),
+            "{profile:?}: probed 2031 on a terminal that did not answer the color query"
+        );
+    }
+    assert!(
+        slowest < Duration::from_millis(250),
+        "{profile:?}: slowest Escape took {slowest:?}"
+    );
+    assert!(
+        gap < Duration::from_millis(10),
+        "{profile:?}: Escape is {gap:?} slower than `?`"
+    );
+    terminal.quit();
+}
+
+#[test]
+fn escape_is_immediate_on_silent() {
+    escape_is_immediate(Profile::Silent);
+}
+
+#[test]
+fn escape_is_immediate_on_da1_only() {
+    escape_is_immediate(Profile::Da1Only);
+}
+
+#[test]
+fn escape_is_immediate_on_colors_no_decrqm() {
+    escape_is_immediate(Profile::ColorsNoDecrqm);
+}
+
+#[test]
+fn escape_is_immediate_on_no_mode_2031() {
+    escape_is_immediate(Profile::NoMode2031);
+}
+
+#[test]
+fn escape_is_immediate_on_mode_2031() {
+    escape_is_immediate(Profile::Mode2031);
+}
+
+/// A reply split right after its ESC stays a reply. Escape quits the TUI,
+/// so a reply ESC read as a key ends it.
+#[test]
+fn split_color_replies_stay_replies() {
+    let mut terminal = Terminal::start("");
+    terminal.expect(0, DARK_ADDED_BG, "first dark frame");
+    let enabled = terminal.expect(0, "\x1b[?2031h", "2031 enabled");
+    // colorsaurus rejects split replies at startup; split only the TUI's.
+    terminal.wait_quiet(Duration::from_millis(300));
+    terminal.screen.lock().unwrap().split_replies = true;
+
+    let to_light = terminal.switch(true);
+    terminal.expect(to_light, LIGHT_ADDED_BG, "light palette after the switch");
+    let to_dark = terminal.switch(false);
+    terminal.expect(to_dark, DARK_ADDED_BG, "dark palette after switching back");
+
+    terminal.assert_no_popup(enabled);
+    terminal.assert_running();
     terminal.quit();
 }

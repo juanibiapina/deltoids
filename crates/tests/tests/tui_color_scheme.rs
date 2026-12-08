@@ -26,7 +26,7 @@ const LIGHT_ADDED_BG: &str = "48;2;208;255;208";
 const LIGHT_SYNTAX_FG: &str = "38;2;167;29;93";
 /// Titles of the help popup, the theme picker, and the discard dialog.
 /// None of them may open: a color report read as keys would open them.
-const POPUP_TITLES: [&str; 3] = ["─Help", "Syntax theme", "Discard changes"];
+const POPUP_TITLES: [&str; 3] = [HELP_TITLE, "Syntax theme", "Discard changes"];
 const HELP_TITLE: &str = "─Help";
 const WAIT: Duration = Duration::from_secs(10);
 const ROWS: u16 = 40;
@@ -47,7 +47,7 @@ fn deltoids_binary() -> PathBuf {
 }
 
 /// Which queries the harness answers, as different terminals do.
-#[derive(Clone, Copy, Default, PartialEq, Debug)]
+#[derive(Clone, Copy, Default, Debug)]
 enum Profile {
     /// Answers nothing.
     Silent,
@@ -163,22 +163,12 @@ impl Screen {
                 Scan::Skip(len) => self.scanned = start + len,
                 Scan::Found(query, len) => {
                     self.scanned = start + len;
-                    replies.push(self.answer(query));
+                    replies.extend(self.profile.answers(query).then(|| self.reply(query)));
                 }
             }
         }
         self.scanned = self.output.len();
         replies
-    }
-
-    fn answer(&mut self, query: Query) -> Vec<u8> {
-        if !self.profile.answers(query) {
-            return Vec::new();
-        }
-        if self.profile == Profile::NoMode2031 && matches!(query, Query::ReportingStatus) {
-            return b"\x1b[?2031;0$y".to_vec();
-        }
-        self.reply(query)
     }
 
     fn reply(&mut self, query: Query) -> Vec<u8> {
@@ -198,7 +188,11 @@ impl Screen {
             }
             Query::DeviceAttributes => b"\x1b[?62;22c".to_vec(),
             Query::ReportingStatus => {
-                let status = if self.reporting { 1 } else { 2 };
+                let status = match (self.profile, self.reporting) {
+                    (Profile::NoMode2031, _) => 0,
+                    (_, true) => 1,
+                    (_, false) => 2,
+                };
                 format!("\x1b[?2031;{status}$y").into_bytes()
             }
             Query::EnableReporting => {
@@ -324,7 +318,7 @@ fn pump(mut reader: File, screen: Arc<Mutex<Screen>>, master: Arc<Mutex<File>>) 
 }
 
 /// Write one reply. A split reply arrives as its ESC, then the rest 30 ms
-/// later, longer than any keyboard wait for a lone Escape.
+/// later, so the reader sees a lone ESC at the end of a read.
 fn write_reply(master: &Mutex<File>, reply: &[u8], split: bool) {
     if reply.is_empty() {
         return;
@@ -464,14 +458,12 @@ impl Terminal {
         start.elapsed()
     }
 
-    /// Open the help popup and return the offset after its title.
-    fn open_help(&self) -> usize {
+    fn open_help(&self) {
         self.wait_quiet(Duration::from_millis(100));
         let from = self.output_len();
         self.send(b"?");
-        let at = self.expect(from, HELP_TITLE, "help popup");
+        self.expect(from, HELP_TITLE, "help popup");
         self.wait_quiet(Duration::from_millis(100));
-        at
     }
 
     fn assert_running(&mut self) {

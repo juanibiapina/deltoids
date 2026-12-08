@@ -21,7 +21,7 @@ too_many_lines = "deny"
 excessive_nesting = "deny"
 
 [patch.crates-io]
-crossterm = { git = "https://github.com/juanibiapina/crossterm", rev = "a9a6395d35facc92a3bded1f3ee7070652066a29" }
+crossterm = { git = "https://github.com/juanibiapina/crossterm", rev = "13ccb4ab78906edd589e49d37fc949b2acdf0ade" }
 
 # The profile that 'cargo dist' will build with
 [profile.dist]

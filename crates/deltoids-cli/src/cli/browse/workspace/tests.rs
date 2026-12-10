@@ -2125,6 +2125,24 @@ fn an_open_base_list_follows_the_target_when_it_moves() {
     assert!(left_text(&mut workspace).contains("shout greeting"));
 }
 
+#[cfg(unix)]
+#[test]
+fn an_open_base_list_takes_the_name_of_a_new_target() {
+    let dir = fixture();
+    let repo = TestRepo::open(dir.path());
+    repo.git(&["checkout", "-q", "-f", "feature"]);
+    let mut workspace = workspace(dir.path());
+    select_row(&mut workspace, "(common base, main)");
+    press(&mut workspace, &[KeyCode::Enter]);
+    assert!(title(&mut workspace).starts_with(" Commits (main)"));
+
+    let first = repo.rev("main~1");
+    repo.git(&["update-ref", "refs/remotes/origin/main", &first]);
+    reload(&mut workspace);
+
+    assert!(title(&mut workspace).starts_with(" Commits (origin/main)"));
+}
+
 #[test]
 fn reviewed_marks_outlive_the_commit_review_they_were_made_in() {
     let dir = clean_fixture();

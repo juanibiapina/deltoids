@@ -77,7 +77,6 @@ struct CommitList {
     /// The row the list opened from.
     key: Key,
     branch: Branch,
-    label: String,
     commits: Result<Vec<git::Commit>, String>,
     /// Whether the last load returned fewer commits than it asked for.
     exhausted: bool,
@@ -85,13 +84,12 @@ struct CommitList {
 }
 
 impl CommitList {
-    fn load(vcs: &Vcs, key: Key, branch: Branch, label: String) -> Self {
+    fn load(vcs: &Vcs, key: Key, branch: Branch) -> Self {
         let commits = vcs.commits(&branch, PAGE);
         Self {
             key,
             exhausted: commits.as_ref().map_or(true, |c| c.len() < PAGE),
             branch,
-            label,
             commits,
             cursor: Cursor::default(),
         }
@@ -318,8 +316,7 @@ impl History {
             return;
         };
         if self.commits.as_ref().is_none_or(|list| list.key != key) {
-            let label = format!("Commits ({})", branch.name);
-            self.commits = Some(CommitList::load(&self.vcs, key, branch, label));
+            self.commits = Some(CommitList::load(&self.vcs, key, branch));
         }
         self.screen = Screen::Commits;
     }
@@ -643,7 +640,7 @@ impl Section for History {
 impl Panel for History {
     fn label(&self) -> String {
         match (self.screen, &self.commits) {
-            (Screen::Commits, Some(list)) => list.label.clone(),
+            (Screen::Commits, Some(list)) => format!("Commits ({})", list.branch.name),
             _ => "Branches".to_string(),
         }
     }

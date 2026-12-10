@@ -1363,6 +1363,17 @@ fn detection_syntax_set() -> &'static SyntaxSet {
     DETECTION_SYNTAX_SET.get_or_init(crate::config::bundled_syntax_set)
 }
 
+/// The syntect syntax a code fence's language word names, such as `Rust`
+/// for `rust` or `rs`.
+pub(crate) fn highlight_name_for_token(token: &str) -> Option<String> {
+    if token.is_empty() {
+        return None;
+    }
+    detection_syntax_set()
+        .find_syntax_by_token(token)
+        .map(|syntax| syntax.name.clone())
+}
+
 fn detect_syntax(path: &str, source: &str) -> Option<&'static SyntaxReference> {
     let syntax_set = detection_syntax_set();
     if is_header(path) {

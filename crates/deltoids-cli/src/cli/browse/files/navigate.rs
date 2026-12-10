@@ -873,8 +873,8 @@ fn go(state: &mut FilesMode, entry: Entry) {
                 .model
                 .reshape(landing.index, landing.column, |diff| diff.reveal(line))
             {
-                state.staged.cache.refresh(landing.index);
-                state.unstaged.cache.refresh(landing.index);
+                state.staged.refresh_hunks(landing.index);
+                state.unstaged.refresh_hunks(landing.index);
             }
             jump(state, landing, anchor(&found.path, landing.side, line));
             state.status = Some(format!(

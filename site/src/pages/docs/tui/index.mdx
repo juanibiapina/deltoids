@@ -49,6 +49,7 @@ of them.
 | `PgDn` / `PgUp` | Page in the current pane |
 | `g` / `G`, `Home` / `End` | Go to the top or bottom of the current pane |
 | `o` | Switch a file's diff and its definitions, or a summary and its diffs |
+| `m` | Switch a Markdown file's rendered change and its diff |
 | `q` | Quit |
 
 Select a directory to see a summary of its files: each file's status,
@@ -68,6 +69,17 @@ the restricted and the private ones, each under a heading. Press `o` on a
 directory or commit to see every file's diff. Click a row to select
 it. Double-click it, or press `Enter` on it in the main view, to open
 the diff there; an unchanged definition opens as `z` would show it.
+
+A Markdown file shows its change rendered: headings,
+lists, tables, quotes, highlighted code, and Mermaid diagrams drawn in
+box characters. A changed block shows once, its changed lines in red
+and green with the changed words emphasized, among the unchanged blocks
+the diff's context shows, under the headings it sits in. A changed
+diagram shows its old drawing above its new one. `z` and `x` grow and
+fold the context to the section and the whole file, as they do in the
+diff. A comment belongs to a block and shows under it. Press `m` to
+switch to the diff; the choice stays as you move between Markdown
+files. Press `Enter` on a block to open the diff there.
 
 The diff refreshes when files change on disk. The diff keeps its scroll
 position when a refresh only changes other files.

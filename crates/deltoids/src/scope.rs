@@ -14,6 +14,7 @@ use std::sync::{Arc, OnceLock};
 use crate::Language;
 use crate::definitions::DefinitionDiff;
 use crate::engine::{DiffOp, Snapshot};
+use crate::markdown::MarkdownDiff;
 use crate::syntax::ParsedFile;
 use expansion::Expansion;
 use serde::{Deserialize, Serialize};
@@ -132,6 +133,9 @@ pub struct Diff {
     /// [`Diff::definitions`], computed on first use. Expanding or
     /// shrinking hunks keeps it: it does not depend on hunk context.
     definitions: OnceLock<Option<Arc<DefinitionDiff>>>,
+    /// [`Diff::markdown`], computed on first use. It follows the hunks, so
+    /// a rebuilt diff computes its own.
+    markdown: OnceLock<Option<Arc<MarkdownDiff>>>,
 }
 
 impl Diff {
@@ -158,6 +162,7 @@ impl Diff {
             updated: Arc::from(updated),
             widened: Vec::new(),
             definitions: OnceLock::new(),
+            markdown: OnceLock::new(),
         }
     }
 
@@ -191,6 +196,7 @@ impl Diff {
             updated: Arc::from(text),
             widened: Vec::new(),
             definitions: OnceLock::new(),
+            markdown: OnceLock::new(),
         }
     }
 
@@ -350,6 +356,7 @@ impl Diff {
             updated: Arc::clone(&self.updated),
             widened,
             definitions: self.definitions.clone(),
+            markdown: OnceLock::new(),
         }
     }
 
@@ -383,6 +390,23 @@ impl Diff {
                 let language = self.language?;
                 DefinitionDiff::of(language, &self.original, &self.updated, self.snapshot.ops())
                     .map(Arc::new)
+            })
+            .as_deref()
+    }
+
+    /// The change as Markdown blocks (see [`MarkdownDiff`]). Computed on
+    /// first call and kept; `None` when the file is not Markdown.
+    pub fn markdown(&self) -> Option<&MarkdownDiff> {
+        self.markdown
+            .get_or_init(|| {
+                (self.language == Some(Language::Markdown)).then(|| {
+                    Arc::new(MarkdownDiff::of(
+                        &self.original,
+                        &self.updated,
+                        self.snapshot.ops(),
+                        &self.hunks,
+                    ))
+                })
             })
             .as_deref()
     }

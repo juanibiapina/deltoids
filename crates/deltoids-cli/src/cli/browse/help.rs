@@ -59,6 +59,7 @@ pub(super) const KEY_SECTIONS: &[HelpSection] = &[
         rows: &[
             ("s", "switch staged / unstaged diff"),
             ("o", "switch diff / definitions, or summary / diffs"),
+            ("m", "switch rendered Markdown / diff"),
             ("f", "hide / show low-value files and hunks"),
             ("v", "mark / unmark as reviewed"),
             ("V", "hide / show reviewed files"),
@@ -548,7 +549,7 @@ mod tests {
 
     #[test]
     fn a_wide_short_terminal_flows_sections_into_columns() {
-        let screen = screen(220, 44, &commands());
+        let screen = screen(220, 45, &commands());
         for section in help_sections(&commands()) {
             assert!(
                 title_column(&screen, &section.title).is_some(),

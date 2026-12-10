@@ -10,6 +10,7 @@ mod hunk_header;
 mod intraline;
 mod language;
 mod line_map;
+mod markdown;
 pub mod parse;
 pub mod render;
 #[cfg(feature = "html")]
@@ -34,6 +35,7 @@ pub use definitions::{
 pub use intraline::{EmphKind, EmphSection, LineEmphasis, compute_subhunk_emphasis};
 pub use language::Language;
 pub use line_map::LineMap;
+pub use markdown::{BlockChange, BlockContent, MarkdownBlock, MarkdownDiff, MarkdownItem};
 pub use scope::{Diff, DiffLine, Hunk, HunkRun, LineKind, ScopeNode};
 pub use symbols::Symbols;
 pub use symlink::SymlinkView;

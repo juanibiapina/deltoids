@@ -17,6 +17,7 @@ use deltoids::parse::FileDiff;
 
 use super::definitions_view::{self, Detail};
 use super::diff_pane::{CacheEpoch, render_file_block};
+use super::markdown_view;
 use super::model::{Column, FileBody, Model};
 use crate::cli::browse::comments::Numbering;
 use crate::cli::browse::diff_cursor::DiffRow;
@@ -42,6 +43,8 @@ pub(super) enum BlockKind {
     /// Its definitions: the changed ones among the unchanged ones around
     /// them.
     Outline,
+    /// Its change as rendered Markdown.
+    Markdown,
 }
 
 struct Job {
@@ -179,6 +182,13 @@ fn run_worker(
                 &keep_going,
                 &mut publish,
             ),
+            BlockKind::Markdown => Some(markdown_view::render_block(
+                &job.file,
+                &job.body,
+                job.numbering,
+                job.epoch.width,
+                &job.theme,
+            )),
             BlockKind::Definitions | BlockKind::Outline => Some(definitions_view::render_block(
                 &job.file,
                 &job.body,

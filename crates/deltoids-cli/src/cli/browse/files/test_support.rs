@@ -151,6 +151,7 @@ pub(super) fn make_state(files: &[ResolvedFile]) -> FilesMode {
         pull_request: None,
         whole: false,
         file_definitions: false,
+        file_markdown: true,
         summary_diffs: false,
         nav: super::navigate::Navigation::new(None, None),
         diff_clicks: crate::cli::browse::double_click::DoubleClick::default(),

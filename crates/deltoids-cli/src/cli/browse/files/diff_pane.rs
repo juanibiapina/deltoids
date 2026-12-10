@@ -603,6 +603,35 @@ pub(super) fn definitions_heading(
     named_heading(&label, title, budget, theme)
 }
 
+/// `rows` with the saved comments drawn under the rows they belong to;
+/// a comment whose line no longer reads as it did shows as outdated.
+fn commented(
+    rows: &[DiffRow],
+    model: &Model,
+    comments: &CommentStore,
+    width: usize,
+    theme: &Theme,
+) -> Vec<DiffRow> {
+    with_comments(rows, comments, width, theme, |anchor, comment| {
+        model
+            .line(anchor)
+            .is_some_and(|(content, _)| content != comment.code)
+    })
+}
+
+/// The pane's title over file `index`'s rendered Markdown:
+/// `─README.md · rendered ─`, shaped like [`file_heading`].
+pub(super) fn markdown_heading(
+    model: &Model,
+    index: usize,
+    title: PaneTitle,
+    budget: usize,
+    theme: &Theme,
+) -> Line<'static> {
+    let label = format!("{} \u{b7} rendered", file_label(model, index));
+    named_heading(&label, title, budget, theme)
+}
+
 /// The pane's title over a directory's overview: `─src/cli/ ─`, shaped
 /// like [`file_heading`].
 pub(super) fn directory_heading(
@@ -713,6 +742,8 @@ enum WindowView {
     Summary(String),
     /// One file's changed definitions.
     Definitions,
+    /// One file's change as rendered Markdown.
+    Markdown,
 }
 
 /// `revision` changes whenever `lookup` may answer differently. With
@@ -767,6 +798,8 @@ pub(super) struct DiffPane {
     /// Retained outline blocks: each file's definitions, the changed ones
     /// among the unchanged ones around them, for the definitions view.
     pub(super) outline: DiffCache,
+    /// Retained rendered Markdown blocks, for the Markdown view.
+    pub(super) markdown: DiffCache,
     /// Set by a reload: the next render scrolls the restored cursor back
     /// into view. Ordinary scrolling deliberately leaves the cursor
     /// behind, so this is only armed when the window was rebuilt under
@@ -813,6 +846,7 @@ impl DiffPane {
             file_starts: Vec::new(),
             definitions: DiffCache::of(BlockKind::Definitions),
             outline: DiffCache::of(BlockKind::Outline),
+            markdown: DiffCache::of(BlockKind::Markdown),
             reveal_cursor: false,
             reload_top: None,
             landing: true,
@@ -1046,49 +1080,37 @@ impl DiffPane {
         self.window_key = Some(key);
     }
 
-    /// Assemble what `selection`'s change did to its definitions in place
-    /// of diffs: a summary (totals, then each file's header and block,
-    /// under the commit header for a whole commit), or for one file, its
-    /// block alone. Blocks come from the definitions cache, drawn in the
-    /// background.
+    /// Assemble a view of `selection` in place of diffs, from the `shown`
+    /// cache, drawn in the background: for [`BlockKind::Definitions`], a
+    /// summary (totals, then each file's header and block, under the commit
+    /// header for a whole commit); for [`BlockKind::Outline`] or
+    /// [`BlockKind::Markdown`], one file's block alone.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn assemble_definitions(
+    pub(super) fn assemble_view(
         &mut self,
         spec: &PaneSpec<'_>,
         model: &Model,
         selection: &overview::Selection<'_>,
-        summary: bool,
+        shown: BlockKind,
         width: usize,
         theme: &Theme,
         labels: &HunkLabels<'_>,
     ) {
         self.adopt_spec(spec, width, labels.hide_low);
         let epoch = CacheEpoch::new(width, theme);
-        let shown = if summary {
-            BlockKind::Definitions
-        } else {
-            BlockKind::Outline
-        };
+        let summary = shown == BlockKind::Definitions;
         self.idle_except(shown, epoch, model, spec.order, theme);
-        let wanted = if summary {
-            &mut self.definitions
-        } else {
-            &mut self.outline
-        };
-        wanted.request(
+        let column = self.column;
+        self.cache_mut(shown).request(
             epoch,
             model,
-            self.column,
+            column,
             spec.order,
             spec.range.clone(),
             None,
             theme,
         );
-        let cache = if summary {
-            &self.definitions
-        } else {
-            &self.outline
-        };
+        let cache = self.cache_of(shown);
         let key = WindowKey {
             files: Some(selection.files.to_vec()),
             header: self.header.key(),
@@ -1097,10 +1119,10 @@ impl DiffPane {
             comments: selection.comments.revision(),
             labels: labels.revision,
             hide_low: labels.hide_low,
-            view: if summary {
-                WindowView::Summary(selection.directory.to_string())
-            } else {
-                WindowView::Definitions
+            view: match shown {
+                BlockKind::Definitions => WindowView::Summary(selection.directory.to_string()),
+                BlockKind::Markdown => WindowView::Markdown,
+                BlockKind::Diff | BlockKind::Outline => WindowView::Definitions,
             },
         };
         if self.window_key.as_ref() == Some(&key) {
@@ -1116,16 +1138,36 @@ impl DiffPane {
             rows.extend(overview::rows(model, selection, &blocks, width, theme));
             rows
         } else {
-            blocks
-                .first()
-                .copied()
-                .flatten()
-                .map_or_else(|| vec![overview::placeholder(theme)], <[DiffRow]>::to_vec)
+            match blocks.first().copied().flatten() {
+                Some(rows) if shown == BlockKind::Markdown => {
+                    commented(rows, model, selection.comments, width, theme)
+                }
+                Some(rows) => rows.to_vec(),
+                None => vec![overview::placeholder(theme)],
+            }
         };
         self.window_complete = false;
         self.file_starts.clear();
         self.set_window(rows, true);
         self.window_key = Some(key);
+    }
+
+    fn cache_of(&self, kind: BlockKind) -> &DiffCache {
+        match kind {
+            BlockKind::Diff => &self.cache,
+            BlockKind::Definitions => &self.definitions,
+            BlockKind::Outline => &self.outline,
+            BlockKind::Markdown => &self.markdown,
+        }
+    }
+
+    fn cache_mut(&mut self, kind: BlockKind) -> &mut DiffCache {
+        match kind {
+            BlockKind::Diff => &mut self.cache,
+            BlockKind::Definitions => &mut self.definitions,
+            BlockKind::Outline => &mut self.outline,
+            BlockKind::Markdown => &mut self.markdown,
+        }
     }
 
     /// Release the demand of every cache but the `shown` one, so a view
@@ -1143,6 +1185,7 @@ impl DiffPane {
             (BlockKind::Diff, &mut self.cache),
             (BlockKind::Definitions, &mut self.definitions),
             (BlockKind::Outline, &mut self.outline),
+            (BlockKind::Markdown, &mut self.markdown),
         ];
         for (kind, cache) in caches {
             if kind != shown {
@@ -1169,12 +1212,16 @@ impl DiffPane {
         let diffs = self.cache.collect();
         let definitions = self.definitions.collect();
         let outline = self.outline.collect();
-        diffs || definitions || outline
+        let markdown = self.markdown.collect();
+        diffs || definitions || outline || markdown
     }
 
     /// Whether a background render is still running.
     pub(super) fn pending(&self) -> bool {
-        self.cache.pending() || self.definitions.pending() || self.outline.pending()
+        self.cache.pending()
+            || self.definitions.pending()
+            || self.outline.pending()
+            || self.markdown.pending()
     }
 
     /// Stop background renders, keeping what is drawn.
@@ -1182,6 +1229,7 @@ impl DiffPane {
         self.cache.pause();
         self.definitions.pause();
         self.outline.pause();
+        self.markdown.pause();
     }
 
     /// The window's rows: the commit header, then `files`' blocks, each
@@ -1300,11 +1348,18 @@ impl DiffPane {
         self.window.get(self.cursor.row)?.anchor.as_ref()
     }
 
+    /// Redraw file `index`'s blocks that follow its hunks, after they grew
+    /// or shrank: its diff and its rendered Markdown.
+    pub(super) fn refresh_hunks(&mut self, index: usize) {
+        self.cache.refresh(index);
+        self.markdown.refresh(index);
+    }
+
     /// Re-render file `index` after its body changed shape, keeping the
     /// cursor on the file line `anchor` at its screen row.
     pub(super) fn reshape_file(&mut self, index: usize, anchor: CommentAnchor) {
         self.landing = false;
-        self.cache.refresh(index);
+        self.refresh_hunks(index);
         self.cursor.retarget(anchor);
         self.window_key = None;
     }
@@ -1366,11 +1421,7 @@ impl DiffPane {
         labels: &HunkLabels<'_>,
     ) -> Vec<DiffRow> {
         if let Some(rows) = self.cache.get(epoch, input_idx) {
-            let mut rows = with_comments(rows, comments, epoch.width, theme, |anchor, comment| {
-                model
-                    .line(anchor)
-                    .is_some_and(|(content, _)| content != comment.code)
-            });
+            let mut rows = commented(rows, model, comments, epoch.width, theme);
             let label = |hunk| (labels.lookup)(input_idx, hunk);
             label_hunks(&mut rows, epoch.width, theme, label);
             if labels.hide_low {
@@ -1452,6 +1503,7 @@ impl DiffPane {
         self.cache.carry_over(survivors);
         self.definitions.carry_over(survivors);
         self.outline.carry_over(survivors);
+        self.markdown.carry_over(survivors);
         self.reset_window();
     }
 
@@ -1597,7 +1649,8 @@ impl DiffPane {
     pub(super) fn footer(&self) -> Option<String> {
         let pending = self.cache.visible_pending()
             || self.definitions.visible_pending()
-            || self.outline.visible_pending();
+            || self.outline.visible_pending()
+            || self.markdown.visible_pending();
         (self.window_rows() > 0 && pending).then(|| " Rendering… ".to_string())
     }
 }

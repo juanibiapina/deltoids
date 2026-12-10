@@ -67,6 +67,9 @@ mod diff_pane;
 mod hover;
 #[cfg(test)]
 mod interaction_tests;
+#[cfg(test)]
+mod markdown_tests;
+mod markdown_view;
 mod model;
 mod navigate;
 #[cfg(test)]
@@ -93,9 +96,10 @@ use crate::pull_request::PullRequestInfo;
 use diff_pane::{DiffPane, Header, HunkLabels, SCROLL_STEP_SMALL};
 #[cfg(test)]
 use model::build_model;
-use model::{Column, Model};
+use model::{Column, FileBody, Model};
 pub(super) use pr_header::lines as pull_request_header;
 use reload::{Patches, ReloadOutcome, reload_working_tree};
+use render::BlockKind;
 pub(super) use reviewed::ReviewMarks;
 use sidebar_pane::build_sidebar;
 pub(super) use snapshot::{Snapshot, SnapshotPanel, pull_request_label};
@@ -124,6 +128,8 @@ enum Shown {
     Summary(String),
     /// A file's changed definitions.
     Definitions,
+    /// A Markdown file's change, rendered.
+    Markdown,
 }
 
 /// Whether the diff pane is being browsed or a comment is being typed.
@@ -227,6 +233,9 @@ pub(super) struct FilesMode {
     /// A selected file shows what its change did to its definitions
     /// instead of its diff (`o`).
     file_definitions: bool,
+    /// A selected Markdown file shows its change rendered instead of its
+    /// diff (`m`). Stays on while the selection moves between files.
+    file_markdown: bool,
     /// A selected directory or commit shows its files' diffs instead of
     /// their summary (`o`).
     summary_diffs: bool,
@@ -328,6 +337,9 @@ impl FilesMode {
                     right.width as usize,
                     theme,
                 )
+            }),
+            Shown::Markdown => self.sidebar.selected_file_index().map(|index| {
+                diff_pane::markdown_heading(&self.model, index, title, right.width as usize, theme)
             }),
             Shown::Diffs => current.map(|index| {
                 let budget = (right.width as usize)
@@ -542,6 +554,7 @@ impl FilesMode {
             pull_request: None,
             whole: false,
             file_definitions: false,
+            file_markdown: true,
             summary_diffs: false,
             nav: navigate::Navigation::new(None, None),
             diff_clicks: DoubleClick::default(),
@@ -634,6 +647,7 @@ impl FilesMode {
         match summary {
             Some(_) if self.summary_diffs => Shown::Diffs,
             Some(directory) => Shown::Summary(directory),
+            None if self.file_markdown && self.selected_is_markdown() => Shown::Markdown,
             None if self.file_definitions => Shown::Definitions,
             None => Shown::Diffs,
         }
@@ -645,12 +659,41 @@ impl FilesMode {
         match self.shown_view() {
             Shown::Summary(_) => self.summary_diffs = true,
             Shown::Definitions => self.file_definitions = false,
+            Shown::Markdown => {
+                self.file_markdown = false;
+                self.file_definitions = true;
+            }
             Shown::Diffs if self.sidebar.selected_file_index().is_some() => {
                 self.file_definitions = true;
             }
             Shown::Diffs => self.summary_diffs = false,
         }
         self.snap_diff_to_selected_file();
+    }
+
+    /// Switch a selected Markdown file between its diff and its rendered
+    /// change (`m`).
+    fn toggle_markdown(&mut self) {
+        if self.shown_view() == Shown::Markdown {
+            self.file_markdown = false;
+        } else if self.selected_is_markdown() {
+            self.file_markdown = true;
+            self.file_definitions = false;
+        } else {
+            self.status = Some("not a Markdown file".to_string());
+            return;
+        }
+        self.snap_diff_to_selected_file();
+    }
+
+    /// Whether the sidebar selects one Markdown file.
+    fn selected_is_markdown(&self) -> bool {
+        self.sidebar.selected_file_index().is_some_and(|index| {
+            match self.model.view(index, self.shown()).body {
+                FileBody::Diff(diff) => diff.language() == Some(deltoids::Language::Markdown),
+                _ => false,
+            }
+        })
     }
 
     /// Open a summary or definitions row: its file's diff, at its line.
@@ -661,6 +704,7 @@ impl FilesMode {
             return;
         };
         self.file_definitions = false;
+        self.file_markdown = false;
         if let Some(at) = &opens.at {
             self.reveal(index, at);
         }
@@ -678,8 +722,8 @@ impl FilesMode {
             .model
             .reshape(index, column, |diff| diff.reveal(at.line))
         {
-            self.staged.cache.refresh(index);
-            self.unstaged.cache.refresh(index);
+            self.staged.refresh_hunks(index);
+            self.unstaged.refresh_hunks(index);
             self.status = Some("opened like z, x folds it".to_string());
         }
     }
@@ -717,11 +761,18 @@ impl FilesMode {
         match &shown {
             Shown::Summary(directory) => {
                 let selection = summary(directory);
-                pane.assemble_definitions(&spec, model, &selection, true, width, theme, &labels);
+                let shown = BlockKind::Definitions;
+                pane.assemble_view(&spec, model, &selection, shown, width, theme, &labels);
             }
             Shown::Definitions => {
                 let selection = summary("");
-                pane.assemble_definitions(&spec, model, &selection, false, width, theme, &labels);
+                let shown = BlockKind::Outline;
+                pane.assemble_view(&spec, model, &selection, shown, width, theme, &labels);
+            }
+            Shown::Markdown => {
+                let selection = summary("");
+                let shown = BlockKind::Markdown;
+                pane.assemble_view(&spec, model, &selection, shown, width, theme, &labels);
             }
             Shown::Diffs => {
                 pane.assemble_window(&spec, model, width, theme, budget, &self.comments, &labels)
@@ -1185,6 +1236,10 @@ fn handle_view_key(state: &mut FilesMode, key: KeyCode, height: usize) -> bool {
         state.toggle_view();
         return true;
     }
+    if key == KeyCode::Char('m') {
+        state.toggle_markdown();
+        return true;
+    }
     let opens = (key == KeyCode::Enter && state.focus == Focus::Diff)
         .then(|| state.pane(state.shown()).cursor_opens().cloned())
         .flatten();
@@ -1275,17 +1330,11 @@ fn handle_mode_key(state: &mut FilesMode, key: KeyCode, height: usize) -> AppCom
             AppCommand::Continue
         }
         KeyCode::Char('z') => {
-            match state.focus {
-                Focus::Diff => reshape_hunk(state, Diff::expand),
-                Focus::Sidebar => reshape_selection(state, Diff::expand_all),
-            }
+            resize(state, true);
             AppCommand::Continue
         }
         KeyCode::Char('x') => {
-            match state.focus {
-                Focus::Diff => reshape_hunk(state, Diff::shrink),
-                Focus::Sidebar => reshape_selection(state, Diff::shrink_all),
-            }
+            resize(state, false);
             AppCommand::Continue
         }
         // Shift+J/K always scroll the diff regardless of focus.
@@ -1352,7 +1401,60 @@ fn reshape_hunk(state: &mut FilesMode, reshape: fn(&Diff, usize) -> Option<Diff>
             Column::Staged => Column::Unstaged,
             Column::Unstaged => Column::Staged,
         };
-        state.pane_mut(other).cache.refresh(index);
+        state.pane_mut(other).refresh_hunks(index);
+    }
+}
+
+/// `z` grows (`grow`) and `x` shrinks the context: in the diff, the hunk
+/// under the cursor, or under the rendered block there; in the sidebar,
+/// every hunk of the selection.
+fn resize(state: &mut FilesMode, grow: bool) {
+    type One = fn(&Diff, usize) -> Option<Diff>;
+    type All = fn(&Diff) -> Option<Diff>;
+    let (one, all): (One, All) = if grow {
+        (Diff::expand, Diff::expand_all)
+    } else {
+        (Diff::shrink, Diff::shrink_all)
+    };
+    match state.focus {
+        Focus::Diff if state.shown_view() == Shown::Markdown => reshape_rendered(state, one),
+        Focus::Diff => reshape_hunk(state, one),
+        Focus::Sidebar => reshape_selection(state, all),
+    }
+}
+
+/// Expand or shrink, with `reshape`, the hunk around the rendered block
+/// under the cursor: the hunk that shows the block's first line, or the
+/// nearest one before it.
+fn reshape_rendered(state: &mut FilesMode, reshape: fn(&Diff, usize) -> Option<Diff>) {
+    let column = state.shown();
+    let Some(at) = state
+        .pane(column)
+        .cursor_opens()
+        .and_then(|opens| opens.at.clone())
+    else {
+        return;
+    };
+    let Some(index) = state.model.index_of(&at.path) else {
+        return;
+    };
+    let view = state.model.view(index, column);
+    let FileBody::Diff(diff) = view.body else {
+        return;
+    };
+    let new = at.side == view.numbering.new;
+    let start = |hunk: &deltoids::Hunk| if new { hunk.new_start } else { hunk.old_start };
+    let hunk = diff
+        .hunks()
+        .iter()
+        .rposition(|hunk| start(hunk) <= at.line)
+        .unwrap_or(0);
+    if state
+        .model
+        .reshape(index, column, |diff| reshape(diff, hunk))
+    {
+        state.staged.refresh_hunks(index);
+        state.unstaged.refresh_hunks(index);
     }
 }
 
@@ -1370,8 +1472,8 @@ fn reshape_selection(state: &mut FilesMode, reshape: fn(&Diff) -> Option<Diff>) 
     let files = spec.order[range].to_vec();
     for index in files {
         if state.model.reshape(index, column, reshape) {
-            state.staged.cache.refresh(index);
-            state.unstaged.cache.refresh(index);
+            state.staged.refresh_hunks(index);
+            state.unstaged.refresh_hunks(index);
         }
     }
 }
@@ -1672,7 +1774,7 @@ impl Mode for FilesMode {
     }
 
     fn reserves_key(&self, key: KeyCode) -> bool {
-        matches!(key, KeyCode::Char('f' | 'v' | 'V' | 'o'))
+        matches!(key, KeyCode::Char('f' | 'v' | 'V' | 'o' | 'm'))
             || self.focus == Focus::Diff
                 && matches!(key, KeyCode::Char('h' | 'l' | 'r' | 'i') | KeyCode::Enter)
             || !self.read_only

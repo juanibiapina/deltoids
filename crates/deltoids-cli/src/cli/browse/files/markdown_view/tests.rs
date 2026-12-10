@@ -1,0 +1,265 @@
+use std::sync::Arc;
+
+use ratatui::style::Color;
+
+use deltoids::render_tui::rgb_to_color;
+use deltoids::{Diff, LineKind};
+
+use super::render_block;
+use crate::cli::browse::comments::{LineSide, Numbering};
+use crate::cli::browse::diff_cursor::DiffRow;
+use crate::cli::browse::files::model::FileBody;
+use crate::cli::browse::files::test_support::{file_diff, line_text, theme};
+
+fn rows(before: &str, after: &str, width: usize) -> Vec<DiffRow> {
+    let body = FileBody::Diff(Arc::new(Diff::compute(before, after, "README.md")));
+    render_block(
+        &file_diff("README.md"),
+        &body,
+        Numbering::PLAIN,
+        width,
+        &theme(),
+    )
+}
+
+fn texts(rows: &[DiffRow]) -> Vec<String> {
+    rows.iter()
+        .map(|row| line_text(&row.line).trim_end().to_string())
+        .collect()
+}
+
+fn backgrounds(row: &DiffRow) -> Vec<Option<Color>> {
+    row.line.spans.iter().map(|span| span.style.bg).collect()
+}
+
+#[test]
+fn a_changed_paragraph_renders_red_above_green_wrapped_without_markup() {
+    let before = "# Title\n\nThe **quick** fox jumps over the lazy dog.\n";
+    let after = "# Title\n\nThe **slow** fox jumps over the lazy dog.\n";
+    let rows = rows(before, after, 24);
+    assert_eq!(
+        texts(&rows),
+        [
+            "Title",
+            "",
+            "The quick fox jumps over",
+            "the lazy dog.",
+            "The slow fox jumps over",
+            "the lazy dog.",
+        ]
+    );
+    let theme = theme();
+    let red = Some(rgb_to_color(theme.diff_deleted_bg));
+    let green = Some(rgb_to_color(theme.diff_added_bg));
+    assert!(backgrounds(&rows[3]).iter().all(|bg| *bg == red));
+    assert!(backgrounds(&rows[5]).iter().all(|bg| *bg == green));
+    assert!(rows.iter().all(|row| row.line.width() <= 24));
+}
+
+#[test]
+fn the_changed_word_of_a_modified_line_is_emphasized() {
+    let rows = rows("The quick fox.\n", "The slow fox.\n", 40);
+    let theme = theme();
+    let background = |row: &DiffRow, word: &str| {
+        let span = row
+            .line
+            .spans
+            .iter()
+            .find(|span| span.content.contains(word));
+        span.and_then(|span| span.style.bg)
+    };
+    let emph_removed = Some(rgb_to_color(theme.diff_deleted_emph_bg));
+    let emph_added = Some(rgb_to_color(theme.diff_added_emph_bg));
+    assert_eq!(background(&rows[0], "quick"), emph_removed);
+    assert_eq!(background(&rows[1], "slow"), emph_added);
+    assert_eq!(
+        background(&rows[1], "fox"),
+        Some(rgb_to_color(theme.diff_added_bg))
+    );
+}
+
+#[test]
+fn a_line_added_to_a_fence_marks_that_line_alone() {
+    let before = "```sh\n$ butler help\ninit\nhelp\n```\n";
+    let after = "```sh\n$ butler help\ninit\nlog\nhelp\n```\n";
+    let rows = rows(before, after, 40);
+    assert_eq!(texts(&rows), ["$ butler help", "init", "log", "help"]);
+    assert!(backgrounds(&rows[1]).iter().all(Option::is_none));
+    let opens: Vec<_> = rows.iter().filter_map(|row| row.opens.as_ref()).collect();
+    assert_eq!(opens.len(), 1, "one block, one way into the diff");
+    let kinds: Vec<_> = rows.iter().map(|row| row.kind.clone()).collect();
+    assert_eq!(
+        kinds,
+        [None, None, Some(LineKind::Added), None],
+        "the change overview marks the added line"
+    );
+}
+
+#[test]
+fn list_items_sit_together_and_wrap_under_their_text() {
+    let before = "- one\n- two\n";
+    let after = "- one\n- two, now a much longer item\n";
+    assert_eq!(
+        texts(&rows(before, after, 20)),
+        ["- one", "- two", "- two, now a much", "  longer item",]
+    );
+}
+
+#[test]
+fn a_fence_is_highlighted_without_its_fences() {
+    let rows = rows(
+        "Intro.\n",
+        "Intro.\n\n```rust\nfn main() { let x = 1; }\n```\n",
+        60,
+    );
+    let text = texts(&rows);
+    assert_eq!(text, ["Intro.", "", "fn main() { let x = 1; }"]);
+    let colors: std::collections::HashSet<_> = rows[2]
+        .line
+        .spans
+        .iter()
+        .map(|span| span.style.fg)
+        .collect();
+    assert!(colors.len() > 3, "highlighted: {:?}", rows[2].line);
+}
+
+#[test]
+fn code_inside_an_added_block_keeps_the_added_background() {
+    let rows = rows(
+        "Intro.\n",
+        "Intro.\n\n- use `cargo`\n\n  ```sh\n  make\n  ```\n",
+        40,
+    );
+    let green = Some(rgb_to_color(theme().diff_added_bg));
+    for row in &rows[2..] {
+        assert!(
+            backgrounds(row).iter().all(|bg| *bg == green),
+            "{:?}",
+            row.line
+        );
+    }
+}
+
+#[test]
+fn a_table_fits_the_width() {
+    let after =
+        "| name | what it does |\n|---|---|\n| deltoids | reviews code changes in a terminal |\n";
+    let rows = rows("Intro.\n", &format!("Intro.\n\n{after}"), 30);
+    let text = texts(&rows);
+    assert!(text[2].starts_with("┌"), "{text:#?}");
+    assert!(rows.iter().all(|row| row.line.width() <= 30), "{text:#?}");
+}
+
+#[test]
+fn the_space_between_two_added_blocks_is_added_too() {
+    let rows = rows("Intro.\n", "Intro.\n\nOne.\n\nTwo.\n", 40);
+    assert_eq!(texts(&rows), ["Intro.", "", "One.", "", "Two."]);
+    let green = Some(rgb_to_color(theme().diff_added_bg));
+    assert!(backgrounds(&rows[1]).iter().all(Option::is_none));
+    assert!(!backgrounds(&rows[3]).is_empty());
+    assert!(backgrounds(&rows[3]).iter().all(|bg| *bg == green));
+    assert_eq!(rows[3].kind, Some(LineKind::Added));
+}
+
+#[test]
+fn a_new_file_renders_whole_without_marks() {
+    let rows = rows("", "# Title\n\nText.\n\n```sh\nmake\n```\n", 40);
+    assert_eq!(texts(&rows), ["Title", "", "Text.", "", "make"]);
+    assert!(
+        rows.iter()
+            .all(|row| backgrounds(row).iter().all(Option::is_none))
+    );
+}
+
+#[test]
+fn a_deleted_file_renders_whole_without_marks_and_opens_old_lines() {
+    let rows = rows("# Title\n\nText.\n", "", 40);
+    assert_eq!(texts(&rows), ["Title", "", "Text."]);
+    assert!(
+        rows.iter()
+            .all(|row| backgrounds(row).iter().all(Option::is_none))
+    );
+    let sides: Vec<_> = rows
+        .iter()
+        .filter_map(|row| row.opens.as_ref()?.at.as_ref())
+        .map(|at| at.side)
+        .collect();
+    assert_eq!(sides, [LineSide::Old, LineSide::Old]);
+}
+
+#[test]
+fn gaps_and_breadcrumbs_are_muted_rows() {
+    let before = "# Guide\n\n## Install\n\nOne.\n\nTwo.\n\nThree.\n";
+    let after = "# Guide\n\n## Install\n\nOne.\n\nTwo.\n\nThree!\n";
+    assert_eq!(
+        texts(&rows(before, after, 40)),
+        [
+            "⋯ 3 unchanged blocks",
+            "Guide › Install",
+            "Two.",
+            "",
+            "Three.",
+            "Three!",
+        ]
+    );
+}
+
+#[test]
+fn a_block_opens_the_diff_at_its_first_line_on_its_side() {
+    let rows = rows("A.\n\nB.\n\nC.\n", "A.\n\nC!\n", 40);
+    let opens: Vec<_> = rows
+        .iter()
+        .filter_map(|row| row.opens.as_ref()?.at.as_ref())
+        .map(|at| (at.side, at.line))
+        .collect();
+    assert_eq!(
+        opens,
+        [(LineSide::New, 1), (LineSide::Old, 3), (LineSide::New, 3)],
+        "the unchanged A, the removed B, the modified C"
+    );
+}
+
+#[cfg(feature = "mermaid")]
+#[test]
+fn a_mermaid_fence_is_drawn() {
+    let before = "```mermaid\ngraph TD\n  A --> B\n```\n";
+    let after = "```mermaid\ngraph TD\n  A --> C\n```\n";
+    let text = texts(&rows(before, after, 40)).join("\n");
+    assert!(!text.contains("graph TD"), "{text}");
+    assert!(!text.contains("```"), "{text}");
+    let old = text.find("│ B │").expect("the old diagram");
+    let new = text.find("│ C │").expect("the new diagram");
+    assert!(old < new, "{text}");
+    assert!(text.contains('▼'), "{text}");
+}
+
+#[cfg(feature = "mermaid")]
+#[test]
+fn a_diagram_wider_than_the_pane_is_clipped_with_a_note() {
+    let after = "```mermaid\nflowchart LR\n  A[Parse the diff] --> B[Split into blocks] --> C[Mark added and removed]\n```\n";
+    let rows = rows("", after, 40);
+    assert!(rows.iter().all(|row| row.line.width() <= 40));
+    let text = texts(&rows).join("\n");
+    assert!(text.contains("diagram is"), "{text}");
+    assert!(text.contains("columns wide"), "{text}");
+}
+
+#[test]
+fn a_mermaid_fence_that_cannot_be_drawn_shows_its_source() {
+    let after = "```mermaid\ngraph TD\n  A -->\n```\n";
+    let text = texts(&rows("", after, 60)).join("\n");
+    assert!(text.contains("A -->"), "{text}");
+    assert!(text.contains("mermaid: "), "{text}");
+}
+
+#[cfg(not(feature = "mermaid"))]
+#[test]
+fn without_mermaid_support_a_diagram_shows_as_code() {
+    let after = "```mermaid\ngraph TD\n  A --> B\n```\n";
+    let text = texts(&rows("", after, 60)).join("\n");
+    assert!(text.contains("A --> B"), "{text}");
+    assert!(
+        text.contains("mermaid: this build has no Mermaid support"),
+        "{text}"
+    );
+}

@@ -43,6 +43,9 @@ tree-sitter-yaml = { version = "0.7", optional = true }
 unicode-segmentation = "1"
 unicode-width = "0.2"
 rustc-hash = "2"
+# Splits Markdown files into blocks for `Diff::markdown`, with the parser
+# the TUI renders them with.
+pulldown-cmark = { version = "0.13", default-features = false }
 
 # Native (non-wasm): oniguruma regex, terminal theme detection, and the
 # platform config directory. two-face brings dump-load and the embedded

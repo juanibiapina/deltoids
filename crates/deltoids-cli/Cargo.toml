@@ -46,8 +46,13 @@ lsp-server = "0.10"
 lsp-types = "0.97"
 notify = "8"
 pulldown-cmark = { version = "0.13", default-features = false }
+# Draws `mermaid` code fences in the rendered Markdown view (`m`).
+merman = { version = "0.12", default-features = false, features = ["ascii", "core-diagrams"], optional = true }
 ratatui = "0.30"
 ratatui-textarea = "0.9.4"
+# Renders Markdown blocks for the rendered Markdown view (`m`). Code fences
+# are highlighted by deltoids in the user's syntax theme instead.
+tui-markdown = { version = "0.3.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.151"
 signal-hook = "0.3"
@@ -62,6 +67,12 @@ libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
+
+[features]
+default = ["mermaid"]
+# Mermaid diagrams in the rendered Markdown view. Without it they show as
+# code.
+mermaid = ["dep:merman"]
 
 [lints]
 workspace = true

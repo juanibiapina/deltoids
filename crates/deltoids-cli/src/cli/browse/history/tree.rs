@@ -175,13 +175,11 @@ impl Tree {
     }
 
     pub(super) fn key(&self, row: usize) -> Option<Key> {
-        if self.rows.get(row) == Some(&Row::Base) {
-            return Some(Key::Base);
+        match self.rows.get(row)? {
+            Row::Base => Some(Key::Base),
+            Row::Branch { index, .. } => Some(Key::Branch(self.branches.get(*index)?.name.clone())),
+            _ => self.commit(row).map(|c| Key::Commit(c.id.clone())),
         }
-        if let Some(branch) = self.branch(row) {
-            return Some(Key::Branch(branch.name.clone()));
-        }
-        self.commit(row).map(|c| Key::Commit(c.id.clone()))
     }
 
     pub(super) fn find(&self, key: &Key) -> Option<usize> {

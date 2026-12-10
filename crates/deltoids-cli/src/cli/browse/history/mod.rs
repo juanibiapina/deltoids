@@ -214,7 +214,7 @@ impl History {
     pub(super) fn refresh(&mut self) {
         self.now = now();
         let row = self.branch_cursor.selected;
-        let key = self.tree.as_ref().ok().and_then(|tree| tree.key(row));
+        let key = self.selected_key();
         self.tree = self.vcs.overview().map(Tree::new);
         if let Ok(tree) = &self.tree {
             self.branch_cursor.selected = key
@@ -223,10 +223,12 @@ impl History {
         }
         self.logs.clear();
         if let Some(list) = self.commits.as_mut() {
-            if let Some(branch) = self.tree.as_ref().ok().and_then(|tree| {
-                let row = tree.find(&list.key)?;
-                tree.branch(row)
-            }) {
+            if let Some(branch) = self
+                .tree
+                .as_ref()
+                .ok()
+                .and_then(|tree| tree.branch(tree.find(&list.key)?))
+            {
                 list.branch = branch.clone();
             }
             list.refresh(&self.vcs);

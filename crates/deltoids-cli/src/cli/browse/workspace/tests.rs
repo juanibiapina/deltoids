@@ -1618,6 +1618,25 @@ fn write_status(dir: &Path, stacks: &[&[String]]) -> std::path::PathBuf {
 
 #[cfg(unix)]
 #[test]
+fn a_gitbutler_workspace_with_no_branches_lists_the_base_commits() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = write_status(dir.path(), &[]);
+    let mut workspace = gitbutler_workspace(dir.path(), stubs.path(), &status);
+    show(&mut workspace, '2');
+
+    press(&mut workspace, &[KeyCode::Enter]);
+    assert!(title(&mut workspace).starts_with(" Commits (common base)"));
+    assert!(left_text(&mut workspace).contains("add greeting"));
+
+    press(&mut workspace, &[KeyCode::Enter]);
+    let files = panel(&mut workspace, '1');
+    assert!(files.contains("Commit "), "{files}");
+    assert!(files.contains("greet.rs"), "{files}");
+}
+
+#[cfg(unix)]
+#[test]
 fn a_commit_row_previews_its_diff_and_enter_reviews_it_in_files() {
     let dir = fixture();
     let stubs = tempfile::tempdir().unwrap();
@@ -2009,6 +2028,101 @@ fn enter_on_a_git_branch_with_a_base_reviews_its_commits() {
     let review = panel(&mut workspace, '1');
     assert!(review.contains("Review main"), "{review}");
     assert!(review.contains("greet.rs"), "{review}");
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_on_the_base_lists_its_commits_and_enter_reviews_one() {
+    let dir = based_fixture();
+    let mut workspace = workspace(dir.path());
+    let base = TestRepo::open(dir.path()).rev("main~1")[..7].to_string();
+
+    select_row(&mut workspace, "(common base");
+    let log = right_text(&mut workspace);
+    assert!(log.contains("add greeting"), "{log}");
+    assert!(!log.contains("shout greeting"), "{log}");
+
+    press(&mut workspace, &[KeyCode::Enter]);
+    assert!(title(&mut workspace).starts_with(" Commits (origin/main)"));
+
+    press(&mut workspace, &[KeyCode::Enter]);
+    let files = panel(&mut workspace, '1');
+    assert!(files.contains(&format!("Commit {base}")), "{files}");
+    assert!(files.contains("greet.rs"), "{files}");
+
+    esc(&mut workspace);
+    assert!(title(&mut workspace).starts_with(" Commits (origin/main)"));
+    esc(&mut workspace);
+    assert!(title(&mut workspace).starts_with(" Status"));
+    let log = right_text(&mut workspace);
+    assert!(log.contains("add greeting"), "{log}");
+    assert!(!log.contains("shout greeting"), "{log}");
+}
+
+/// Put the cursor on the branch row named `name`, outside the stacks.
+#[cfg(unix)]
+fn select_branch_row(workspace: &mut Workspace, name: &str) {
+    let rows = left_rows(workspace);
+    let row = rows
+        .iter()
+        .position(|row| row.trim_end().ends_with(&format!(" {name}")))
+        .unwrap_or_else(|| panic!("no branch {name:?}:\n{}", rows.join("\n")));
+    click(workspace, 5, row as u16);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_base_and_a_branch_named_like_its_target_keep_their_own_logs() {
+    let dir = fixture();
+    let repo = TestRepo::open(dir.path());
+    repo.git(&["checkout", "-q", "-f", "feature"]);
+    let mut workspace = workspace(dir.path());
+    let base_log = |workspace: &mut Workspace| {
+        let log = right_text(workspace);
+        assert!(log.contains("add greeting"), "{log}");
+        assert!(!log.contains("shout greeting"), "{log}");
+    };
+
+    select_row(&mut workspace, "(common base, main)");
+    base_log(&mut workspace);
+    select_branch_row(&mut workspace, "main");
+    assert!(right_text(&mut workspace).contains("shout greeting"));
+    select_row(&mut workspace, "(common base, main)");
+    base_log(&mut workspace);
+
+    press(&mut workspace, &[KeyCode::Enter]);
+    assert!(title(&mut workspace).starts_with(" Commits (main)"));
+    assert!(!left_text(&mut workspace).contains("shout greeting"));
+    esc(&mut workspace);
+    select_branch_row(&mut workspace, "main");
+    press(&mut workspace, &[KeyCode::Enter]);
+    assert!(title(&mut workspace).starts_with(" Commits (main)"));
+    assert!(left_text(&mut workspace).contains("shout greeting"));
+
+    esc(&mut workspace);
+    select_row(&mut workspace, "(common base, main)");
+    commit(dir.path(), &repo, &[("more.rs", "")], "more feature", 500);
+    reload(&mut workspace);
+    assert!(left_text(&mut workspace).contains("more feature"));
+    base_log(&mut workspace);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_open_base_list_follows_the_target_when_it_moves() {
+    let dir = based_fixture();
+    let mut workspace = workspace(dir.path());
+    select_row(&mut workspace, "(common base");
+    press(&mut workspace, &[KeyCode::Enter]);
+    assert!(!left_text(&mut workspace).contains("shout greeting"));
+
+    let repo = TestRepo::open(dir.path());
+    let main = repo.rev("main");
+    repo.git(&["update-ref", "refs/remotes/origin/main", &main]);
+    reload(&mut workspace);
+
+    assert!(title(&mut workspace).starts_with(" Commits (origin/main)"));
+    assert!(left_text(&mut workspace).contains("shout greeting"));
 }
 
 #[test]

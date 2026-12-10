@@ -3,8 +3,9 @@
 //! then the other branches under a heading.
 //!
 //! The uncommitted changes sit above these rows in the Status panel.
-//! Only branch and commit rows can be selected; graph connectors and the
-//! base are there to read.
+//! Branch, commit and base rows can be selected; the base opens like a
+//! branch whose log starts at the base commit. Graph connectors are
+//! there to read.
 
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -19,10 +20,12 @@ use crate::cli::browse::vcs::{
 };
 
 /// What a selection holds on to across refreshes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Key {
     Branch(String),
     Commit(String),
+    /// The common base, whatever its commit or target.
+    Base,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +53,8 @@ pub(super) struct Tree {
     /// Stacked branches top to bottom, then the others.
     branches: Vec<Branch>,
     base: Option<Base>,
+    /// The base as a branch, for its log and commit list.
+    base_branch: Option<Branch>,
     heading: &'static str,
     rows: Vec<Row>,
 }
@@ -58,6 +63,7 @@ impl Tree {
     pub(super) fn new(content: OverviewContent) -> Self {
         let mut tree = Self {
             branches: Vec::new(),
+            base_branch: content.base.as_ref().map(Base::branch),
             base: content.base,
             heading: content.others_heading,
             rows: Vec::new(),
@@ -130,7 +136,7 @@ impl Tree {
     pub(super) fn is_selectable(&self, row: usize) -> bool {
         matches!(
             self.rows.get(row),
-            Some(Row::Branch { .. } | Row::Commit { .. })
+            Some(Row::Branch { .. } | Row::Commit { .. } | Row::Base)
         )
     }
 
@@ -149,10 +155,11 @@ impl Tree {
         first.or(second).unwrap_or(row)
     }
 
-    /// The branch on `row`.
+    /// The branch on `row`, or the base as a branch on its row.
     pub(super) fn branch(&self, row: usize) -> Option<&Branch> {
         match self.rows.get(row)? {
             Row::Branch { index, .. } => self.branches.get(*index),
+            Row::Base => self.base_branch.as_ref(),
             _ => None,
         }
     }
@@ -168,6 +175,9 @@ impl Tree {
     }
 
     pub(super) fn key(&self, row: usize) -> Option<Key> {
+        if self.rows.get(row) == Some(&Row::Base) {
+            return Some(Key::Base);
+        }
         if let Some(branch) = self.branch(row) {
             return Some(Key::Branch(branch.name.clone()));
         }

@@ -22,6 +22,10 @@ Select a commit to preview it in the main view. The preview reads like
 every file that the commit changes. Press `Enter` on another branch to
 list its commits over the whole column, and `Esc` to go back.
 
+Select the common base row to see the log from the base commit down.
+Press `Enter` on it to list those commits like another branch's, and
+`Enter` on one to review it.
+
 ## Review a commit
 
 Press `Enter` on a commit, or double-click it, to open it in place of
@@ -73,6 +77,8 @@ page). In a repository that GitButler does not know yet, deltoids runs
   base.
 - Unapplied branches are listed below the stacks. Press `Enter` on an
   unapplied branch to list its commits.
+- The common base opens like an unapplied branch, also in a workspace
+  with no branches, so you can browse the history before it.
 - Press `Enter` on an applied branch to review all its commits as one
   diff. The file tree then starts with a row that shows each commit's id,
   author, date, and message.

@@ -136,6 +136,28 @@ pub(in crate::cli::browse) struct Base {
     pub(in crate::cli::browse) behind: usize,
 }
 
+impl Base {
+    /// The base as a branch named after its target, whose log starts at
+    /// the base commit and walks all its ancestors.
+    pub(in crate::cli::browse) fn branch(&self) -> Branch {
+        Branch {
+            id: None,
+            name: self
+                .target
+                .clone()
+                .unwrap_or_else(|| "common base".to_string()),
+            current: false,
+            summary: self.summary.clone(),
+            time: 0,
+            commits: Vec::new(),
+            truncated: false,
+            pr: None,
+            rev: self.id.clone(),
+            base: None,
+        }
+    }
+}
+
 /// One branch of the branches panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::cli::browse) struct Branch {

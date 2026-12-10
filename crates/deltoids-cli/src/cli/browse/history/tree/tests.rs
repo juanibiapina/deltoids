@@ -61,7 +61,23 @@ fn the_base_closes_the_stacks_under_the_upstream_lag() {
             "┴ 3917b63 (common base, origin/main) 2026-10-14 init"
         ]
     );
-    assert!(!tree.is_selectable(lines.len() - 1));
+    assert!(tree.is_selectable(lines.len() - 1));
+}
+
+#[test]
+fn the_base_keeps_its_own_key_beside_a_branch_named_like_its_target() {
+    let mut content = content();
+    content.others = vec![branch("origin/main")];
+    let tree = Tree::new(content);
+    let base = (0..tree.len())
+        .find(|&row| tree.key(row) == Some(Key::Base))
+        .expect("the base row has a key");
+
+    assert_eq!(tree.find(&Key::Base), Some(base));
+    assert!(
+        tree.find(&Key::Branch("origin/main".into()))
+            .is_some_and(|row| row != base)
+    );
 }
 
 #[test]

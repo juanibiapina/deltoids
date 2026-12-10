@@ -16,7 +16,8 @@ The Status panel reads like `but status`: the uncommitted changes on top,
 then the checked-out branch with its commits since the common base (the
 merge base with origin/HEAD, origin/main, main, or its upstream), then the
 other local branches. On a file, main shows its diff; on a branch, its
-log; on a commit, its diff.
+log; on the common base, the log from the base down; on a commit, its
+diff.
 
 Keys:
 - j / k:           move within the side panel, across changes and
@@ -24,7 +25,8 @@ Keys:
 - Tab / Shift+Tab: jump between the changes and the branches
 - Enter:           on a file, focus its diff in the main view; on a
                    commit, review it; on the stacked branch, review all
-                   its commits; on another branch, list its commits
+                   its commits; on the common base or another branch,
+                   list its commits
 - Esc:             leave the main view, a commit list, or a review, or quit
 - Tab (main view): switch the staged / unstaged diff
 - Shift+J / K:     scroll a diff, or a branch's PR and log, three

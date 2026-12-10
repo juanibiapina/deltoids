@@ -4,13 +4,14 @@
 //! status` ([`tree`]): stacks of branches with their commits, closed by
 //! the common base, then the other branches. In git the one stack is the
 //! checked-out branch. The uncommitted changes sit above it in the
-//! Status panel. The cursor stops on branches and commits. On
-//! a branch the main view shows its log; on a commit, a preview that
+//! Status panel. The cursor stops on branches, commits and the common
+//! base. On a branch the main view shows its log, and on the base the
+//! log from the base commit down; on a commit, a preview that
 //! reads like `git show` (header, message, every file's diff), built as a
 //! read-only [`SnapshotPanel`]. `Enter` on a commit asks the workspace
 //! to review it, and `Enter` on a stacked branch asks for a review of
 //! all its commits as one diff ([`History::take_review_request`]).
-//! `Enter` on any other branch lists the branch's commits over the
+//! `Enter` on the base or any other branch lists its commits over the
 //! whole column, newest first and loaded a page at a time, and the main
 //! view previews the selected commit's diff. `Esc` steps back up to the
 //! branches, keeping the selection. A double click on a branch or commit
@@ -50,7 +51,7 @@ mod tree;
 use cursor::Cursor;
 use log_view::LogView;
 use reword::{RewordKey, RewordPopup};
-use tree::Tree;
+use tree::{Key, Tree};
 
 /// How many commits one page of a commit list loads.
 const PAGE: usize = 200;
@@ -73,6 +74,8 @@ enum MainView {
 
 /// The commits of one branch, loaded a page at a time.
 struct CommitList {
+    /// The row the list opened from.
+    key: Key,
     branch: Branch,
     label: String,
     commits: Result<Vec<git::Commit>, String>,
@@ -82,9 +85,10 @@ struct CommitList {
 }
 
 impl CommitList {
-    fn load(vcs: &Vcs, branch: Branch, label: String) -> Self {
+    fn load(vcs: &Vcs, key: Key, branch: Branch, label: String) -> Self {
         let commits = vcs.commits(&branch, PAGE);
         Self {
+            key,
             exhausted: commits.as_ref().map_or(true, |c| c.len() < PAGE),
             branch,
             label,
@@ -135,8 +139,8 @@ pub(super) struct History {
     main_focused: bool,
     tree: Result<Tree, String>,
     branch_cursor: Cursor,
-    /// Each branch's log for the branches screen's main view.
-    logs: HashMap<String, Result<Vec<git::Commit>, String>>,
+    /// Each row's log for the branches screen's main view.
+    logs: HashMap<Key, Result<Vec<git::Commit>, String>>,
     /// The branch log's scroll in the main view.
     log: LogView,
     commits: Option<CommitList>,
@@ -219,6 +223,12 @@ impl History {
         }
         self.logs.clear();
         if let Some(list) = self.commits.as_mut() {
+            if let Some(branch) = self.tree.as_ref().ok().and_then(|tree| {
+                let row = tree.find(&list.key)?;
+                tree.branch(row)
+            }) {
+                list.branch = branch.clone();
+            }
             list.refresh(&self.vcs);
         }
     }
@@ -239,6 +249,11 @@ impl History {
 
     fn selected_branch(&self) -> Option<&Branch> {
         self.tree.as_ref().ok()?.branch(self.branch_cursor.selected)
+    }
+
+    /// What the branches screen's selection holds on to.
+    fn selected_key(&self) -> Option<Key> {
+        self.tree.as_ref().ok()?.key(self.branch_cursor.selected)
     }
 
     /// The commit selected on the branches screen.
@@ -296,16 +311,13 @@ impl History {
     }
 
     fn open_branch_commits(&mut self) {
-        let Some(branch) = self.selected_branch().cloned() else {
+        let (Some(branch), Some(key)) = (self.selected_branch().cloned(), self.selected_key())
+        else {
             return;
         };
-        if self
-            .commits
-            .as_ref()
-            .is_none_or(|list| list.branch.name != branch.name)
-        {
+        if self.commits.as_ref().is_none_or(|list| list.key != key) {
             let label = format!("Commits ({})", branch.name);
-            self.commits = Some(CommitList::load(&self.vcs, branch, label));
+            self.commits = Some(CommitList::load(&self.vcs, key, branch, label));
         }
         self.screen = Screen::Commits;
     }
@@ -377,10 +389,11 @@ impl History {
     /// The selected branch's log, loaded on first view.
     fn branch_log(&mut self) -> Option<&Result<Vec<git::Commit>, String>> {
         let branch = self.selected_branch()?.clone();
+        let key = self.selected_key()?;
         let vcs = &self.vcs;
         Some(
             self.logs
-                .entry(branch.name.clone())
+                .entry(key)
                 .or_insert_with(|| vcs.commits(&branch, PAGE)),
         )
     }

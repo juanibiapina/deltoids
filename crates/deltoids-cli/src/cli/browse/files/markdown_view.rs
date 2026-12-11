@@ -370,7 +370,11 @@ impl View<'_> {
             });
         }
         let base = line.style;
-        let used = line.width();
+        let used: usize = line
+            .spans
+            .iter()
+            .map(|span| display_width(&span.content))
+            .sum();
         spans.extend(
             line.spans
                 .into_iter()

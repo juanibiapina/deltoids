@@ -261,6 +261,27 @@ fn a_changed_heading_keeps_its_gutter_bar_and_changed_word_emphasis() {
 }
 
 #[test]
+fn every_row_of_a_wrapped_heading_carries_its_bar() {
+    let heading = "# A heading long enough to wrap\n\n";
+    let rows = rows(
+        &format!("{heading}Intro.\n"),
+        &format!("{heading}Intro!\n"),
+        16,
+    );
+    let text = texts(&rows);
+    let blank = text.iter().position(String::is_empty).expect("a blank row");
+    assert!(blank > 1, "the heading wraps: {text:#?}");
+    for row in &rows[..blank] {
+        assert_eq!(row.line.width(), 16, "{:?}", row.line);
+        assert!(
+            backgrounds(row)[1..].iter().all(Option::is_some),
+            "{:?}",
+            row.line
+        );
+    }
+}
+
+#[test]
 fn a_heading_in_a_new_file_fills_the_full_width() {
     let rows = rows("", "# Title\n\nText.\n", 30);
     assert_eq!(rows[0].line.width(), 30);

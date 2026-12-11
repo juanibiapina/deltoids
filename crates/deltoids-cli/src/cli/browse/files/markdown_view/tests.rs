@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier};
 
 use deltoids::render_tui::rgb_to_color;
-use deltoids::{Diff, LineKind};
+use deltoids::{Diff, LineKind, Theme};
 
 use super::render_block;
 use crate::cli::browse::comments::{LineSide, Numbering};
@@ -12,13 +12,17 @@ use crate::cli::browse::files::model::FileBody;
 use crate::cli::browse::files::test_support::{file_diff, line_text, theme};
 
 fn rows(before: &str, after: &str, width: usize) -> Vec<DiffRow> {
+    rows_with(&theme(), before, after, width)
+}
+
+fn rows_with(theme: &Theme, before: &str, after: &str, width: usize) -> Vec<DiffRow> {
     let body = FileBody::Diff(Arc::new(Diff::compute(before, after, "README.md")));
     render_block(
         &file_diff("README.md"),
         &body,
         Numbering::PLAIN,
         width,
-        &theme(),
+        theme,
     )
 }
 
@@ -30,6 +34,25 @@ fn texts(rows: &[DiffRow]) -> Vec<String> {
 
 fn backgrounds(row: &DiffRow) -> Vec<Option<Color>> {
     row.line.spans.iter().map(|span| span.style.bg).collect()
+}
+
+/// The background of the first span on `row` that holds `word`.
+fn background(row: &DiffRow, word: &str) -> Option<Color> {
+    row.line
+        .spans
+        .iter()
+        .find(|span| span.content.contains(word))
+        .and_then(|span| span.style.bg)
+}
+
+/// The style of the first span on `row` that holds `word`.
+fn style_of(row: &DiffRow, word: &str) -> ratatui::style::Style {
+    row.line
+        .spans
+        .iter()
+        .find(|span| span.content.contains(word))
+        .expect("a span with the word")
+        .style
 }
 
 /// The color of the row's gutter bar, if it has one.
@@ -48,7 +71,7 @@ fn a_changed_paragraph_renders_red_bars_above_green_wrapped_without_markup() {
     assert_eq!(
         texts(&rows),
         [
-            "  Title",
+            "  █ Title",
             "",
             "▎ The quick fox jumps over",
             "▎ the lazy dog.",
@@ -75,14 +98,6 @@ fn a_changed_paragraph_renders_red_bars_above_green_wrapped_without_markup() {
 fn the_changed_word_of_a_modified_line_is_emphasized() {
     let rows = rows("The quick fox.\n", "The slow fox.\n", 40);
     let theme = theme();
-    let background = |row: &DiffRow, word: &str| {
-        let span = row
-            .line
-            .spans
-            .iter()
-            .find(|span| span.content.contains(word));
-        span.and_then(|span| span.style.bg)
-    };
     let emph_removed = Some(rgb_to_color(theme.diff_deleted_emph_bg));
     let emph_added = Some(rgb_to_color(theme.diff_added_emph_bg));
     assert_eq!(background(&rows[0], "quick"), emph_removed);
@@ -177,14 +192,14 @@ fn the_space_between_two_added_blocks_is_added_too() {
 #[test]
 fn a_new_file_renders_whole_without_marks() {
     let rows = rows("", "# Title\n\nText.\n\n```sh\nmake\n```\n", 40);
-    assert_eq!(texts(&rows), ["Title", "", "Text.", "", "make"]);
+    assert_eq!(texts(&rows), ["█ Title", "", "Text.", "", "make"]);
     assert!(rows.iter().all(|row| bar(row).is_none()));
 }
 
 #[test]
 fn a_deleted_file_renders_whole_without_marks_and_opens_old_lines() {
     let rows = rows("# Title\n\nText.\n", "", 40);
-    assert_eq!(texts(&rows), ["Title", "", "Text."]);
+    assert_eq!(texts(&rows), ["█ Title", "", "Text."]);
     assert!(rows.iter().all(|row| bar(row).is_none()));
     let sides: Vec<_> = rows
         .iter()
@@ -192,6 +207,84 @@ fn a_deleted_file_renders_whole_without_marks_and_opens_old_lines() {
         .map(|at| at.side)
         .collect();
     assert_eq!(sides, [LineSide::Old, LineSide::Old]);
+}
+
+#[test]
+fn headings_draw_an_icon_per_level_on_a_bar_across_the_row() {
+    let before = "# One\n\nIntro.\n\n## Two\n\nText.\n";
+    let after = "# One\n\nIntro!\n\n## Two\n\nText.\n";
+    let rows = rows(before, after, 30);
+    let text = texts(&rows);
+    let one = text.iter().position(|row| row == "  █ One").expect("H1");
+    let two = text.iter().position(|row| row == "  ██ Two").expect("H2");
+    let theme = theme();
+    let mut bars = Vec::new();
+    for (index, color) in [(one, theme.border), (two, theme.status_partial)] {
+        let row = &rows[index];
+        assert_eq!(row.line.width(), 30, "{:?}", row.line);
+        let backgrounds = backgrounds(row);
+        assert_eq!(backgrounds[0], None, "the gutter stays off the bar");
+        let bar = backgrounds[1];
+        assert!(bar.is_some());
+        assert!(
+            backgrounds[1..].iter().all(|bg| *bg == bar),
+            "{:?}",
+            row.line
+        );
+        assert_ne!(bar, Some(rgb_to_color(color)), "the bar is dim");
+        let style = style_of(row, "█");
+        assert_eq!(style.fg, Some(rgb_to_color(color)));
+        assert!(style.add_modifier.contains(Modifier::BOLD));
+        bars.push(bar);
+    }
+    assert_ne!(bars[0], bars[1], "each level has its own bar");
+}
+
+#[test]
+fn a_changed_heading_keeps_its_gutter_bar_and_changed_word_emphasis() {
+    let rows = rows("# Old title\n", "# New title\n", 30);
+    assert_eq!(texts(&rows), ["▎ █ Old title", "▎ █ New title"]);
+    let theme = theme();
+    assert_eq!(bar(&rows[0]), Some(rgb_to_color(theme.status_deleted)));
+    assert_eq!(bar(&rows[1]), Some(rgb_to_color(theme.status_added)));
+    assert_eq!(
+        background(&rows[0], "Old"),
+        Some(rgb_to_color(theme.diff_deleted_emph_bg))
+    );
+    assert_eq!(
+        background(&rows[1], "New"),
+        Some(rgb_to_color(theme.diff_added_emph_bg))
+    );
+    let heading_bar = background(&rows[1], "title");
+    assert!(heading_bar.is_some());
+    assert_ne!(heading_bar, Some(rgb_to_color(theme.diff_added_emph_bg)));
+    let padding = rows[1].line.spans.last().expect("padding");
+    assert!(padding.content.trim().is_empty());
+    assert_eq!(padding.style.bg, heading_bar);
+}
+
+#[test]
+fn a_heading_in_a_new_file_fills_the_full_width() {
+    let rows = rows("", "# Title\n\nText.\n", 30);
+    assert_eq!(rows[0].line.width(), 30);
+    assert!(rows[0].line.spans[0].style.bg.is_some());
+}
+
+#[test]
+fn a_heading_has_no_bar_without_an_opaque_syntax_background() {
+    let theme = Theme {
+        syntax_theme_name: "ansi".to_string(),
+        ..theme()
+    };
+    let before = "# One\n\nIntro.\n";
+    let after = "# One\n\nIntro!\n";
+    let rows = rows_with(&theme, before, after, 30);
+    assert_eq!(texts(&rows)[0], "  █ One");
+    let style = style_of(&rows[0], "One");
+    assert_eq!(style.fg, Some(rgb_to_color(theme.border)));
+    assert!(style.add_modifier.contains(Modifier::BOLD));
+    assert!(backgrounds(&rows[0]).iter().all(Option::is_none));
+    assert_eq!(rows[0].line.width(), 7, "not padded past its text");
 }
 
 #[test]

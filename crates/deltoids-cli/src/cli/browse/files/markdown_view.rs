@@ -361,9 +361,9 @@ impl View<'_> {
 
     /// `line` after the gutter, with a bar in `bar`'s color when it has
     /// one. The line's own style goes onto its spans, so it stays off the
-    /// gutter.
+    /// gutter, and a line with a background fills the row.
     fn behind_gutter(&self, line: Line<'static>, bar: Option<Color>) -> Line<'static> {
-        let mut spans = Vec::with_capacity(line.spans.len() + 1);
+        let mut spans = Vec::with_capacity(line.spans.len() + 2);
         if !self.plain {
             spans.push(match bar {
                 Some(color) => Span::styled(GUTTER_BAR, Style::new().fg(color)),
@@ -371,11 +371,18 @@ impl View<'_> {
             });
         }
         let base = line.style;
+        let used = line.width();
         spans.extend(
             line.spans
                 .into_iter()
                 .map(|span| Span::styled(span.content, base.patch(span.style))),
         );
+        if let Some(background) = base.bg {
+            let fill = self.room().saturating_sub(used);
+            if fill > 0 {
+                spans.push(Span::styled(" ".repeat(fill), Style::new().bg(background)));
+            }
+        }
         Line::from(spans)
     }
 
@@ -556,30 +563,76 @@ struct Sheet {
     accent: Color,
     muted: Color,
     border: Color,
+    headings: [Style; 6],
 }
 
 impl Sheet {
     fn of(theme: &Theme) -> Self {
+        let background = syntax_background(theme);
+        let headings = [
+            theme.border,
+            theme.status_partial,
+            theme.status_added,
+            theme.status_copied,
+            theme.status_typechange,
+            theme.border_active,
+        ]
+        .map(|color| {
+            let style = Style::new()
+                .fg(rgb_to_color(color))
+                .add_modifier(Modifier::BOLD);
+            match background {
+                Some(base) => style.bg(rgb_to_color(blend(color, base, HEADING_TINT))),
+                None => style,
+            }
+        });
         Self {
             accent: rgb_to_color(theme.border_active),
             muted: rgb_to_color(theme.muted),
             border: rgb_to_color(theme.border),
+            headings,
         }
     }
 }
 
+/// A heading's icon per level, as in render-markdown.nvim.
+const HEADING_ICONS: [&str; 6] = ["█", "██", "███", "████", "█████", "██████"];
+
+/// How much of a heading's color tints its bar.
+const HEADING_TINT: f32 = 0.2;
+
+fn heading_index(level: u8) -> usize {
+    usize::from(level.clamp(1, 6)) - 1
+}
+
+/// The syntax theme's background, when it is a color: the `ansi` and
+/// `base16` themes leave it to the terminal.
+fn syntax_background(theme: &Theme) -> Option<(u8, u8, u8)> {
+    let color = deltoids::theme_by_name(Some(&theme.syntax_theme_name))
+        .settings
+        .background?;
+    (color.a == 0xff).then_some((color.r, color.g, color.b))
+}
+
+/// `amount` of `color` mixed into `base`.
+fn blend(color: (u8, u8, u8), base: (u8, u8, u8), amount: f32) -> (u8, u8, u8) {
+    let mix = |over: u8, under: u8| {
+        (amount * f32::from(over) + (1.0 - amount) * f32::from(under)).round() as u8
+    };
+    (
+        mix(color.0, base.0),
+        mix(color.1, base.1),
+        mix(color.2, base.2),
+    )
+}
+
 impl StyleSheet for Sheet {
     fn heading(&self, level: u8) -> Style {
-        let style = Style::new().fg(self.accent).add_modifier(Modifier::BOLD);
-        match level {
-            1 => style.add_modifier(Modifier::UNDERLINED),
-            2 => style,
-            _ => style.add_modifier(Modifier::ITALIC),
-        }
+        self.headings[heading_index(level)]
     }
 
-    fn heading_marker(&self, _level: u8) -> &str {
-        ""
+    fn heading_marker(&self, level: u8) -> &str {
+        HEADING_ICONS[heading_index(level)]
     }
 
     fn code_block_fence(&self) -> &str {

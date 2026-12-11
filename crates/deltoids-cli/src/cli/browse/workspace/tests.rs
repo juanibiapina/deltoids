@@ -2062,12 +2062,8 @@ fn enter_on_the_base_lists_its_commits_and_enter_reviews_one() {
 /// Put the cursor on the first left row that contains `label`.
 #[cfg(unix)]
 fn select_row(workspace: &mut Workspace, label: &str) {
-    let rows = left_rows(workspace);
-    let row = rows
-        .iter()
-        .position(|row| row.contains(label))
-        .unwrap_or_else(|| panic!("no row {label:?}:\n{}", rows.join("\n")));
-    click(workspace, 5, row as u16);
+    let row = row_of(workspace, label);
+    click(workspace, 5, row);
 }
 
 /// Put the cursor on the branch row named `name`, outside the stacks.

@@ -1637,7 +1637,6 @@ fn a_commit_row_previews_its_diff_and_enter_reviews_it_in_files() {
 #[cfg(unix)]
 #[test]
 fn a_custom_command_runs_on_the_line_under_the_cursor_in_a_commit_preview() {
-    use crate::cli::browse::mode::CommandTarget;
     let dir = fixture();
     let stubs = tempfile::tempdir().unwrap();
     let status = feature_status(dir.path());
@@ -1651,18 +1650,10 @@ fn a_custom_command_runs_on_the_line_under_the_cursor_in_a_commit_preview() {
     right_text(&mut workspace);
 
     let target = workspace.command_target().expect("the cursor is on a line");
-    let workdir = dir.path().canonicalize().unwrap();
-    assert_eq!(
-        CommandTarget {
-            path: target.path.parent().unwrap().canonicalize().unwrap(),
-            ..target.clone()
-        },
-        CommandTarget {
-            path: workdir,
-            line: Some(1),
-        }
-    );
+    let parent = target.path.parent().unwrap().canonicalize().unwrap();
+    assert_eq!(parent, dir.path().canonicalize().unwrap());
     assert_eq!(target.path.file_name().unwrap(), "feature.rs");
+    assert_eq!(target.line, Some(1));
 }
 
 /// The fixture in a GitButler workspace, with the reword popup open on

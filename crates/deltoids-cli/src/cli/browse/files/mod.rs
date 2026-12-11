@@ -417,9 +417,10 @@ impl FilesMode {
     /// selected file otherwise.
     pub(super) fn target_in(&self, root: &std::path::Path) -> Option<CommandTarget> {
         let column = self.shown();
-        let at_cursor = (self.focus == Focus::Diff)
-            .then(|| self.pane(column).cursor_target())
-            .flatten();
+        let at_cursor = match self.focus {
+            Focus::Diff => self.pane(column).cursor_target(),
+            Focus::Sidebar => None,
+        };
         let Some((path, anchor)) = at_cursor else {
             return Some(CommandTarget {
                 path: root.join(self.selected_file()?),

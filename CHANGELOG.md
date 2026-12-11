@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TUI: `refresh_interval` under `[tui]` reloads a pane without focus on a timer.
 - TUI: with `[theme] mode = "auto"`, follow the terminal when it switches between light and dark.
 - TUI: press `R` to turn auto refresh of panes without focus on or off for the running TUI. The left column shows `auto refresh` while a timer runs.
-- TUI: render markdown diffs and mermaid diagrams
+- TUI: render Markdown diffs and Mermaid diagrams.
 
 ### Changed
 

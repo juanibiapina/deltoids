@@ -239,7 +239,11 @@ impl View<'_> {
                 let options = Options::new(self.sheet.clone())
                     .table_width(room.min(u16::MAX as usize) as u16);
                 let text = tui_markdown::from_str_with_options(source, &options);
-                let lines = text.lines.into_iter().map(owned).collect();
+                let lines = text
+                    .lines
+                    .into_iter()
+                    .map(|line| self.sheet.without_code_panel(owned(line)))
+                    .collect();
                 (trim_blank(lines), Fit::Words)
             }
             BlockContent::Fence { language, code, .. } if language == "mermaid" => {
@@ -567,6 +571,7 @@ struct Sheet {
     muted: Color,
     border: Color,
     headings: [Style; 6],
+    code: Style,
 }
 
 impl Sheet {
@@ -589,12 +594,32 @@ impl Sheet {
                 None => style,
             }
         });
+        let accent = rgb_to_color(theme.border_active);
+        let code = match background {
+            Some(base) => {
+                Style::new()
+                    .fg(accent)
+                    .bg(rgb_to_color(blend(theme.muted, base, CODE_TINT)))
+            }
+            None => Style::new().fg(accent),
+        };
         Self {
-            accent: rgb_to_color(theme.border_active),
+            accent,
             muted: rgb_to_color(theme.muted),
             border: rgb_to_color(theme.border),
             headings,
+            code,
         }
+    }
+
+    /// `line` without the chip's background when it is a line of a code
+    /// block, which takes the inline code style as its line style: the
+    /// chip is for inline code, and a code block has no panel.
+    fn without_code_panel(&self, mut line: Line<'static>) -> Line<'static> {
+        if self.code.bg.is_some() && line.style == self.code {
+            line.style.bg = None;
+        }
+        line
     }
 }
 
@@ -603,6 +628,9 @@ const HEADING_ICONS: [&str; 6] = ["█", "██", "███", "████", 
 
 /// How much of a heading's color tints its bar.
 const HEADING_TINT: f32 = 0.2;
+
+/// How much of the muted color tints the chip behind inline code.
+const CODE_TINT: f32 = 0.4;
 
 fn heading_index(level: u8) -> usize {
     usize::from(level.clamp(1, 6)) - 1
@@ -643,7 +671,7 @@ impl StyleSheet for Sheet {
     }
 
     fn code(&self) -> Style {
-        Style::new().fg(self.accent)
+        self.code
     }
 
     fn link(&self) -> Style {
@@ -738,7 +766,7 @@ fn wrap(line: Line<'static>, width: usize) -> Vec<Line<'static>> {
     for (ch, style) in &chars[..prefix] {
         rows[0].push(*ch, *style);
     }
-    for word in words(&chars[prefix..]) {
+    for (space, word) in words(&chars[prefix..]) {
         let size: usize = word.iter().map(|(ch, _)| char_width(*ch)).sum();
         let filled = rows
             .last()
@@ -746,7 +774,7 @@ fn wrap(line: Line<'static>, width: usize) -> Vec<Line<'static>> {
         if filled > 0 && filled + 1 + size > room {
             rows.push(Row::indented(indent));
         } else if filled > 0 {
-            rows.last_mut().expect("a row").push(' ', Style::default());
+            rows.last_mut().expect("a row").push(' ', space);
         }
         for (ch, style) in word {
             if rows
@@ -763,11 +791,31 @@ fn wrap(line: Line<'static>, width: usize) -> Vec<Line<'static>> {
         .collect()
 }
 
-/// Runs of non-space characters.
-fn words(chars: &[(char, Style)]) -> impl Iterator<Item = &[(char, Style)]> {
-    chars
-        .split(|(ch, _)| ch.is_whitespace())
-        .filter(|word| !word.is_empty())
+/// Runs of non-space characters, each with the style of the first space
+/// before it: the space that joins it to the word before keeps that style.
+fn words(chars: &[(char, Style)]) -> Vec<(Style, &[(char, Style)])> {
+    let mut words = Vec::new();
+    let mut space = Style::default();
+    let mut at = 0;
+    while at < chars.len() {
+        let gap = chars[at..]
+            .iter()
+            .take_while(|(ch, _)| ch.is_whitespace())
+            .count();
+        if gap > 0 {
+            space = chars[at].1;
+        }
+        at += gap;
+        let size = chars[at..]
+            .iter()
+            .take_while(|(ch, _)| !ch.is_whitespace())
+            .count();
+        if size > 0 {
+            words.push((space, &chars[at..at + size]));
+        }
+        at += size;
+    }
+    words
 }
 
 /// Code split into rows of at most `width` columns, keeping every space.

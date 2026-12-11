@@ -306,6 +306,81 @@ fn a_heading_has_no_bar_without_an_opaque_syntax_background() {
 }
 
 #[test]
+fn inline_code_sits_on_a_chip() {
+    let rows = rows("Intro.\n", "Intro.\n\nUse `make` here.\n", 40);
+    let row = &rows[2];
+    assert_eq!(line_text(&row.line).trim_end(), "▎ Use make here.");
+    let accent = Some(rgb_to_color(theme().border_active));
+    let code = style_of(row, "make");
+    assert_eq!(code.fg, accent);
+    assert!(code.bg.is_some());
+    assert_ne!(code.bg, accent);
+    assert_eq!(background(row, "Use"), None);
+}
+
+#[test]
+fn a_changed_word_inside_inline_code_keeps_its_emphasis() {
+    let rows = rows("Run `cargo test` now.\n", "Run `cargo build` now.\n", 40);
+    let theme = theme();
+    let removed = Some(rgb_to_color(theme.diff_deleted_emph_bg));
+    let added = Some(rgb_to_color(theme.diff_added_emph_bg));
+    assert_eq!(background(&rows[0], "test"), removed);
+    assert_eq!(background(&rows[1], "build"), added);
+    let chip = background(&rows[1], "cargo");
+    assert!(chip.is_some());
+    assert_ne!(chip, added);
+}
+
+#[test]
+fn a_wrapped_line_keeps_the_chip_across_a_code_span_s_spaces() {
+    let after = "Intro.\n\nWords `a b c` then more words here.\n";
+    let rows = rows("Intro.\n", after, 20);
+    assert_eq!(
+        texts(&rows)[2..],
+        ["▎ Words a b c then", "▎ more words here."]
+    );
+    assert!(style_of(&rows[2], "a b c").bg.is_some());
+}
+
+#[test]
+fn inline_code_has_no_chip_without_an_opaque_syntax_background() {
+    let theme = Theme {
+        syntax_theme_name: "ansi".to_string(),
+        ..theme()
+    };
+    let rows = rows_with(&theme, "Intro.\n", "Intro.\n\nUse `make` here.\n", 40);
+    let code = style_of(&rows[2], "make");
+    assert_eq!(code.fg, Some(rgb_to_color(theme.border_active)));
+    assert_eq!(code.bg, None);
+}
+
+#[test]
+fn a_code_block_nested_in_a_list_item_has_no_panel() {
+    for item in [
+        "- item\n\n      indented code\n",
+        "- item\n\n  ```sh\n  make\n  ```\n",
+    ] {
+        let rows = rows("Intro.\n", &format!("Intro.\n\n{item}"), 40);
+        let code: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                let text = line_text(&row.line);
+                text.contains("indented code") || text.contains("make")
+            })
+            .collect();
+        assert!(!code.is_empty(), "{:#?}", texts(&rows));
+        for row in code {
+            assert!(
+                backgrounds(row).iter().all(Option::is_none),
+                "{:?}",
+                row.line
+            );
+            assert!(row.line.width() < 40, "{:?}", row.line);
+        }
+    }
+}
+
+#[test]
 fn gaps_and_breadcrumbs_are_muted_rows() {
     let before = "# Guide\n\n## Install\n\nOne.\n\nTwo.\n\nThree.\n";
     let after = "# Guide\n\n## Install\n\nOne.\n\nTwo.\n\nThree!\n";

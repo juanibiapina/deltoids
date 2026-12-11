@@ -1421,19 +1421,23 @@ impl DiffPane {
             return Some((&anchor.path, Some(anchor)));
         }
         let place = row.place.as_ref()?;
+        let in_hunk = |candidate: &&DiffRow| {
+            candidate
+                .place
+                .as_ref()
+                .is_none_or(|other| other.file == place.file && other.hunk == place.hunk)
+        };
         let kept = |candidate: &&DiffRow| {
             candidate.kind != Some(LineKind::Removed)
+                && candidate.place.is_some()
                 && candidate.anchor.is_some()
-                && candidate
-                    .place
-                    .as_ref()
-                    .is_some_and(|other| other.file == place.file && other.hunk == place.hunk)
         };
         let (above, below) = self.window.split_at(self.cursor.row);
         let near = below
             .iter()
+            .take_while(in_hunk)
             .find(kept)
-            .or_else(|| above.iter().rev().find(kept));
+            .or_else(|| above.iter().rev().take_while(in_hunk).find(kept));
         Some((&anchor.path, near.and_then(|row| row.anchor.as_ref())))
     }
 

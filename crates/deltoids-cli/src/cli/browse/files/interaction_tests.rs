@@ -1573,6 +1573,25 @@ fn a_custom_command_on_a_removed_line_runs_on_the_line_that_follows_it() {
 }
 
 #[test]
+fn a_custom_command_on_a_removal_at_the_end_of_a_file_runs_on_the_line_above_it() {
+    let (dir, _) = numbered_fixture(&["a.txt", "b.txt"]);
+    fs::write(dir.path().join("a.txt"), edited(|lines| lines.truncate(28))).unwrap();
+    fs::write(
+        dir.path().join("b.txt"),
+        edited(|lines| lines[0] = "x".into()),
+    )
+    .unwrap();
+    let mut mode = live(dir.path());
+    select_file(&mut mode, "a.txt");
+    open_diff(&mut mode);
+
+    assert_eq!(
+        command_target(&mut mode, dir.path()),
+        ("a.txt".into(), Some(28))
+    );
+}
+
+#[test]
 fn a_custom_command_on_a_staged_line_runs_on_its_line_in_the_working_tree() {
     let (dir, repo) = numbered_fixture(&["a.txt"]);
     let staged = edited(|lines| lines[19] = "staged 20".into());

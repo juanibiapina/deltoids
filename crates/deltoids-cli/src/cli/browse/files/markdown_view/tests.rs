@@ -355,10 +355,12 @@ fn inline_code_has_no_chip_without_an_opaque_syntax_background() {
 }
 
 #[test]
-fn a_code_block_nested_in_a_list_item_has_no_panel() {
+fn a_code_block_nested_in_a_list_item_or_quote_has_no_panel() {
     for item in [
         "- item\n\n      indented code\n",
         "- item\n\n  ```sh\n  make\n  ```\n",
+        "> quote\n>\n>     indented code\n",
+        "> quote\n>\n> ```sh\n> make\n> ```\n",
     ] {
         let rows = rows("Intro.\n", &format!("Intro.\n\n{item}"), 40);
         let code: Vec<_> = rows

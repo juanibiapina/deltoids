@@ -3812,8 +3812,7 @@ fn a_reload_after_a_failed_read_of_the_files_lists_them() {
 fn on_file_row(dir: &Path, stubs: &Path, path: &str) -> Workspace {
     let mut workspace = stacked_workspace(dir, stubs);
     press(&mut workspace, &[KeyCode::Char('z')]);
-    let row = row_of(&mut workspace, &format!(" {path}"));
-    click(&mut workspace, 5, row);
+    select_row(&mut workspace, &format!(" {path}"));
     workspace
 }
 
@@ -3978,8 +3977,7 @@ fn z_beats_a_custom_command_only_where_it_toggles_the_files() {
     let mut workspace = stacked_workspace(dir.path(), stubs.path());
     press(&mut workspace, &[KeyCode::Char('z')]);
     for text in ["[upper]", "u2 finish upper", " upper.md", "parked"] {
-        let row = row_of(&mut workspace, text);
-        click(&mut workspace, 5, row);
+        select_row(&mut workspace, text);
         assert!(workspace.reserves_key(KeyCode::Char('z')), "{text}");
     }
 

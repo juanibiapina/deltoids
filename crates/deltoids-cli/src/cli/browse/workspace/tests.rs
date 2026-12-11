@@ -1747,8 +1747,7 @@ fn land_workspace(dir: &Path, stubs: &Path, status: &Path, remote: Option<&str>)
 /// Select the row that holds `text`, and press `m`.
 #[cfg(unix)]
 fn press_m_on(workspace: &mut Workspace, text: &str) {
-    let row = row_of(workspace, text);
-    click(workspace, 5, row);
+    select_row(workspace, text);
     press(workspace, &[KeyCode::Char('m')]);
 }
 
@@ -1977,8 +1976,7 @@ fn a_commit_move_runs_nothing_when_the_commit_or_the_lane_is_gone_since_m() {
             "but status no longer lists the lane feature.".to_string(),
         ),
     ];
-    let row = row_of(&mut workspace, "u2 finish upper");
-    click(&mut workspace, 5, row);
+    select_row(&mut workspace, "u2 finish upper");
 
     for (after, message) in cases {
         fs::write(&status, &before).unwrap();
@@ -2121,8 +2119,7 @@ fn a_lane_action_runs_nothing_when_the_lane_changed_since_m() {
         (3, Some(&upper), changed),
         (5, None, "but status no longer lists the lane upper."),
     ];
-    let row = row_of(&mut workspace, "[upper]");
-    click(&mut workspace, 5, row);
+    select_row(&mut workspace, "[upper]");
 
     for (downs, after, message) in cases {
         fs::write(&status, &before).unwrap();
@@ -2181,8 +2178,7 @@ fn m_is_reserved_only_on_an_applied_lane_or_its_commits_in_the_side_list() {
         ("abcd add feature", true),
         ("parked", false),
     ] {
-        let row = row_of(&mut workspace, text);
-        click(&mut workspace, 5, row);
+        select_row(&mut workspace, text);
         assert_eq!(
             workspace.reserves_key(KeyCode::Char('m')),
             reserved,
@@ -2190,8 +2186,7 @@ fn m_is_reserved_only_on_an_applied_lane_or_its_commits_in_the_side_list() {
         );
     }
 
-    let row = row_of(&mut workspace, "[feature]");
-    click(&mut workspace, 5, row);
+    select_row(&mut workspace, "[feature]");
     focus_main(&mut workspace);
     assert!(!workspace.reserves_key(KeyCode::Char('m')));
 }
@@ -2415,8 +2410,7 @@ fn rename_workspace(dir: &Path, stubs: &Path, status: &Path) -> Workspace {
 /// Select the row that holds `text`, and press `r`.
 #[cfg(unix)]
 fn press_r_on(workspace: &mut Workspace, text: &str) {
-    let row = row_of(workspace, text);
-    click(workspace, 5, row);
+    select_row(workspace, text);
     press(workspace, &[KeyCode::Char('r')]);
 }
 
@@ -2536,8 +2530,7 @@ fn a_pushed_lane_or_one_with_a_pull_request_warns_that_the_remote_branch_stays()
     let lane = status_branch("fe", "feature", &[("abcd", &feature, "add feature")]);
     let status = write_status(dir.path(), &[std::slice::from_ref(&lane)]);
     let mut workspace = rename_workspace(dir.path(), stubs.path(), &status);
-    let row = row_of(&mut workspace, "[feature]");
-    click(&mut workspace, 5, row);
+    select_row(&mut workspace, "[feature]");
     let warning = "The remote branch fork/feature stays. The next push creates \
                    fork/renamed. Delete fork/feature yourself.";
     let mut popup_after = |lane: String| {
@@ -2632,8 +2625,7 @@ fn r_is_reserved_on_an_applied_lane_or_a_commit_in_the_side_list() {
         ("abcd add feature", true),
         ("parked", false),
     ] {
-        let row = row_of(&mut workspace, text);
-        click(&mut workspace, 5, row);
+        select_row(&mut workspace, text);
         assert_eq!(
             workspace.reserves_key(KeyCode::Char('r')),
             reserved,
@@ -2641,8 +2633,7 @@ fn r_is_reserved_on_an_applied_lane_or_a_commit_in_the_side_list() {
         );
     }
 
-    let row = row_of(&mut workspace, "[feature]");
-    click(&mut workspace, 5, row);
+    select_row(&mut workspace, "[feature]");
     focus_main(&mut workspace);
     assert!(!workspace.reserves_key(KeyCode::Char('r')));
 }
@@ -2682,8 +2673,7 @@ fn remove_workspace(dir: &Path, stubs: &Path, status: &Path) -> Workspace {
 /// Select the row that holds `text`, and press `d`.
 #[cfg(unix)]
 fn press_d_on(workspace: &mut Workspace, text: &str) {
-    let row = row_of(workspace, text);
-    click(workspace, 5, row);
+    select_row(workspace, text);
     press(workspace, &[KeyCode::Char('d')]);
 }
 
@@ -2755,8 +2745,7 @@ fn enter_on_a_lane_choice_runs_it_on_the_lane_by_its_name() {
     let status = feature_status(dir.path());
     let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
 
-    let row = row_of(&mut workspace, "[feature]");
-    click(&mut workspace, 5, row);
+    select_row(&mut workspace, "[feature]");
     for downs in 1..=3 {
         press(&mut workspace, &[KeyCode::Char('d')]);
         press(&mut workspace, &vec![KeyCode::Down; downs]);
@@ -2820,8 +2809,7 @@ fn esc_or_enter_on_cancel_closes_the_removal_popup_and_runs_nothing() {
     let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
 
     for text in ["[feature]", "abcd add feature"] {
-        let row = row_of(&mut workspace, text);
-        click(&mut workspace, 5, row);
+        select_row(&mut workspace, text);
         for keys in [&[KeyCode::Esc][..], &[KeyCode::Enter]] {
             press(&mut workspace, &[KeyCode::Char('d')]);
             assert!(workspace.captures_text_input(), "{text}");
@@ -3081,8 +3069,7 @@ fn d_is_reserved_only_on_an_applied_lane_or_its_commits_in_the_side_list() {
         ("parked", false),
         ("(common base)", false),
     ] {
-        let row = row_of(&mut workspace, text);
-        click(&mut workspace, 5, row);
+        select_row(&mut workspace, text);
         assert_eq!(
             workspace.reserves_key(KeyCode::Char('d')),
             reserved,
@@ -3090,8 +3077,7 @@ fn d_is_reserved_only_on_an_applied_lane_or_its_commits_in_the_side_list() {
         );
     }
 
-    let row = row_of(&mut workspace, "[feature]");
-    click(&mut workspace, 5, row);
+    select_row(&mut workspace, "[feature]");
     focus_main(&mut workspace);
     assert!(!workspace.reserves_key(KeyCode::Char('d')));
 }
@@ -3348,8 +3334,7 @@ fn open_urls_with(workspace: &mut Workspace, opener: &Path) {
 /// Select the row that holds `text`, and press `o`.
 #[cfg(unix)]
 fn press_o_on(workspace: &mut Workspace, text: &str) {
-    let row = row_of(workspace, text);
-    click(workspace, 5, row);
+    select_row(workspace, text);
     press(workspace, &[KeyCode::Char('o')]);
 }
 
@@ -3542,8 +3527,7 @@ fn o_beats_a_custom_command_only_on_a_lane_with_the_url_of_a_pull_request() {
     let opener = missing_opener(stubs.path());
     let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
     let reserved = |workspace: &mut Workspace, text: &str| {
-        let row = row_of(workspace, text);
-        click(workspace, 5, row);
+        select_row(workspace, text);
         workspace.reserves_key(KeyCode::Char('o'))
     };
 

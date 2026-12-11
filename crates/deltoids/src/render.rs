@@ -372,17 +372,7 @@ fn render_subhunk(
             LineKind::Added => {
                 let emphasis = plus_emphasis.next().expect("emphasis per added line");
                 let ranges = highlighter.added(content);
-                if new_file {
-                    output.push(render_diff_line(
-                        &LineKind::Context,
-                        content,
-                        &ranges,
-                        width,
-                        fill,
-                        theme,
-                    ));
-                    continue;
-                }
+                let kind = if new_file { &LineKind::Context } else { kind };
                 output.push(render_diff_line_with_emphasis(
                     kind, content, emphasis, &ranges, width, fill, theme,
                 ));

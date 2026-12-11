@@ -109,6 +109,7 @@ pub fn render_hunk(
     width: usize,
     fill: BgFill,
     theme: &Theme,
+    new_file: bool,
 ) -> Vec<String> {
     let mut output = Vec::new();
 
@@ -150,6 +151,7 @@ pub fn render_hunk(
                     width,
                     fill,
                     theme,
+                    new_file,
                 ));
             }
         }
@@ -332,13 +334,15 @@ fn render_diff_line_with_emphasis(
 
 /// Render a run of consecutive +/- lines with intraline emphasis. Feeds each
 /// line to the correct side of `highlighter` in source order so multi-line
-/// scopes stay in color across the run.
+/// scopes stay in color across the run. In a new file (`new_file`), added
+/// lines draw like context lines, without the added background.
 fn render_subhunk(
     lines: &[(LineKind, &str)],
     highlighter: &mut HunkHighlighter,
     width: usize,
     fill: BgFill,
     theme: &Theme,
+    new_file: bool,
 ) -> Vec<String> {
     let mut minus_lines: Vec<&str> = Vec::new();
     let mut plus_lines: Vec<&str> = Vec::new();
@@ -368,6 +372,17 @@ fn render_subhunk(
             LineKind::Added => {
                 let emphasis = plus_emphasis.next().expect("emphasis per added line");
                 let ranges = highlighter.added(content);
+                if new_file {
+                    output.push(render_diff_line(
+                        &LineKind::Context,
+                        content,
+                        &ranges,
+                        width,
+                        fill,
+                        theme,
+                    ));
+                    continue;
+                }
                 output.push(render_diff_line_with_emphasis(
                     kind, content, emphasis, &ranges, width, fill, theme,
                 ));
@@ -680,7 +695,14 @@ mod tests {
             ],
             ancestors: Vec::new(),
         };
-        let lines = render_hunk(&hunk, Some("TypeScriptReact"), 80, BgFill::Spaces, &theme);
+        let lines = render_hunk(
+            &hunk,
+            Some("TypeScriptReact"),
+            80,
+            BgFill::Spaces,
+            &theme,
+            false,
+        );
         // Body rows follow the 3-line line-number box.
         let body = &lines[3..];
         let first = fg_set(&body[0]); // "/**"
@@ -708,6 +730,7 @@ mod tests {
             80,
             BgFill::Spaces,
             &theme,
+            false,
         );
         let standalone_set = fg_set(&standalone[3]);
         assert_ne!(
@@ -740,7 +763,14 @@ mod tests {
             ],
             ancestors: Vec::new(),
         };
-        let lines = render_hunk(&hunk, Some("TypeScriptReact"), 80, BgFill::Spaces, &theme);
+        let lines = render_hunk(
+            &hunk,
+            Some("TypeScriptReact"),
+            80,
+            BgFill::Spaces,
+            &theme,
+            false,
+        );
         let body = &lines[3..];
         // Comment color from the intro context line.
         let comment = fg_set(&body[1]);
@@ -913,7 +943,7 @@ mod tests {
     fn render_hunk_includes_breadcrumb_when_ancestors_present() {
         let theme = Theme::default();
         let hunk = rust_function_hunk();
-        let lines = render_hunk(&hunk, Some("Rust"), 80, BgFill::AnsiErase, &theme);
+        let lines = render_hunk(&hunk, Some("Rust"), 80, BgFill::AnsiErase, &theme, false);
         assert!(lines.iter().any(|l| l.contains("┐")));
     }
 
@@ -937,7 +967,7 @@ mod tests {
         let render = |diff: &Diff| -> Vec<String> {
             diff.hunks()
                 .iter()
-                .flat_map(|h| render_hunk(h, diff.highlight(), 120, BgFill::Spaces, &theme))
+                .flat_map(|h| render_hunk(h, diff.highlight(), 120, BgFill::Spaces, &theme, false))
                 .collect()
         };
 
@@ -957,8 +987,8 @@ mod tests {
             }],
             ancestors: Vec::new(),
         };
-        let highlighted = render_hunk(&hunk, Some("Dockerfile"), 80, BgFill::Spaces, &theme);
-        let plain = render_hunk(&hunk, None, 80, BgFill::Spaces, &theme);
+        let highlighted = render_hunk(&hunk, Some("Dockerfile"), 80, BgFill::Spaces, &theme, false);
+        let plain = render_hunk(&hunk, None, 80, BgFill::Spaces, &theme, false);
         assert!(
             highlighted.iter().any(|l| l.contains("\x1b[38;2;")),
             "expected a truecolor foreground escape, got {highlighted:?}"
@@ -970,8 +1000,26 @@ mod tests {
     fn render_hunk_added_line_carries_added_bg() {
         let theme = Theme::default();
         let hunk = rust_function_hunk();
-        let lines = render_hunk(&hunk, Some("Rust"), 80, BgFill::AnsiErase, &theme);
+        let lines = render_hunk(&hunk, Some("Rust"), 80, BgFill::AnsiErase, &theme, false);
         assert!(lines.iter().any(|l| l.contains("\x1b[48;2;0;40;0m")));
+    }
+
+    #[test]
+    fn a_new_file_renders_added_lines_without_added_bg() {
+        let theme = Theme::default();
+        let diff = Diff::compute("", "fn a() {\n    1;\n}\n", "a.rs");
+        let added_bg = rgb_to_ansi_bg(
+            theme.diff_added_bg.0,
+            theme.diff_added_bg.1,
+            theme.diff_added_bg.2,
+        );
+        let lines: Vec<String> = diff
+            .hunks()
+            .iter()
+            .flat_map(|h| render_hunk(h, diff.highlight(), 80, BgFill::AnsiErase, &theme, true))
+            .collect();
+        assert!(lines.iter().any(|l| l.contains("fn")), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains(&added_bg)), "{lines:?}");
     }
 
     #[test]
@@ -992,7 +1040,7 @@ mod tests {
             ],
             ancestors: Vec::new(),
         };
-        let lines = render_hunk(&hunk, Some("Rust"), 80, BgFill::AnsiErase, &theme);
+        let lines = render_hunk(&hunk, Some("Rust"), 80, BgFill::AnsiErase, &theme, false);
         // No ancestors -> a 3-line line-number box precedes the change run
         // (removed first, added second).
         assert_eq!(lines.len(), 5);
@@ -1053,6 +1101,7 @@ mod tests {
             80,
             BgFill::AnsiErase,
             &theme,
+            false,
         );
         // 3-line line-number box, then removed×3, added×3.
         assert_eq!(
@@ -1079,7 +1128,7 @@ mod tests {
             ],
             ancestors: Vec::new(),
         };
-        let lines = render_hunk(&hunk, Some("Rust"), 80, BgFill::AnsiErase, &theme);
+        let lines = render_hunk(&hunk, Some("Rust"), 80, BgFill::AnsiErase, &theme, false);
         for line in &lines {
             assert!(
                 !line.contains("\x1b[48;2;144;16;17m"),
@@ -1096,7 +1145,7 @@ mod tests {
     fn render_hunk_uses_erase_eol_in_ansi_mode() {
         let theme = Theme::default();
         let hunk = rust_function_hunk();
-        let lines = render_hunk(&hunk, Some("Rust"), 80, BgFill::AnsiErase, &theme);
+        let lines = render_hunk(&hunk, Some("Rust"), 80, BgFill::AnsiErase, &theme, false);
         assert!(lines.iter().any(|l| l.contains("\x1b[0K")));
     }
 
@@ -1112,7 +1161,7 @@ mod tests {
             }],
             ancestors: Vec::new(),
         };
-        let lines = render_hunk(&hunk, Some("Rust"), 20, BgFill::Spaces, &theme);
+        let lines = render_hunk(&hunk, Some("Rust"), 20, BgFill::Spaces, &theme, false);
         // The line-number box occupies the first 3 lines; the padded diff
         // line follows.
         let line = &lines[3];
@@ -1136,7 +1185,7 @@ mod tests {
             }],
             ancestors: Vec::new(),
         };
-        let lines = render_hunk(&hunk, Some("Rust"), 80, BgFill::Spaces, &theme);
+        let lines = render_hunk(&hunk, Some("Rust"), 80, BgFill::Spaces, &theme, false);
         let border_fg = rgb_to_ansi_fg(theme.border.0, theme.border.1, theme.border.2);
         assert!(lines[0].contains("┐"), "top box corner");
         assert!(lines[0].contains(&border_fg), "box carries border fg");

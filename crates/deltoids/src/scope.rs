@@ -370,6 +370,12 @@ impl Diff {
         &self.updated
     }
 
+    /// Whether the original side is empty, so every line of the file is
+    /// added. Renderers draw such a file without the added background.
+    pub fn is_new_file(&self) -> bool {
+        self.original.is_empty()
+    }
+
     /// Returns the enriched hunks.
     pub fn hunks(&self) -> &[Hunk] {
         &self.hunks

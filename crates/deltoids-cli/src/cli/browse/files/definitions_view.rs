@@ -69,6 +69,7 @@ pub(super) fn render_block(
         detail,
         rows: Vec::new(),
         highlight: None,
+        new_file: false,
     };
     match body {
         FileBody::Diff(diff) => block.diff(diff),
@@ -89,6 +90,8 @@ struct Block<'a> {
     detail: Detail,
     rows: Vec<DiffRow>,
     highlight: Option<String>,
+    /// The whole file is added, so its added definitions stay untinted.
+    new_file: bool,
 }
 
 impl Block<'_> {
@@ -97,6 +100,7 @@ impl Block<'_> {
             return self.note("no text changes");
         }
         self.highlight = diff.highlight().map(str::to_string);
+        self.new_file = diff.is_new_file();
         match diff.definitions() {
             Some(definitions) if !definitions.is_empty() => self.definitions(definitions),
             _ => {
@@ -319,7 +323,7 @@ impl Block<'_> {
             " ".repeat(self.width.saturating_sub(used + counts_width)),
         ));
         spans.extend(counts);
-        if let Some(bg) = tint(change, self.theme) {
+        if let Some(bg) = tint(change, self.new_file, self.theme) {
             for span in &mut spans {
                 span.style = span.style.bg(bg);
             }
@@ -431,9 +435,11 @@ fn marker(status: &Status, theme: &Theme) -> (&'static str, ratatui::style::Colo
 /// The background of a changed definition's row, following its marker:
 /// the diff's added or deleted line background for an added or removed
 /// definition, the theme's changed-definition background for any other
-/// whose own lines changed. None when its own lines are unchanged.
-fn tint(change: &DefinitionChange, theme: &Theme) -> Option<ratatui::style::Color> {
+/// whose own lines changed. None when its own lines are unchanged, and for
+/// an added definition in a new file, whose diff lines draw untinted too.
+fn tint(change: &DefinitionChange, new_file: bool, theme: &Theme) -> Option<ratatui::style::Color> {
     let rgb = match change.status {
+        Status::Added if new_file => return None,
         Status::Added => theme.diff_added_bg,
         Status::Removed => theme.diff_deleted_bg,
         _ if change.lines != (0, 0) => theme.definition_changed_bg,

@@ -15,6 +15,31 @@ fn compute_empty_returns_empty() {
 }
 
 // -----------------------------------------------------------------------
+// Diff::is_new_file tests
+// -----------------------------------------------------------------------
+
+#[test]
+fn a_diff_from_empty_content_is_a_new_file() {
+    assert!(Diff::compute("", "a\n", "x.rs").is_new_file());
+}
+
+#[test]
+fn a_modified_file_is_not_a_new_file() {
+    assert!(!Diff::compute("a\n", "b\n", "x.rs").is_new_file());
+}
+
+#[test]
+fn a_new_function_in_an_existing_file_is_not_a_new_file() {
+    let diff = Diff::compute("fn a() {}\n", "fn a() {}\n\nfn b() {\n    1;\n}\n", "x.rs");
+    assert!(
+        diff.hunks()
+            .iter()
+            .all(|hunk| hunk.lines.iter().all(|line| line.kind == LineKind::Added))
+    );
+    assert!(!diff.is_new_file());
+}
+
+// -----------------------------------------------------------------------
 // Diff::expand tests
 // -----------------------------------------------------------------------
 

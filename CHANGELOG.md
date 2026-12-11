@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Use the dark diff colors of delta in dark mode.
+- Show the lines of a new file without the green added background in the pager, the TUI, and the reviewer.
 
 ### Fixed
 

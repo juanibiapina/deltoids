@@ -420,6 +420,34 @@ fn changed_definitions_are_tinted_like_diff_lines() {
 }
 
 #[test]
+fn a_new_files_definitions_are_not_tinted() {
+    let file = ResolvedFile {
+        file: file_diff("src/a.rs"),
+        before: String::new(),
+        after: "fn fresh() {\n    1;\n}\n\nstruct Fresh {\n    x: u8,\n}\n".to_string(),
+    };
+    let mut state = make_state(&[file]);
+    state.sidebar.select_file_index(0, 20);
+    state.snap_diff_to_selected_file();
+    press(&mut state, KeyCode::Char('o'));
+    pane(&mut state);
+    let rows: Vec<_> = state
+        .unstaged
+        .rows()
+        .iter()
+        .filter(|row| line_text(&row.line).contains("+ "))
+        .collect();
+    assert_eq!(rows.len(), 2, "{:?}", state.unstaged.rows());
+    for row in rows {
+        assert!(
+            row.line.spans.iter().all(|span| span.style.bg.is_none()),
+            "{:?}",
+            row.line
+        );
+    }
+}
+
+#[test]
 fn a_definitions_signature_is_highlighted() {
     let mut state = on_file(0);
     press(&mut state, KeyCode::Char('o'));

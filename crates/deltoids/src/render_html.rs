@@ -44,14 +44,23 @@ use crate::{DiffLine, Hunk, HunkRun, LineKind, ScopeNode};
 /// trailing gap divider stands in for the unshown lines so the client can
 /// expand them. The returned string is the inner HTML the web app injects into
 /// its diff container. The first changed row across all hunks carries a
-/// `data-first-change` attribute.
+/// `data-first-change` attribute. `new_file` (from `Diff::is_new_file`) adds
+/// the `new-file` class to each hunk, so the stylesheet can drop the added
+/// background of a file that is all additions.
 pub fn render_file_html(
     hunks: &[Hunk],
     highlight: Option<&str>,
     syntax_theme: Option<&str>,
     total_new_lines: usize,
+    new_file: bool,
 ) -> String {
-    render_hunks_html(hunks, highlight, syntax_theme, Some(total_new_lines))
+    render_hunks_html(
+        hunks,
+        highlight,
+        syntax_theme,
+        Some(total_new_lines),
+        new_file,
+    )
 }
 
 fn render_hunks_html(
@@ -59,7 +68,9 @@ fn render_hunks_html(
     highlight: Option<&str>,
     syntax_theme: Option<&str>,
     total_new_lines: Option<usize>,
+    new_file: bool,
 ) -> String {
+    let hunk_class = if new_file { "hunk new-file" } else { "hunk" };
     let theme = crate::theme_by_name(syntax_theme);
     let mut html = String::new();
     let mut first_change_emitted = false;
@@ -83,7 +94,9 @@ fn render_hunks_html(
                 render_gap(prev_new_end, prev_old_end, count, &mut html);
             }
         }
-        html.push_str(&format!("<div class=\"hunk\" data-hunk=\"{index}\">"));
+        html.push_str(&format!(
+            "<div class=\"{hunk_class}\" data-hunk=\"{index}\">"
+        ));
         render_hunk_html(hunk, highlight, theme, &mut first_change_emitted, &mut html);
         prev_end = Some((
             hunk.new_start + hunk_new_span(hunk),
@@ -497,7 +510,7 @@ mod tests {
             lines: vec![line(LineKind::Context, "let x = 1;")],
             ancestors: Vec::new(),
         };
-        let html = render_hunks_html(&[hunk], None, None, None);
+        let html = render_hunks_html(&[hunk], None, None, None, false);
         assert!(html.contains("class=\"row context\""));
         assert!(!html.contains("data-first-change"));
         // No scope: line-number header.
@@ -523,7 +536,7 @@ mod tests {
                 text: "fn my_func() {".to_string(),
             }],
         };
-        let html = render_hunks_html(&[hunk], None, None, None);
+        let html = render_hunks_html(&[hunk], None, None, None, false);
         assert_eq!(html.matches("data-first-change").count(), 1);
         // The marker is on a removed row, before the added rows.
         let marker = html.find("data-first-change").unwrap();
@@ -543,7 +556,7 @@ mod tests {
             lines: vec![line(LineKind::Added, "if a < b && c > d {")],
             ancestors: Vec::new(),
         };
-        let html = render_hunks_html(&[hunk], None, None, None);
+        let html = render_hunks_html(&[hunk], None, None, None, false);
         assert!(html.contains("&lt;"));
         assert!(html.contains("&gt;"));
         assert!(html.contains("&amp;"));
@@ -615,7 +628,7 @@ mod tests {
             lines: vec![line(LineKind::Context, "omega")],
             ancestors: Vec::new(),
         };
-        let html = render_hunks_html(&[first, second], None, None, None);
+        let html = render_hunks_html(&[first, second], None, None, None, false);
 
         assert_eq!(html.matches("class=\"gap\"").count(), 1);
         assert!(html.contains("data-gap-lines=\"7\""));
@@ -639,7 +652,7 @@ mod tests {
             lines: vec![line(LineKind::Added, "x")],
             ancestors: Vec::new(),
         };
-        let html = render_hunks_html(&[hunk], None, None, None);
+        let html = render_hunks_html(&[hunk], None, None, None, false);
         assert_eq!(html.matches("class=\"gap\"").count(), 1);
         assert!(html.contains("data-gap-lines=\"4\""));
         assert!(html.contains("data-gap-new-start=\"1\""));
@@ -656,7 +669,7 @@ mod tests {
             lines: vec![line(LineKind::Added, "x")],
             ancestors: Vec::new(),
         };
-        assert!(!render_hunks_html(&[hunk], None, None, None).contains("class=\"gap\""));
+        assert!(!render_hunks_html(&[hunk], None, None, None, false).contains("class=\"gap\""));
     }
 
     #[test]
@@ -674,7 +687,7 @@ mod tests {
             ],
             ancestors: Vec::new(),
         };
-        let html = render_file_html(&[hunk], None, None, 10);
+        let html = render_file_html(&[hunk], None, None, 10, false);
         assert_eq!(html.matches("class=\"gap\"").count(), 1);
         assert!(html.contains("data-gap-lines=\"7\""));
         assert!(html.contains("data-gap-new-start=\"4\""));
@@ -692,7 +705,31 @@ mod tests {
             ancestors: Vec::new(),
         };
         // Hunk covers new lines 1..=2 and the file is 2 lines: nothing below.
-        assert!(!render_file_html(&[hunk], None, None, 2).contains("class=\"gap\""));
+        assert!(!render_file_html(&[hunk], None, None, 2, false).contains("class=\"gap\""));
+    }
+
+    #[test]
+    fn a_new_file_marks_its_hunks_and_keeps_added_rows() {
+        let hunk = Hunk {
+            old_start: 0,
+            new_start: 1,
+            lines: vec![line(LineKind::Added, "a"), line(LineKind::Added, "b")],
+            ancestors: Vec::new(),
+        };
+        let html = render_file_html(&[hunk], None, None, 2, true);
+        assert!(html.contains("<div class=\"hunk new-file\""), "{html}");
+        assert_eq!(html.matches("class=\"row added\"").count(), 2, "{html}");
+    }
+
+    #[test]
+    fn a_modified_file_has_no_new_file_class() {
+        let hunk = Hunk {
+            old_start: 1,
+            new_start: 1,
+            lines: vec![line(LineKind::Context, "a"), line(LineKind::Added, "b")],
+            ancestors: Vec::new(),
+        };
+        assert!(!render_file_html(&[hunk], None, None, 2, false).contains("new-file"));
     }
 
     #[test]
@@ -705,7 +742,7 @@ mod tests {
             lines: vec![line(LineKind::Added, "a")],
             ancestors: Vec::new(),
         };
-        assert!(!render_hunks_html(&[hunk], None, None, None).contains("class=\"gap\""));
+        assert!(!render_hunks_html(&[hunk], None, None, None, false).contains("class=\"gap\""));
     }
 
     #[test]
@@ -716,7 +753,7 @@ mod tests {
             lines: vec![line(LineKind::Added, "solo")],
             ancestors: Vec::new(),
         };
-        let html = render_hunks_html(&[hunk], None, None, None);
+        let html = render_hunks_html(&[hunk], None, None, None, false);
         assert!(!html.contains("class=\"gap\""));
     }
 
@@ -736,7 +773,7 @@ mod tests {
             lines: vec![line(LineKind::Added, "c")],
             ancestors: Vec::new(),
         };
-        let html = render_hunks_html(&[first, second], None, None, None);
+        let html = render_hunks_html(&[first, second], None, None, None, false);
         assert!(!html.contains("class=\"gap\""));
     }
 
@@ -754,7 +791,7 @@ mod tests {
             lines: vec![line(LineKind::Added, "c")],
             ancestors: Vec::new(),
         };
-        let html = render_hunks_html(&[first, second], None, None, None);
+        let html = render_hunks_html(&[first, second], None, None, None, false);
         assert!(html.contains("1 unmodified line<"));
     }
 
@@ -771,7 +808,7 @@ mod tests {
             ],
             ancestors: Vec::new(),
         };
-        let html = render_hunks_html(&[hunk], None, None, None);
+        let html = render_hunks_html(&[hunk], None, None, None, false);
         assert!(html.contains("class=\"emph\""));
     }
 }

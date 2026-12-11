@@ -309,6 +309,7 @@ impl FileRender<'_> {
                     diff.highlight(),
                     self.width,
                     self.theme,
+                    diff.is_new_file(),
                     &keep_going,
                     callback,
                 )
@@ -318,6 +319,7 @@ impl FileRender<'_> {
                     diff.highlight(),
                     self.width,
                     self.theme,
+                    diff.is_new_file(),
                     &keep_going,
                     callback,
                 )
@@ -2042,6 +2044,28 @@ mod tests {
         assert!(texts.iter().any(|t| t.contains("hello")), "{texts:#?}");
         assert!(texts.iter().any(|t| t.contains("world")), "{texts:#?}");
         assert_eq!(window_files(&state), ["foo.txt"]);
+    }
+
+    #[test]
+    fn a_new_file_draws_added_lines_without_the_added_background() {
+        let mut state = make_state(&[long_file("a.rs", 3)]);
+        state.visible_diff_window(DrawBudget::Full);
+        let added_bg = deltoids::render_tui::rgb_to_color(theme().diff_added_bg);
+        let added: Vec<&DiffRow> = state
+            .unstaged
+            .rows()
+            .iter()
+            .filter(|row| row.kind == Some(LineKind::Added))
+            .collect();
+        assert_eq!(added.len(), 3);
+        assert!(
+            state.unstaged.rows().iter().all(|row| row
+                .line
+                .spans
+                .iter()
+                .all(|s| s.style.bg != Some(added_bg))),
+            "a new file draws no added background"
+        );
     }
 
     #[test]

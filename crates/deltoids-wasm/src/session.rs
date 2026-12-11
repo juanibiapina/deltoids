@@ -64,6 +64,7 @@ pub fn html(id: u32, theme: &str) -> Option<String> {
             session.diff.highlight(),
             theme_opt(theme),
             session.new_lines,
+            session.diff.is_new_file(),
         ))
     })
 }
@@ -130,14 +131,16 @@ mod tests {
 
     #[test]
     fn a_session_renders_like_a_one_shot_render_in_every_theme() {
-        let id = open(BEFORE, AFTER, "src/lib.rs");
-        for theme in ["", "GitHub"] {
-            assert_eq!(
-                html(id, theme).unwrap(),
-                crate::render_html(BEFORE, AFTER, "src/lib.rs", theme)
-            );
+        for before in [BEFORE, ""] {
+            let id = open(before, AFTER, "src/lib.rs");
+            for theme in ["", "GitHub"] {
+                assert_eq!(
+                    html(id, theme).unwrap(),
+                    crate::render_html(before, AFTER, "src/lib.rs", theme)
+                );
+            }
+            close(id);
         }
-        close(id);
     }
 
     #[test]

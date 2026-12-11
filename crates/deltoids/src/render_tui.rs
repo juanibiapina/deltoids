@@ -210,7 +210,7 @@ fn render_hunk_rows_while(
     theme: &Theme,
     keep_going: &impl Fn() -> bool,
 ) -> Option<Vec<HunkRow>> {
-    render_hunk_rows_with_preview(hunk, highlight, width, theme, keep_going, None)
+    render_hunk_rows_with_preview(hunk, highlight, width, theme, false, keep_going, None)
 }
 
 /// Number of rows published in the first render preview.
@@ -221,11 +221,14 @@ pub type HunkPreview<'a> = &'a mut dyn FnMut(&[HunkRow]);
 
 /// Render a hunk and optionally publish its first [`PREVIEW_ROWS`] rows once.
 /// Preview rows use the same highlighting and line identities as the final rows.
+/// In a new file (`new_file`, from `Diff::is_new_file`), added lines draw
+/// without the added background.
 pub fn render_hunk_rows_with_preview(
     hunk: &Hunk,
     highlight: Option<&str>,
     width: usize,
     theme: &Theme,
+    new_file: bool,
     keep_going: &impl Fn() -> bool,
     preview: Option<HunkPreview<'_>>,
 ) -> Option<Vec<HunkRow>> {
@@ -253,7 +256,11 @@ pub fn render_hunk_rows_with_preview(
     output.extend(render_hunk_body_into(
         hunk,
         highlight,
-        RenderSettings { width, theme },
+        RenderSettings {
+            width,
+            theme,
+            new_file,
+        },
         keep_going,
         &mut preview,
     )?);
@@ -261,18 +268,24 @@ pub fn render_hunk_rows_with_preview(
 }
 
 /// Render a body and optionally publish its first [`PREVIEW_ROWS`] rows once.
+/// `new_file` works as in [`render_hunk_rows_with_preview`].
 pub fn render_hunk_body_rows_with_preview(
     hunk: &Hunk,
     highlight: Option<&str>,
     width: usize,
     theme: &Theme,
+    new_file: bool,
     keep_going: &impl Fn() -> bool,
     preview: Option<HunkPreview<'_>>,
 ) -> Option<Vec<HunkRow>> {
     render_hunk_body_into(
         hunk,
         highlight,
-        RenderSettings { width, theme },
+        RenderSettings {
+            width,
+            theme,
+            new_file,
+        },
         keep_going,
         &mut Preview::new(&[], preview),
     )
@@ -282,6 +295,8 @@ pub fn render_hunk_body_rows_with_preview(
 struct RenderSettings<'a> {
     width: usize,
     theme: &'a Theme,
+    /// The whole file is added: added lines draw without the added background.
+    new_file: bool,
 }
 
 struct Preview<'a> {
@@ -483,7 +498,11 @@ fn render_subhunk(
     preview: &mut Preview<'_>,
     prefix: &[HunkRow],
 ) -> Option<Vec<HunkRow>> {
-    let RenderSettings { width, theme } = settings;
+    let RenderSettings {
+        width,
+        theme,
+        new_file,
+    } = settings;
     let mut rendered = Vec::new();
     let minus_contents: Vec<&str> = lines
         .iter()
@@ -523,14 +542,13 @@ fn render_subhunk(
             LineKind::Added => {
                 let emphasis = plus_emphasis.next().expect("emphasis per added line");
                 let ranges = highlighter.added(&line.content);
-                let emitted = render_emphasized_line(
-                    &line.content,
-                    emphasis,
-                    LineKind::Added,
-                    &ranges,
-                    width,
-                    theme,
-                );
+                let kind = if new_file {
+                    LineKind::Context
+                } else {
+                    LineKind::Added
+                };
+                let emitted =
+                    render_emphasized_line(&line.content, emphasis, kind, &ranges, width, theme);
                 push_source_rows(&mut rendered, emitted, source_line);
             }
             LineKind::Context => {}
@@ -564,7 +582,7 @@ fn render_emphasized_line(
             rgb_to_color(theme.diff_deleted_bg),
             rgb_to_color(theme.diff_deleted_emph_bg),
         ),
-        // Subhunks never emit context lines; render flat for safety.
+        // A new file's added lines render flat, like context lines.
         LineKind::Context => (Color::Reset, Color::Reset),
     };
 
@@ -1252,6 +1270,7 @@ mod tests {
             diff.highlight(),
             12,
             &Theme::default(),
+            false,
             &|| true,
             Some(&mut |rows| preview = project(rows)),
         )
@@ -1272,6 +1291,7 @@ mod tests {
             diff.highlight(),
             12,
             &Theme::default(),
+            false,
             &|| !stopped.get(),
             Some(&mut |_| stopped.set(true)),
         );
@@ -1837,6 +1857,35 @@ mod tests {
                 .iter()
                 .any(|l| l.spans.iter().any(|s| s.style.bg == Some(added_bg))),
             "expected at least one span with the added background"
+        );
+    }
+
+    #[test]
+    fn a_new_file_renders_added_rows_without_added_bg() {
+        let theme = Theme::default();
+        let diff = Diff::compute("", "fn a() {\n    1;\n}\n", "a.rs");
+        let added_bg = rgb_to_color(theme.diff_added_bg);
+        let rows: Vec<HunkRow> = diff
+            .hunks()
+            .iter()
+            .flat_map(|hunk| {
+                render_hunk_rows_with_preview(
+                    hunk,
+                    diff.highlight(),
+                    80,
+                    &theme,
+                    true,
+                    &|| true,
+                    None,
+                )
+                .unwrap()
+            })
+            .collect();
+        assert!(rows.iter().any(|row| row.source_line.is_some()));
+        assert!(
+            rows.iter()
+                .all(|row| row.line.spans.iter().all(|s| s.style.bg != Some(added_bg))),
+            "a new file draws no added background"
         );
     }
 

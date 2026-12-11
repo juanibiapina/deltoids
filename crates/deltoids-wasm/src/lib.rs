@@ -74,6 +74,7 @@ pub fn render_html(before: &str, after: &str, path: &str, theme: &str) -> String
         diff.highlight(),
         theme_opt(theme),
         after.lines().count(),
+        diff.is_new_file(),
     )
 }
 
@@ -304,6 +305,12 @@ mod tests {
         assert!(html.contains("class=\"row removed\""));
         assert!(html.contains("class=\"breadcrumb\""));
         assert!(html.contains("main"));
+    }
+
+    #[test]
+    fn only_a_new_file_marks_its_hunks_as_new() {
+        assert!(render_html("", AFTER, "src/main.rs", "").contains("new-file"));
+        assert!(!render_html(BEFORE, AFTER, "src/main.rs", "").contains("new-file"));
     }
 
     #[test]

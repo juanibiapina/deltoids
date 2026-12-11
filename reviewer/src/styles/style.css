@@ -941,6 +941,9 @@ main[data-size="l"] {
 .row.added {
   background: var(--added-bg);
 }
+.hunk.new-file .row.added {
+  background: var(--bg);
+}
 .row.added .ln {
   color: var(--added-gutter);
 }

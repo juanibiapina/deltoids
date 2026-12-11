@@ -8,28 +8,31 @@
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use ratatui::text::Line;
 
+use super::plain;
+
 /// The only content of the sentinel row's cells: one column wide, so it
 /// never widens a column, and not expected in a Markdown file.
 const SENTINEL: char = '\u{E000}';
 
-/// A Markdown block's source with a sentinel row and the other
-/// version's table rows appended to each of its tables, so both
-/// versions' tables share column widths.
-pub(super) struct Padded {
-    pub(super) source: String,
-    /// How many tables got a sentinel row.
-    tables: usize,
+/// `source` rendered by `render` with its tables' columns sized over
+/// `other`'s rows as well, or `None` when no table pairs with one of
+/// `other`'s, or the padding does not parse or render as expected.
+pub(super) fn render_padded(
+    source: &str,
+    other: &str,
+    render: impl FnOnce(&str) -> Vec<Line<'static>>,
+) -> Option<Vec<Line<'static>>> {
+    let (padded, tables) = padded(source, other)?;
+    trim(render(&padded), tables)
 }
 
-/// `source` padded with `other`'s table rows, or `None` when no table
-/// pairs with one of `other`'s, or the padded source does not parse as
-/// the same tables with the rows appended. Tables pair in order when both
-/// versions have as many, and pad when they have as many columns.
-pub(super) fn padded(source: &str, other: &str) -> Option<Padded> {
+/// `source` with a sentinel row and `other`'s table rows appended to
+/// each of its tables, and how many tables got them; `None` when no
+/// table pairs, or the padded source does not parse as the same tables
+/// with the rows appended. Tables pair in order when both versions have
+/// as many, and pad when they have as many columns.
+fn padded(source: &str, other: &str) -> Option<(String, usize)> {
     let mine = tables(source);
-    if mine.is_empty() {
-        return None;
-    }
     let theirs = tables(other);
     if mine.len() != theirs.len() {
         return None;
@@ -50,44 +53,38 @@ pub(super) fn padded(source: &str, other: &str) -> Option<Padded> {
         *rows += 1 + their.rows.len();
         count += 1;
     }
+    if count == 0 {
+        return None;
+    }
     let parsed: Vec<usize> = tables(&padded)
         .iter()
         .map(|table| table.rows.len())
         .collect();
-    (count > 0 && parsed == expected).then_some(Padded {
-        source: padded,
-        tables: count,
-    })
+    (parsed == expected).then_some((padded, count))
 }
 
-impl Padded {
-    /// `lines`, rendered from `self.source`, without each table's
-    /// sentinel line and the lines after it up to its bottom border;
-    /// `None` when the sentinel lines do not match.
-    pub(super) fn trim(&self, lines: Vec<Line<'static>>) -> Option<Vec<Line<'static>>> {
-        let mut kept = Vec::with_capacity(lines.len());
-        let mut sentinels = 0;
-        let mut dropping = false;
-        for line in lines {
-            let text: String = line
-                .spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect();
-            let sentinel = text.contains(SENTINEL);
-            if sentinel && dropping {
-                return None;
-            }
-            if sentinel {
-                sentinels += 1;
-                dropping = true;
-            } else if !dropping || is_bottom_border(&text) {
-                dropping = false;
-                kept.push(line);
-            }
+/// `lines` without each sentinel line and the lines after it up to its
+/// table's bottom border; `None` unless there are `tables` sentinel
+/// lines, each followed by a bottom border.
+fn trim(lines: Vec<Line<'static>>, tables: usize) -> Option<Vec<Line<'static>>> {
+    let mut kept = Vec::with_capacity(lines.len());
+    let mut sentinels = 0;
+    let mut dropping = false;
+    for line in lines {
+        let text = plain(&line);
+        let sentinel = text.contains(SENTINEL);
+        if sentinel && dropping {
+            return None;
         }
-        (sentinels == self.tables && !dropping).then_some(kept)
+        if sentinel {
+            sentinels += 1;
+            dropping = true;
+        } else if !dropping || is_bottom_border(&text) {
+            dropping = false;
+            kept.push(line);
+        }
     }
+    (sentinels == tables && !dropping).then_some(kept)
 }
 
 /// `└`, then `─` and `┴`, then `┘`, from the first `└` to the end.

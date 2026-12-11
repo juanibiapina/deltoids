@@ -266,9 +266,7 @@ impl View<'_> {
     /// `source` rendered with `other`'s table rows sizing its tables'
     /// columns, when its tables pair with `other`'s.
     fn padded(&self, source: &str, other: &str) -> Option<Vec<Line<'static>>> {
-        let padded = tables::padded(source, other)?;
-        let lines = padded.trim(self.markdown(&padded.source))?;
-        Some(trim_blank(lines))
+        tables::render_padded(source, other, |padded| self.markdown(padded)).map(trim_blank)
     }
 
     fn markdown(&self, source: &str) -> Vec<Line<'static>> {

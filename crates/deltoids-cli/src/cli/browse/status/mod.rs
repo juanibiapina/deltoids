@@ -14,8 +14,6 @@
 //! - A branch's commit list, opened with `Enter` on a branch outside the
 //!   stacks, covers the whole column until `Esc`.
 
-use std::path::PathBuf;
-
 use crossterm::event::{KeyCode, KeyEvent, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
@@ -28,7 +26,7 @@ use deltoids::render_tui::rgb_to_color;
 
 use super::files::{FilesMode, Snapshot};
 use super::history::History;
-use super::mode::{AppCommand, BackgroundWork, DrawBudget};
+use super::mode::{AppCommand, BackgroundWork, CommandTarget, DrawBudget};
 use super::pane;
 use super::panel::Panel;
 
@@ -495,8 +493,8 @@ impl Panel for StatusPanel {
         self.current().report_edit(result);
     }
 
-    fn selected_path(&self) -> Option<PathBuf> {
-        self.current_ref().selected_path()
+    fn command_target(&self) -> Option<CommandTarget> {
+        self.current_ref().command_target()
     }
 }
 

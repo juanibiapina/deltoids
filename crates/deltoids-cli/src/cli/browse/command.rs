@@ -1,9 +1,9 @@
 //! Custom key commands: user-configured keybindings that run a shell
-//! command against the currently-selected file. They come from the
+//! command against the file and line under the cursor. They come from the
 //! `[[commands]]` array of `config.toml` (loaded by [`super::settings`]).
 //! Each command binds a single `key` to a shell `command` template. The
 //! template's `{{filename}}` token expands to the shell-quoted absolute
-//! path of the selected file (see [`expand`]).
+//! path of the file, and `{{line}}` to the line in it (see [`expand`]).
 //!
 //! Two run modes (chosen per command by the `subprocess` flag):
 //! - background (default): the shell dispatches the command and keeps
@@ -14,7 +14,7 @@
 //! This module owns narrowing and placeholder expansion; the run paths
 //! live in [`super::suspend`] and routing in [`super`].
 
-use std::path::Path;
+use super::mode::CommandTarget;
 
 use serde::Deserialize;
 
@@ -64,14 +64,17 @@ pub(super) fn custom_commands(raw: Vec<RawCommand>) -> Vec<CustomCommand> {
         .collect()
 }
 
-/// Expand a command template against the selected `file`.
+/// Expand a command template against `target`.
 ///
-/// v1 recognises exactly one placeholder, `{{filename}}` (lazygit's
-/// spelling), replaced with the shell-quoted absolute path so paths with
-/// spaces survive `sh -c`. This is literal substitution, not a template
-/// engine: other `{{...}}` tokens are left verbatim.
-pub(super) fn expand(template: &str, file: &Path) -> String {
-    template.replace("{{filename}}", &shell_quote(&file.to_string_lossy()))
+/// Two placeholders: `{{filename}}` (lazygit's spelling) becomes the
+/// shell-quoted absolute path so paths with spaces survive `sh -c`, and
+/// `{{line}}` the line number, `1` when the target has no line. This is
+/// literal substitution, not a template engine: other `{{...}}` tokens
+/// are left verbatim.
+pub(super) fn expand(template: &str, target: &CommandTarget) -> String {
+    template
+        .replace("{{filename}}", &shell_quote(&target.path.to_string_lossy()))
+        .replace("{{line}}", &target.line.unwrap_or(1).to_string())
 }
 
 /// Single-quote a string for a POSIX shell, escaping embedded quotes.
@@ -84,33 +87,56 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    fn file(path: &str) -> CommandTarget {
+        CommandTarget {
+            path: PathBuf::from(path),
+            line: None,
+        }
+    }
+
+    #[test]
+    fn expand_replaces_line_with_the_target_line() {
+        let target = CommandTarget {
+            line: Some(12),
+            ..file("/tmp/a.txt")
+        };
+        let out = expand("nvim +{{line}} {{filename}}", &target);
+        assert_eq!(out, "nvim +12 '/tmp/a.txt'");
+    }
+
+    #[test]
+    fn expand_uses_line_one_without_a_line() {
+        let out = expand("code -g {{filename}}:{{line}}", &file("/tmp/a.txt"));
+        assert_eq!(out, "code -g '/tmp/a.txt':1");
+    }
+
     #[test]
     fn expand_replaces_and_shell_quotes_filename() {
-        let out = expand("nvim {{filename}}", &PathBuf::from("/tmp/a.txt"));
+        let out = expand("nvim {{filename}}", &file("/tmp/a.txt"));
         assert_eq!(out, "nvim '/tmp/a.txt'");
     }
 
     #[test]
     fn expand_keeps_path_with_space_as_one_argument() {
-        let out = expand("nvim {{filename}}", &PathBuf::from("/tmp/my file.txt"));
+        let out = expand("nvim {{filename}}", &file("/tmp/my file.txt"));
         assert_eq!(out, "nvim '/tmp/my file.txt'");
     }
 
     #[test]
     fn expand_escapes_embedded_single_quote() {
-        let out = expand("cat {{filename}}", &PathBuf::from("/tmp/it's.txt"));
+        let out = expand("cat {{filename}}", &file("/tmp/it's.txt"));
         assert_eq!(out, "cat '/tmp/it'\\''s.txt'");
     }
 
     #[test]
     fn expand_passes_through_without_placeholder() {
-        let out = expand("echo hi", &PathBuf::from("/tmp/a.txt"));
+        let out = expand("echo hi", &file("/tmp/a.txt"));
         assert_eq!(out, "echo hi");
     }
 
     #[test]
     fn expand_leaves_unknown_tokens_verbatim() {
-        let out = expand("echo {{other}}", &PathBuf::from("/tmp/a.txt"));
+        let out = expand("echo {{other}}", &file("/tmp/a.txt"));
         assert_eq!(out, "echo {{other}}");
     }
 }

@@ -1101,6 +1101,28 @@ fn body(model: &Model, index: usize, column: Column) -> Option<(Arc<Diff>, LineS
     }
 }
 
+/// Where `anchor`'s line, as `column` shows it, is in the file on disk
+/// under `root`. `None` when the anchor is not on the shown new side.
+/// A line that changed since the shown version, or a file missing from
+/// disk, keeps its shown number.
+pub(super) fn disk_line(
+    model: &Model,
+    column: Column,
+    root: &Path,
+    anchor: &CommentAnchor,
+) -> Option<usize> {
+    let (diff, side) = body(model, model.index_of(&anchor.path)?, column)?;
+    if anchor.side != side {
+        return None;
+    }
+    let shown = diff.updated();
+    let mapped = match std::fs::read_to_string(root.join(&anchor.path)) {
+        Ok(disk) if disk != shown => LineMap::new(shown, &disk).forward(anchor.line),
+        _ => None,
+    };
+    Some(mapped.unwrap_or(anchor.line))
+}
+
 fn line_text(diff: &Diff, line: usize) -> &str {
     diff.updated()
         .lines()

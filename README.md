@@ -28,7 +28,7 @@ Hunks expand to show the enclosing function, so you always know where you are.
 - **Review guidance:** see which changes need attention first.
 - **Responsive TUI:** keep up with changes without unnecessary redraws.
 - **Syntax themes:** choose colors that suit your workflow.
-- **Custom commands:** use your own tools while reviewing.
+- **Custom commands:** use your own tools while reviewing, such as opening the file in your editor at the line under the cursor.
 
 ## Get Started
 

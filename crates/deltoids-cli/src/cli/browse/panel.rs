@@ -6,8 +6,6 @@
 //! and decides which half has focus. A panel owns everything else: its state, its
 //! keys, its mouse hit-testing, and what both halves render.
 
-use std::path::PathBuf;
-
 use crossterm::event::{KeyCode, KeyEvent, MouseEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -17,7 +15,7 @@ use ratatui::text::{Line, Span};
 use deltoids::Theme;
 use deltoids::render_tui::rgb_to_color;
 
-use super::mode::{AppCommand, BackgroundWork, DrawBudget};
+use super::mode::{AppCommand, BackgroundWork, CommandTarget, DrawBudget};
 use crate::sidebar::{IconMode, filter_icon};
 
 pub(super) trait Panel {
@@ -96,8 +94,8 @@ pub(super) trait Panel {
     /// The outcome of an `$EDITOR` run this panel asked for.
     fn report_edit(&mut self, _result: Result<(), String>) {}
 
-    /// The file on disk the selection points at, for custom commands.
-    fn selected_path(&self) -> Option<PathBuf> {
+    /// The file on disk and the line in it that custom commands run on.
+    fn command_target(&self) -> Option<CommandTarget> {
         None
     }
 }

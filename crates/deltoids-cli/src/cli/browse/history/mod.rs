@@ -36,7 +36,7 @@ use deltoids::{Theme, git};
 
 use super::double_click::DoubleClick;
 use super::files::{ReviewMarks, Snapshot, SnapshotPanel, pull_request_header};
-use super::mode::{AppCommand, BackgroundWork, DrawBudget};
+use super::mode::{AppCommand, BackgroundWork, CommandTarget, DrawBudget};
 use super::pane;
 use super::panel::{Panel, panel_title};
 use super::status::{self, Section};
@@ -763,6 +763,12 @@ impl Panel for History {
             .map_or_else(BackgroundWork::default, |preview| {
                 preview.background(active)
             })
+    }
+
+    fn command_target(&self) -> Option<CommandTarget> {
+        self.preview_ref()
+            .filter(|_| self.main_focused)?
+            .command_target()
     }
 
     fn reserves_key(&self, key: KeyCode) -> bool {

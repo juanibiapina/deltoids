@@ -109,10 +109,15 @@ global or system git config has no effect. A key set with
 
 ## Custom commands
 
-Bind a key in `deltoids tui` to a shell command that runs against the
-selected file. Each `[[commands]]` entry maps one `key` to a `command`.
-`{{filename}}` expands to the selected file's absolute path, shell-quoted
-so paths with spaces work.
+Bind a key in `deltoids tui` and `deltoids pr` to a shell command that
+runs against a file. Each `[[commands]]` entry maps one `key` to a
+`command`, with two placeholders:
+
+- `{{filename}}` expands to the file's absolute path, shell-quoted so
+  paths with spaces work.
+- `{{line}}` expands to the line under the diff cursor, counted in the
+  file on disk. On a removed line it is the line that now follows the
+  removal. With no line under the cursor it is `1`.
 
 ```toml
 # Background (default): dispatches elsewhere and returns immediately.
@@ -126,13 +131,15 @@ description = "edit file in a tmux pane"
 # suspends, hands the terminal to the child, then restores and repaints.
 [[commands]]
 key = "E"
-command = "nvim {{filename}}"
+command = "nvim +{{line}} {{filename}}"
 subprocess = true
-description = "edit file inline in neovim"
+description = "edit file inline in neovim at the cursor's line"
 ```
 
-`command` is a shell line (run via `sh -c`), not an argv. Custom keys
-work against the current selection.
+`command` is a shell line (run via `sh -c`), not an argv. With the main
+view focused, a custom key runs on the file and line under the diff
+cursor. With the side panel focused, it runs on the selected file, and
+`{{line}}` is `1`.
 
 <Note>
   `subprocess` defaults to `false`. Background commands must return

@@ -13,6 +13,7 @@ use ratatui::layout::Rect;
 
 use deltoids::{ColorMode, Theme};
 
+use super::mode::CommandTarget;
 use super::*;
 
 #[derive(Default)]
@@ -33,7 +34,7 @@ struct Recorder {
 
 struct RecordingMode {
     rec: Rc<RefCell<Recorder>>,
-    selected: Option<PathBuf>,
+    target: Option<CommandTarget>,
     /// Stands in for a mode with an open text editor.
     capturing: bool,
     /// Stands in for a mode with nothing left for `Esc` to back out of.
@@ -46,7 +47,7 @@ impl RecordingMode {
         (
             Self {
                 rec: rec.clone(),
-                selected: None,
+                target: None,
                 capturing: false,
                 esc_at_top: false,
             },
@@ -124,8 +125,8 @@ impl Mode for RecordingMode {
         Ok(true)
     }
 
-    fn selected_path(&self) -> Option<PathBuf> {
-        self.selected.clone()
+    fn command_target(&self) -> Option<CommandTarget> {
+        self.target.clone()
     }
 
     fn change_state(&self, scan_tree: bool) -> Option<u64> {
@@ -474,6 +475,30 @@ fn loading_frame_shows_sidebar_title_and_message() {
     );
 }
 
+fn target(path: &str, line: Option<usize>) -> CommandTarget {
+    CommandTarget {
+        path: PathBuf::from(path),
+        line,
+    }
+}
+
+#[test]
+fn custom_key_expands_the_line_under_the_cursor() {
+    let (mut mode, _) = RecordingMode::new();
+    mode.target = Some(target("/tmp/a.txt", Some(12)));
+    let mut s = shell();
+    s.commands = vec![custom_command('e', "nvim +{{line}} {{filename}}", true)];
+
+    let cmd = s.handle_key(&mut mode, KeyCode::Char('e'), 4);
+    assert_eq!(
+        cmd,
+        AppCommand::Run(CustomRun {
+            command: "nvim +12 '/tmp/a.txt'".to_string(),
+            subprocess: true,
+        })
+    );
+}
+
 fn custom_command(key: char, command: &str, subprocess: bool) -> CustomCommand {
     CustomCommand {
         key,
@@ -484,9 +509,9 @@ fn custom_command(key: char, command: &str, subprocess: bool) -> CustomCommand {
 }
 
 #[test]
-fn custom_key_with_selected_path_returns_run() {
+fn custom_key_with_a_target_returns_run() {
     let (mut mode, files_rec) = RecordingMode::new();
-    mode.selected = Some(PathBuf::from("/tmp/a.txt"));
+    mode.target = Some(target("/tmp/a.txt", None));
     let mut s = shell();
     s.commands = vec![custom_command('e', "nvim {{filename}}", false)];
 
@@ -505,7 +530,7 @@ fn custom_key_with_selected_path_returns_run() {
 #[test]
 fn custom_key_preserves_subprocess_flag() {
     let (mut mode, _) = RecordingMode::new();
-    mode.selected = Some(PathBuf::from("/tmp/a.txt"));
+    mode.target = Some(target("/tmp/a.txt", None));
     let mut s = shell();
     s.commands = vec![custom_command('E', "nvim {{filename}}", true)];
 
@@ -544,7 +569,7 @@ fn unconfigured_key_routes_to_mode() {
 #[test]
 fn global_builtins_beat_colliding_custom_binding() {
     let (mut mode, _) = RecordingMode::new();
-    mode.selected = Some(PathBuf::from("/tmp/a.txt"));
+    mode.target = Some(target("/tmp/a.txt", None));
     let mut s = shell();
     // Bind the same keys as the `q` quit and `>` resize globals.
     s.commands = vec![
@@ -584,7 +609,7 @@ fn apply_events_quit_short_circuits() {
 #[test]
 fn capturing_mode_receives_every_key_including_globals() {
     let (mut mode, files_rec) = RecordingMode::new();
-    mode.selected = Some(PathBuf::from("/tmp/a.txt"));
+    mode.target = Some(target("/tmp/a.txt", None));
     mode.capturing = true;
     let mut s = shell();
     // A custom binding that would otherwise shadow the mode's own keys.

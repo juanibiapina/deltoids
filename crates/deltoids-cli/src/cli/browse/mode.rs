@@ -24,10 +24,19 @@ use deltoids::Theme;
 /// which run path to take.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CustomRun {
-    /// The expanded shell command (`{{filename}}` already substituted).
+    /// The expanded shell command (`{{filename}}` and `{{line}}` already
+    /// substituted).
     pub(crate) command: String,
     /// `true` to suspend the TUI and run in the foreground.
     pub(crate) subprocess: bool,
+}
+
+/// What a custom command runs on: a file on disk and, when the diff
+/// cursor sits on one of its lines, that line in the file on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CommandTarget {
+    pub(crate) path: PathBuf,
+    pub(crate) line: Option<usize>,
 }
 
 /// The result of handling one input event.
@@ -172,11 +181,13 @@ pub(crate) trait Mode {
     /// `true` when the visible content actually changed.
     fn reload(&mut self, viewport: Viewport, theme: &Theme) -> Result<bool, String>;
 
-    /// Absolute path of the file the active selection points at, or
-    /// `None` when nothing selectable is on disk (empty state, no repo,
-    /// directory-only selection with no file underneath). Custom
-    /// commands expand their `{{filename}}` against this.
-    fn selected_path(&self) -> Option<PathBuf>;
+    /// The file on disk, and the line in it, that a custom command runs
+    /// on: the diff cursor's file and line with the main view focused,
+    /// the selected file otherwise. `None` when nothing selectable is on
+    /// disk (empty state, no repo, directory-only selection with no file
+    /// underneath). Custom commands expand `{{filename}}` and `{{line}}`
+    /// against this.
+    fn command_target(&self) -> Option<CommandTarget>;
 
     /// A cheap state of the repository for the refresh timer, or `None`
     /// for a static source. `scan_tree` asks for the working tree too,

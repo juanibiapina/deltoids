@@ -15,7 +15,7 @@ use ratatui::layout::{Position, Rect};
 use deltoids::Theme;
 
 use super::files::{Snapshot, SnapshotPanel, pull_request_label};
-use super::mode::{AppCommand, BackgroundWork, DrawBudget, Mode, Viewport};
+use super::mode::{AppCommand, BackgroundWork, CommandTarget, DrawBudget, Mode, Viewport};
 use super::pane;
 use super::panel::{Panel, panel_title};
 use super::watch::ChangeReceiver;
@@ -171,7 +171,7 @@ impl Mode for PullRequestMode {
         Ok(false)
     }
 
-    fn selected_path(&self) -> Option<PathBuf> {
-        self.panel.selected_path()
+    fn command_target(&self) -> Option<CommandTarget> {
+        self.panel.command_target()
     }
 }

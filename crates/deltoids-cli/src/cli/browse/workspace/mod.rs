@@ -28,7 +28,7 @@ use deltoids::Theme;
 
 use super::files::{FilesMode, SnapshotPanel};
 use super::history::History;
-use super::mode::{AppCommand, BackgroundWork, DrawBudget, Mode, Viewport};
+use super::mode::{AppCommand, BackgroundWork, CommandTarget, DrawBudget, Mode, Viewport};
 use super::pane;
 use super::panel::{Panel, panel_title};
 use super::status::StatusPanel;
@@ -313,8 +313,8 @@ impl Mode for Workspace {
         Ok(changed || branches)
     }
 
-    fn selected_path(&self) -> Option<PathBuf> {
-        self.panel_ref().selected_path()
+    fn command_target(&self) -> Option<CommandTarget> {
+        self.panel_ref().command_target()
     }
 
     fn change_state(&self, scan_tree: bool) -> Option<u64> {

@@ -53,7 +53,7 @@ use super::comment_view::render_comment_editor;
 use super::comments::{CommentAnchor, CommentStore, reanchor, review_text};
 use super::diff_cursor::Opens;
 use super::double_click::DoubleClick;
-use super::mode::{AppCommand, BackgroundWork, DrawBudget, Mode, Viewport};
+use super::mode::{AppCommand, BackgroundWork, CommandTarget, DrawBudget, Mode, Viewport};
 use super::pane;
 use super::panel;
 use super::status::{ListArea, Section};
@@ -410,6 +410,27 @@ impl FilesMode {
         Some(crate::sidebar::display_path(
             &self.model.files.get(idx)?.file,
         ))
+    }
+
+    /// What custom commands run on, with paths on disk under `root`: the
+    /// file and line under the diff cursor while the diff has focus, the
+    /// selected file otherwise.
+    pub(super) fn target_in(&self, root: &std::path::Path) -> Option<CommandTarget> {
+        let column = self.shown();
+        let at_cursor = (self.focus == Focus::Diff)
+            .then(|| self.pane(column).cursor_target())
+            .flatten();
+        let Some((path, anchor)) = at_cursor else {
+            return Some(CommandTarget {
+                path: root.join(self.selected_file()?),
+                line: None,
+            });
+        };
+        let line = anchor.and_then(|anchor| navigate::disk_line(&self.model, column, root, anchor));
+        Some(CommandTarget {
+            path: root.join(path),
+            line,
+        })
     }
 
     /// Where the working tree's repository lives, for opening it again
@@ -1908,9 +1929,8 @@ impl Mode for FilesMode {
         Ok(self.resolve_reload(outcome, theme, width))
     }
 
-    fn selected_path(&self) -> Option<PathBuf> {
-        let workdir = self.vcs.as_ref()?.repo().workdir()?;
-        Some(workdir.join(self.selected_file()?))
+    fn command_target(&self) -> Option<CommandTarget> {
+        self.target_in(self.vcs.as_ref()?.repo().workdir()?)
     }
 
     fn change_state(&self, scan_tree: bool) -> Option<u64> {
@@ -2041,8 +2061,8 @@ impl panel::Panel for FilesMode {
         Mode::report_copy(self, result);
     }
 
-    fn selected_path(&self) -> Option<PathBuf> {
-        Mode::selected_path(self)
+    fn command_target(&self) -> Option<CommandTarget> {
+        Mode::command_target(self)
     }
 }
 
@@ -3002,7 +3022,7 @@ mod tests {
     }
 
     #[test]
-    fn selected_path_none_without_repo() {
+    fn command_target_none_without_repo() {
         let resolved = vec![ResolvedFile {
             file: file_diff("a.txt"),
             before: "a\n".to_string(),
@@ -3010,7 +3030,7 @@ mod tests {
         }];
         let state = make_state(&resolved);
         // Without a repo there is no on-disk path.
-        assert_eq!(Mode::selected_path(&state), None);
+        assert_eq!(Mode::command_target(&state), None);
     }
 
     #[test]
@@ -3040,7 +3060,7 @@ mod tests {
     }
 
     #[test]
-    fn selected_path_joins_workdir_for_selected_file() {
+    fn command_target_joins_workdir_for_selected_file() {
         let dir = tempfile::tempdir().unwrap();
         let repo = init_repo(dir.path());
         std::fs::write(dir.path().join("a.txt"), "hello\n").unwrap();
@@ -3065,7 +3085,13 @@ mod tests {
             80,
         );
 
-        assert_eq!(Mode::selected_path(&state), Some(expected));
+        assert_eq!(
+            Mode::command_target(&state),
+            Some(CommandTarget {
+                path: expected,
+                line: None
+            })
+        );
     }
 
     /// The reload viewport used by the startup self-heal tests.
@@ -3089,12 +3115,12 @@ mod tests {
         let (input, model) = FilesMode::try_model(&wrapper).unwrap();
         let theme = theme();
         let mut mode = FilesMode::new(model, input.clone(), Some(wrapper), &theme, 80);
-        let selected = mode.selected_path();
+        let selected = mode.command_target();
         assert!(!mode.reload(reload_vp(), &theme).unwrap());
         stage_all(&raw);
         assert!(mode.reload(reload_vp(), &theme).unwrap());
         assert_eq!(mode.last_input, input);
-        assert_eq!(mode.selected_path(), selected);
+        assert_eq!(mode.command_target(), selected);
         let status = mode.model.stages.get("a.txt").unwrap();
         assert_eq!(status.staged, Some(crate::sidebar::ChangeKind::Modified));
         assert_eq!(status.unstaged, None);

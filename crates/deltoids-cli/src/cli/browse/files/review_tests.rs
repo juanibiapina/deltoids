@@ -507,11 +507,11 @@ fn a_commit_review_points_custom_commands_at_the_working_tree_file() {
             assert!(Instant::now() < deadline, "snapshot did not build");
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert_eq!(panel.selected_path(), None, "the commit row names no file");
+        assert_eq!(panel.command_target(), None, "the commit row names no file");
 
         panel.handle_key(KeyCode::Char('j'), 20);
 
-        let path = panel.selected_path().expect("a file is selected");
+        let path = panel.command_target().expect("a file is selected").path;
         assert_eq!(path.canonicalize().unwrap(), workdir.join("src/a.rs"));
     }
 }

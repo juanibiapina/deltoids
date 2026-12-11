@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TUI: with `[theme] mode = "auto"`, follow the terminal when it switches between light and dark.
 - TUI: press `R` to turn auto refresh of panes without focus on or off for the running TUI. The left column shows `auto refresh` while a timer runs.
 - TUI: render Markdown diffs and Mermaid diagrams.
+- TUI: `{{line}}` in a custom command expands to the line under the diff cursor, so `nvim +{{line}} {{filename}}` opens the file at that line.
 
 ### Changed
 
@@ -27,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- TUI: custom keys run from the main view of a commit preview in the branches section. They did nothing there.
+- TUI: with the main view focused on several files, `{{filename}}` names the file under the diff cursor instead of the file selected in the side panel.
 - `deltoids pr`: a pull request stacked on one that has merged shows only its own commits and files. It showed the merged pull request's changes too until it was pushed again, and kept showing them after it merged itself.
 - TUI: with `[theme] mode = "auto"` (the default), the "Discard changes" dialog could open on its own at start. The terminal's reply to a second color query arrived as key presses. The TUI now asks the terminal once, before it takes over the screen.
 

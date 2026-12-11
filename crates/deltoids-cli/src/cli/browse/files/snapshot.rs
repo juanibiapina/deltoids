@@ -27,7 +27,7 @@ use super::model::{self, Model};
 use super::reload::Patches;
 use super::{FilesMode, ReviewMarks, review};
 use crate::cli::browse::diff_scrollbar;
-use crate::cli::browse::mode::{AppCommand, BackgroundWork, DrawBudget};
+use crate::cli::browse::mode::{AppCommand, BackgroundWork, CommandTarget, DrawBudget};
 use crate::cli::browse::pane;
 use crate::cli::browse::panel::{Panel, panel_title};
 use crate::cli::browse::vcs::Branch;
@@ -499,8 +499,7 @@ impl Panel for SnapshotPanel {
         }
     }
 
-    fn selected_path(&self) -> Option<PathBuf> {
-        let file = self.view_ref()?.selected_file()?;
-        Some(self.workdir.as_ref()?.join(file))
+    fn command_target(&self) -> Option<CommandTarget> {
+        self.view_ref()?.target_in(self.workdir.as_ref()?)
     }
 }

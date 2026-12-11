@@ -869,9 +869,9 @@ impl Shell {
             // selected it is a silent no-op. A `Ctrl` chord is not the key.
             KeyCode::Char(c) if !chord && self.command_for(c).is_some() => {
                 let cmd = self.command_for(c).expect("checked by guard");
-                match mode.selected_path() {
-                    Some(path) => AppCommand::Run(CustomRun {
-                        command: command::expand(&cmd.command, &path),
+                match mode.command_target() {
+                    Some(target) => AppCommand::Run(CustomRun {
+                        command: command::expand(&cmd.command, &target),
                         subprocess: cmd.subprocess,
                     }),
                     None => AppCommand::Continue,

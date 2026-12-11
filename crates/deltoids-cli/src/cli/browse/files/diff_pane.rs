@@ -1404,6 +1404,39 @@ impl DiffPane {
         Some((first, anchor, row - first))
     }
 
+    /// The file under the cursor and the line a command opens there: the
+    /// target of a summary, definitions, or Markdown row, the cursor's own
+    /// line, or for a removed line the nearest line of its hunk that is
+    /// not removed, below it first. `None` off a file's rows.
+    pub(super) fn cursor_target(&self) -> Option<(&str, Option<&CommentAnchor>)> {
+        if !self.cursor_ready {
+            return None;
+        }
+        let row = self.window.get(self.cursor.row)?;
+        if let Some(opens) = &row.opens {
+            return Some((&opens.path, opens.at.as_ref()));
+        }
+        let anchor = row.anchor.as_ref()?;
+        if row.kind != Some(LineKind::Removed) {
+            return Some((&anchor.path, Some(anchor)));
+        }
+        let place = row.place.as_ref()?;
+        let kept = |candidate: &&DiffRow| {
+            candidate.kind != Some(LineKind::Removed)
+                && candidate.anchor.is_some()
+                && candidate
+                    .place
+                    .as_ref()
+                    .is_some_and(|other| other.file == place.file && other.hunk == place.hunk)
+        };
+        let (above, below) = self.window.split_at(self.cursor.row);
+        let near = below
+            .iter()
+            .find(kept)
+            .or_else(|| above.iter().rev().find(kept));
+        Some((&anchor.path, near.and_then(|row| row.anchor.as_ref())))
+    }
+
     /// Where the cursor sits: its rendered line and the file line it
     /// draws, when it is on a diff line.
     pub(super) fn cursor_line(&self) -> Option<(&LinePlace, &CommentAnchor)> {

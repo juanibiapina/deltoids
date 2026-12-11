@@ -638,8 +638,17 @@ impl Sheet {
     }
 }
 
-/// A heading's icon per level, as in render-markdown.nvim.
-const HEADING_ICONS: [&str; 6] = ["█", "██", "███", "████", "█████", "██████"];
+/// A heading's icon per level, as Juan's render-markdown.nvim draws it:
+/// a block per level ending in a Powerline arrow (U+E0B0, from a Nerd
+/// Font), which points into the heading's bar.
+const HEADING_ICONS: [&str; 6] = [
+    "█\u{e0b0}",
+    "██\u{e0b0}",
+    "███\u{e0b0}",
+    "████\u{e0b0}",
+    "█████\u{e0b0}",
+    "██████\u{e0b0}",
+];
 
 /// How much of a heading's color tints its bar.
 const HEADING_TINT: f32 = 0.2;

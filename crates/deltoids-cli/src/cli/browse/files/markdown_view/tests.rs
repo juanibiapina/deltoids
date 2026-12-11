@@ -68,7 +68,7 @@ fn a_changed_paragraph_renders_red_bars_above_green_wrapped_without_markup() {
     assert_eq!(
         texts(&rows),
         [
-            "  █ Title",
+            "  █\u{e0b0} Title",
             "",
             "▎ The quick fox jumps over",
             "▎ the lazy dog.",
@@ -189,14 +189,14 @@ fn the_space_between_two_added_blocks_is_added_too() {
 #[test]
 fn a_new_file_renders_whole_without_marks() {
     let rows = rows("", "# Title\n\nText.\n\n```sh\nmake\n```\n", 40);
-    assert_eq!(texts(&rows), ["█ Title", "", "Text.", "", "make"]);
+    assert_eq!(texts(&rows), ["█\u{e0b0} Title", "", "Text.", "", "make"]);
     assert!(rows.iter().all(|row| bar(row).is_none()));
 }
 
 #[test]
 fn a_deleted_file_renders_whole_without_marks_and_opens_old_lines() {
     let rows = rows("# Title\n\nText.\n", "", 40);
-    assert_eq!(texts(&rows), ["█ Title", "", "Text."]);
+    assert_eq!(texts(&rows), ["█\u{e0b0} Title", "", "Text."]);
     assert!(rows.iter().all(|row| bar(row).is_none()));
     let sides: Vec<_> = rows
         .iter()
@@ -212,8 +212,14 @@ fn headings_draw_an_icon_per_level_on_a_bar_across_the_row() {
     let after = "# One\n\nIntro!\n\n## Two\n\nText.\n";
     let rows = rows(before, after, 30);
     let text = texts(&rows);
-    let one = text.iter().position(|row| row == "  █ One").expect("H1");
-    let two = text.iter().position(|row| row == "  ██ Two").expect("H2");
+    let one = text
+        .iter()
+        .position(|row| row == "  █\u{e0b0} One")
+        .expect("H1");
+    let two = text
+        .iter()
+        .position(|row| row == "  ██\u{e0b0} Two")
+        .expect("H2");
     let theme = theme();
     let mut bars = Vec::new();
     for (index, color) in [(one, theme.border), (two, theme.status_partial)] {
@@ -240,7 +246,10 @@ fn headings_draw_an_icon_per_level_on_a_bar_across_the_row() {
 #[test]
 fn a_changed_heading_keeps_its_gutter_bar_and_changed_word_emphasis() {
     let rows = rows("# Old title\n", "# New title\n", 30);
-    assert_eq!(texts(&rows), ["▎ █ Old title", "▎ █ New title"]);
+    assert_eq!(
+        texts(&rows),
+        ["▎ █\u{e0b0} Old title", "▎ █\u{e0b0} New title"]
+    );
     let theme = theme();
     assert_eq!(bar(&rows[0]), Some(rgb_to_color(theme.status_deleted)));
     assert_eq!(bar(&rows[1]), Some(rgb_to_color(theme.status_added)));
@@ -297,12 +306,12 @@ fn a_heading_has_no_bar_without_an_opaque_syntax_background() {
     let before = "# One\n\nIntro.\n";
     let after = "# One\n\nIntro!\n";
     let rows = rows_with(&theme, before, after, 30);
-    assert_eq!(texts(&rows)[0], "  █ One");
+    assert_eq!(texts(&rows)[0], "  █\u{e0b0} One");
     let style = style_of(&rows[0], "One");
     assert_eq!(style.fg, Some(rgb_to_color(theme.border)));
     assert!(style.add_modifier.contains(Modifier::BOLD));
     assert!(backgrounds(&rows[0]).iter().all(Option::is_none));
-    assert_eq!(rows[0].line.width(), 7, "not padded past its text");
+    assert_eq!(rows[0].line.width(), 8, "not padded past its text");
 }
 
 #[test]

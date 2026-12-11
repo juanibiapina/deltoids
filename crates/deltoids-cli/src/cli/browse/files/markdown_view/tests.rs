@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ratatui::style::{Color, Modifier};
+use ratatui::style::{Color, Modifier, Style};
 
 use deltoids::render_tui::rgb_to_color;
 use deltoids::{Diff, LineKind, Theme};
@@ -38,15 +38,11 @@ fn backgrounds(row: &DiffRow) -> Vec<Option<Color>> {
 
 /// The background of the first span on `row` that holds `word`.
 fn background(row: &DiffRow, word: &str) -> Option<Color> {
-    row.line
-        .spans
-        .iter()
-        .find(|span| span.content.contains(word))
-        .and_then(|span| span.style.bg)
+    style_of(row, word).bg
 }
 
 /// The style of the first span on `row` that holds `word`.
-fn style_of(row: &DiffRow, word: &str) -> ratatui::style::Style {
+fn style_of(row: &DiffRow, word: &str) -> Style {
     row.line
         .spans
         .iter()
@@ -58,9 +54,10 @@ fn style_of(row: &DiffRow, word: &str) -> ratatui::style::Style {
 /// The color of the row's gutter bar, if it has one.
 fn bar(row: &DiffRow) -> Option<Color> {
     let first = row.line.spans.first()?;
-    (first.content.starts_with('\u{258e}'))
-        .then_some(first.style.fg)
-        .flatten()
+    first
+        .content
+        .starts_with('\u{258e}')
+        .then_some(first.style.fg)?
 }
 
 #[test]

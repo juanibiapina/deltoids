@@ -2,8 +2,8 @@
 //! [`deltoids::Diff::markdown`] picks, each drawn as Markdown (headings,
 //! lists, tables, quotes), highlighted code, or a Mermaid diagram, with
 //! removed and added rows marked by a red or green bar in a gutter on the
-//! left and in the pane's change overview, as in the diff. The render cache draws it in the
-//! background (see [`super::render::BlockKind`]).
+//! left and in the pane's change overview, as in the diff. The render
+//! cache draws it in the background (see [`super::render::BlockKind`]).
 //!
 //! The first row of every block leads to the file's diff at the block's
 //! first line.
@@ -132,8 +132,7 @@ impl View<'_> {
     /// `block`'s rows behind the gutter, the first one leading to its line
     /// in the diff. A modified block shows once: its unchanged lines plain,
     /// its changed ones behind a red or green bar with the changed words
-    /// emphasized. A
-    /// modified diagram shows whole, old above new.
+    /// emphasized. A modified diagram shows whole, old above new.
     fn block(&mut self, block: &MarkdownBlock) {
         let on = |side, first, last| BlockLines { side, first, last };
         let new = on(self.numbering.new, block.line, block.last_line);

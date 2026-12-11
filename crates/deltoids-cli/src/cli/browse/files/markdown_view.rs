@@ -1,8 +1,8 @@
 //! One file's change as rendered Markdown: the blocks
 //! [`deltoids::Diff::markdown`] picks, each drawn as Markdown (headings,
 //! lists, tables, quotes), highlighted code, or a Mermaid diagram, with
-//! removed and added rows on red and green backgrounds and marked in the
-//! pane's change overview, as in the diff. The render cache draws it in the
+//! removed and added rows marked by a red or green bar in a gutter on the
+//! left and in the pane's change overview, as in the diff. The render cache draws it in the
 //! background (see [`super::render::BlockKind`]).
 //!
 //! The first row of every block leads to the file's diff at the block's
@@ -80,8 +80,8 @@ struct View<'a> {
     theme: &'a Theme,
     sheet: Sheet,
     rows: Vec<DiffRow>,
-    /// The whole file is new or gone: draw it without marks, which would
-    /// cover every row.
+    /// The whole file is new or gone: draw it without marks or gutter,
+    /// since a mark would cover every row.
     plain: bool,
     /// The lines the diff's hunks show: the only lines a comment can be
     /// written against.
@@ -131,7 +131,8 @@ impl View<'_> {
 
     /// `block`'s rows behind the gutter, the first one leading to its line
     /// in the diff. A modified block shows once: its unchanged lines plain,
-    /// its changed ones red and green with the changed words emphasized. A
+    /// its changed ones behind a red or green bar with the changed words
+    /// emphasized. A
     /// modified diagram shows whole, old above new.
     fn block(&mut self, block: &MarkdownBlock) {
         let on = |side, first, last| BlockLines { side, first, last };
@@ -165,11 +166,11 @@ impl View<'_> {
         self.emit(marked, fit, lines);
     }
 
-    /// `marked` lines fitted to the pane on their backgrounds. The first row
+    /// `marked` lines fitted to the pane behind their marks. The first row
     /// leads to the block's first line; a comment on any row is written
     /// against its first line the diff shows, and drawn under its last row.
     fn emit(&mut self, marked: Vec<(Mark, Line<'static>)>, fit: Fit, lines: BlockLines) {
-        let room = self.width;
+        let room = self.room();
         let rows: Vec<(Mark, Line<'static>)> = marked
             .into_iter()
             .flat_map(|(mark, logical)| {
@@ -233,7 +234,7 @@ impl View<'_> {
     /// `content` rendered, one line per rendered line before wrapping, and
     /// how its lines fit the pane.
     fn lines(&self, content: &BlockContent) -> (Vec<Line<'static>>, Fit) {
-        let room = self.width;
+        let room = self.room();
         match content {
             BlockContent::Markdown(source) => {
                 let options = Options::new(self.sheet.clone())
@@ -337,16 +338,45 @@ impl View<'_> {
         }
     }
 
-    /// `line` on the background that shows `mark`, and the kind the
+    /// The columns left for content after the gutter.
+    fn room(&self) -> usize {
+        self.width.saturating_sub(self.gutter_width()).max(1)
+    }
+
+    fn gutter_width(&self) -> usize {
+        if self.plain { 0 } else { GUTTER_WIDTH }
+    }
+
+    /// `line` behind the gutter that shows `mark`, and the kind the
     /// change overview marks it with.
     fn paint(&self, line: Line<'static>, mark: Mark) -> (Line<'static>, Option<LineKind>) {
         let mark = if self.plain { Mark::Context } else { mark };
-        let (background, kind) = match mark {
-            Mark::Added => (Some(self.theme.diff_added_bg), Some(LineKind::Added)),
-            Mark::Removed => (Some(self.theme.diff_deleted_bg), Some(LineKind::Removed)),
+        let (bar, kind) = match mark {
+            Mark::Added => (Some(self.theme.status_added), Some(LineKind::Added)),
+            Mark::Removed => (Some(self.theme.status_deleted), Some(LineKind::Removed)),
             Mark::Context => (None, None),
         };
-        (paint(line, background.map(rgb_to_color), self.width), kind)
+        (self.behind_gutter(line, bar.map(rgb_to_color)), kind)
+    }
+
+    /// `line` after the gutter, with a bar in `bar`'s color when it has
+    /// one. The line's own style goes onto its spans, so it stays off the
+    /// gutter.
+    fn behind_gutter(&self, line: Line<'static>, bar: Option<Color>) -> Line<'static> {
+        let mut spans = Vec::with_capacity(line.spans.len() + 1);
+        if !self.plain {
+            spans.push(match bar {
+                Some(color) => Span::styled(GUTTER_BAR, Style::new().fg(color)),
+                None => Span::raw(" ".repeat(GUTTER_WIDTH)),
+            });
+        }
+        let base = line.style;
+        spans.extend(
+            line.spans
+                .into_iter()
+                .map(|span| Span::styled(span.content, base.patch(span.style))),
+        );
+        Line::from(spans)
     }
 
     fn muted(&self) -> Style {
@@ -354,8 +384,9 @@ impl View<'_> {
     }
 
     fn muted_row(&mut self, text: &str) {
-        let text = clip(text, self.width);
+        let text = clip(text, self.room());
         let line = Line::from(Span::styled(text, self.muted()));
+        let line = self.behind_gutter(line, None);
         self.rows.push(DiffRow::plain(line));
         self.last = None;
     }
@@ -370,6 +401,10 @@ impl View<'_> {
         }
     }
 }
+
+/// The bar that marks a changed row, and the columns the gutter takes.
+const GUTTER_BAR: &str = "\u{258e} ";
+const GUTTER_WIDTH: usize = 2;
 
 /// A block's lines on one side of the diff, 1-based and inclusive.
 #[derive(Debug, Clone, Copy)]
@@ -601,28 +636,6 @@ fn trim_blank(mut lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
     }
     let leading = lines.iter().take_while(|line| blank(line)).count();
     lines.split_off(leading)
-}
-
-/// `line` padded to `width` on `background`, when it has one. The line's
-/// own style goes onto its spans, so the background reaches every cell,
-/// except where a span has its own (an emphasized word).
-fn paint(line: Line<'static>, background: Option<Color>, width: usize) -> Line<'static> {
-    let on = |style: Style| match background {
-        Some(color) if style.bg.is_none() => style.bg(color),
-        _ => style,
-    };
-    let base = line.style;
-    let mut spans = Vec::new();
-    let mut used = 0;
-    for span in line.spans {
-        used += display_width(&span.content);
-        let style = on(base.patch(span.style));
-        spans.push(Span::styled(span.content, style));
-    }
-    if background.is_some() && used < width {
-        spans.push(Span::styled(" ".repeat(width - used), on(Style::default())));
-    }
-    Line::from(spans)
 }
 
 /// How many bytes of `text` are list markers, quote bars and leading

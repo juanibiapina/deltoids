@@ -141,6 +141,17 @@ work against the current selection.
   over the screen, such as an inline editor.
 </Note>
 
+In the branch list of the Status panel, some built-in keys win over a
+custom key. `r` on a commit wins in every mode. In GitButler mode, `m`,
+`r`, and `d` win on an applied lane or its commits. `o` wins on a lane
+whose PR has a URL (see
+[lane actions](/docs/tui/history/#lane-actions)). On every other row of
+the branch list, a custom key bound to one of them runs.
+
+In GitButler mode, with focus on the side, the built-in `z` wins on
+every row of the branch list. Elsewhere, a custom key bound to `z` runs.
+See [files under each commit](/docs/tui/history/#files-under-each-commit).
+
 Custom keys cannot override these built-in keys:
 
 - `q`, `?`, `t`, `R`, `<`, `>`, `\`, and `f`, everywhere.

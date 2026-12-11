@@ -16,7 +16,19 @@
 //! view previews the selected commit's diff. `Esc` steps back up to the
 //! branches, keeping the selection. A double click on a branch or commit
 //! does what `Enter` does on it. `r` on a commit opens
-//! [`reword::RewordPopup`] over the main view to edit its message.
+//! [`reword::RewordPopup`] over the main view to edit its message. In
+//! GitButler mode, `r` on an applied lane opens the same popup to rename
+//! the lane. `m` on an applied lane opens [`command::CommandPopup`]. Once the
+//! user confirms, it runs `but merge` on the lane, or `but move` to stack
+//! the lane above another lane or take it out of its stack. `m` on a
+//! commit of an applied lane opens [`move_commit::MovePopup`], which
+//! lists the other applied lanes. Once the user confirms, it runs `but
+//! move <commit> -b <lane>`. The commit goes on top of that lane. `d`
+//! on an applied lane opens the command popup with `but discard`, `but
+//! unapply` and `but uncommit` for the lane. `d` on a commit of an
+//! applied lane opens it with `but discard` and `but uncommit` for the
+//! commit. `m` and `d` do nothing on a branch outside the applied
+//! stacks, or in Git mode.
 //!
 //! The lists are a snapshot; [`History::refresh`] re-reads them and keeps
 //! each selection on the same branch or commit.
@@ -40,18 +52,28 @@ use super::mode::{AppCommand, BackgroundWork, DrawBudget};
 use super::pane;
 use super::panel::{Panel, panel_title};
 use super::status::{self, Section};
-use super::vcs::{Branch, PullRequest, Vcs};
+use super::vcs::{Backend, Branch, PullRequest, Vcs, Writer};
 use crate::pull_request::PullRequestInfo;
 
+mod browser;
+mod choice;
+mod command;
 mod cursor;
+mod file_lists;
+mod job;
 mod log_view;
+mod move_commit;
 mod reword;
 mod tree;
 
+use browser::{Browser, Opening};
+use command::{CommandKey, CommandPopup, LaneAction};
 use cursor::Cursor;
+use job::Job;
 use log_view::LogView;
+use move_commit::{MoveKey, MovePopup};
 use reword::{RewordKey, RewordPopup};
-use tree::{Key, Tree};
+use tree::{FileLists, Key, Tree};
 
 /// How many commits one page of a commit list loads.
 const PAGE: usize = 200;
@@ -136,6 +158,14 @@ pub(super) struct History {
     screen: Screen,
     main_focused: bool,
     tree: Result<Tree, String>,
+    /// Whether each commit of the branches screen lists its files.
+    show_files: bool,
+    /// The file lists of each commit by git ID, from the latest
+    /// `but status -f` read that did not fail.
+    file_lists: FileLists,
+    /// Reads the lists of every commit again on each refresh. The result
+    /// replaces `file_lists`.
+    file_loader: file_lists::Loader,
     branch_cursor: Cursor,
     /// Each row's log for the branches screen's main view.
     logs: HashMap<Key, Result<Vec<git::Commit>, String>>,
@@ -159,6 +189,17 @@ pub(super) struct History {
     review_marks: ReviewMarks,
     /// The open reword popup, which owns every key.
     reword: Option<RewordPopup>,
+    /// The open command popup, which owns every key.
+    command: Option<CommandPopup>,
+    /// The open move popup, which owns every key.
+    move_popup: Option<MovePopup>,
+    /// The command that runs on a worker thread, until its result
+    /// comes.
+    job: Option<Job>,
+    /// Opens the pull request of a lane.
+    browser: Browser,
+    /// The opener that runs, with the lane and the URL it opens.
+    opening: Option<(String, String, Opening)>,
 }
 
 impl History {
@@ -178,15 +219,24 @@ impl History {
         self
     }
 
+    /// Open URLs with `program` in place of the opener of the platform.
+    #[cfg(test)]
+    pub(in crate::cli::browse) fn open_urls_with(&mut self, program: std::ffi::OsString) {
+        self.browser = Browser::with_program(program);
+    }
+
     /// The branches panel.
     pub(super) fn branches(mut vcs: Vcs) -> Self {
-        let tree = vcs.overview().map(Tree::new);
+        let tree = vcs.overview().map(|content| Tree::new(content, None));
         let mut branch_cursor = Cursor::default();
         if let Ok(tree) = &tree {
             branch_cursor.selected = tree.snap(0, true);
         }
         Self {
             tree,
+            show_files: false,
+            file_lists: FileLists::new(),
+            file_loader: file_lists::Loader::default(),
             vcs,
             screen: Screen::Branches,
             main_focused: false,
@@ -203,6 +253,11 @@ impl History {
             servers: None,
             review_marks: ReviewMarks::default(),
             reword: None,
+            command: None,
+            move_popup: None,
+            job: None,
+            browser: Browser::default(),
+            opening: None,
         }
     }
 
@@ -210,27 +265,75 @@ impl History {
     /// branch or commit when it still exists. An open commit stays open:
     /// a commit never changes.
     pub(super) fn refresh(&mut self) {
+        self.rebuild_tree();
+        self.load_files();
+        self.logs.clear();
+        if let Some(list) = self.commits.as_mut() {
+            list.refresh(&self.vcs);
+        }
+    }
+
+    /// Re-read the branches into a new tree. The selection stays on the
+    /// same branch or commit, or near its row when that is gone.
+    fn rebuild_tree(&mut self) {
         self.now = now();
         let row = self.branch_cursor.selected;
         let key = self.selected_key();
-        self.tree = self.vcs.overview().map(Tree::new);
+        let files = self.show_files.then_some(&self.file_lists);
+        self.tree = self.vcs.overview().map(|content| Tree::new(content, files));
         if let Ok(tree) = &self.tree {
             self.branch_cursor.selected = key
                 .and_then(|key| tree.find(&key))
                 .unwrap_or_else(|| tree.snap(row, true));
         }
-        self.logs.clear();
-        if let Some(list) = self.commits.as_mut() {
-            if let Some(branch) = self
+        if let Some(list) = self.commits.as_mut()
+            && let Some(branch) = self
                 .tree
                 .as_ref()
                 .ok()
                 .and_then(|tree| tree.branch(tree.find(&list.key)?))
-            {
-                list.branch = branch.clone();
-            }
-            list.refresh(&self.vcs);
+        {
+            list.branch = branch.clone();
         }
+    }
+
+    /// Whether `z` toggles the files: with side focus on the branches
+    /// screen, in GitButler mode.
+    fn toggles_files(&self) -> bool {
+        let gitbutler = self.vcs.backend() == Backend::GitButler;
+        gitbutler && self.screen == Screen::Branches && !self.main_focused
+    }
+
+    /// `z`: list the files of each commit below it, or hide them again.
+    fn toggle_files(&mut self) {
+        if !self.toggles_files() {
+            return;
+        }
+        self.show_files = !self.show_files;
+        self.rebuild_tree();
+        self.load_files();
+    }
+
+    /// Start a read of the file lists of every commit, while the files
+    /// show. The lists that came before stay until it comes, so no row
+    /// goes back to `Loading…`.
+    fn load_files(&mut self) {
+        if !self.show_files || self.tree.is_err() {
+            return;
+        }
+        if let Some(read) = self.vcs.file_lists_reader() {
+            self.file_loader.load(read);
+        }
+    }
+
+    /// Take the file lists that came, and list them while the files
+    /// show. Returns whether the rows changed.
+    fn collect_files(&mut self) -> bool {
+        let listed = self.file_loader.collect(&mut self.file_lists) && self.show_files;
+        if listed {
+            self.rebuild_tree();
+        }
+        listed
     }
 
     /// Re-read the branches once a lane's review arrives. `true` when it
@@ -261,9 +364,23 @@ impl History {
         self.tree.as_ref().ok()?.commit(self.branch_cursor.selected)
     }
 
-    /// The commit the main view shows: from the branches screen or from a
-    /// branch's commit list.
+    /// The commit the main view shows: from the branches screen, where a
+    /// file row shows the commit that changes it, or from a branch's
+    /// commit list.
     fn selected_commit(&self) -> Option<&git::Commit> {
+        match self.screen {
+            Screen::Branches => {
+                let tree = self.tree.as_ref().ok()?;
+                let row = self.branch_cursor.selected;
+                tree.commit(row).or_else(|| tree.file_commit(row))
+            }
+            Screen::Commits => self.commits.as_ref()?.selected(),
+        }
+    }
+
+    /// The commit that `r` rewords: the selected commit row, or the
+    /// selected commit of a commit list. `None` on a file row.
+    fn reword_commit(&self) -> Option<&git::Commit> {
         match self.screen {
             Screen::Branches => self.tree_commit(),
             Screen::Commits => self.commits.as_ref()?.selected(),
@@ -380,7 +497,7 @@ impl History {
 
     fn main_view(&self) -> MainView {
         match self.screen {
-            Screen::Branches if self.tree_commit().is_none() => MainView::Log,
+            Screen::Branches if self.selected_commit().is_none() => MainView::Log,
             Screen::Branches | Screen::Commits => MainView::Commit,
         }
     }
@@ -534,10 +651,233 @@ impl History {
         }
     }
 
-    /// `r`: open the reword popup on the selected commit. Nothing on a
-    /// branch row.
+    /// `r`: open the reword popup on the selected commit. On an applied
+    /// lane, open it to rename the lane. Nothing on another branch row.
     fn open_reword(&mut self) {
-        self.reword = self.selected_commit().map(RewordPopup::open);
+        if let Some(commit) = self.reword_commit() {
+            self.reword = Some(RewordPopup::open(commit));
+        } else if let Some((branch, _)) = self.selected_lane() {
+            let name = branch.name.clone();
+            let push = self.vcs.lane_push(&name);
+            self.reword = Some(RewordPopup::rename(&name, push));
+        }
+    }
+
+    /// `m`: open the command popup on the selected applied lane, which also
+    /// offers to stack it above each other applied lane. On a commit
+    /// of an applied lane, open the move popup, which lists the other
+    /// applied lanes. Nothing on a branch outside the applied stacks.
+    fn open_lane_action(&mut self) {
+        let Some((branch, stack_size)) = self.selected_lane() else {
+            return;
+        };
+        let lanes = self.tree.as_ref().map_or_else(
+            |_| Vec::new(),
+            |tree| {
+                tree.applied_lanes()
+                    .filter(|lane| *lane != branch.name)
+                    .map(str::to_string)
+                    .collect()
+            },
+        );
+        if let Some(commit) = self.tree_commit() {
+            self.move_popup = Some(MovePopup::open(commit, lanes));
+            return;
+        }
+        let name = branch.name.clone();
+        let tip = branch.commits.first().map(|tip| tip.commit.id.clone());
+        let target = self.vcs.land_target();
+        let popup = CommandPopup::open(&name, tip.as_deref(), stack_size > 1, lanes, target);
+        self.command = Some(popup);
+    }
+
+    /// `d`: open the command popup that discards, unapplies or
+    /// uncommits the selected applied lane, or that discards or
+    /// uncommits the selected commit of one. Nothing on another row.
+    fn open_removal(&mut self) {
+        let Some((branch, _)) = self.selected_lane() else {
+            return;
+        };
+        let push = self.vcs.lane_push(&branch.name);
+        let popup = match self.tree_commit() {
+            Some(commit) => CommandPopup::remove_commit(&branch.name, commit, &push),
+            None => {
+                let tip = branch.commits.first().map(|tip| tip.commit.id.as_str());
+                CommandPopup::remove_lane(&branch.name, tip, &push)
+            }
+        };
+        self.command = Some(popup);
+    }
+
+    /// `o`: open the pull request of the selected applied lane in the
+    /// browser. A failure to start the browser shows in a popup, and
+    /// [`Self::collect_opening`] shows a failure of the browser.
+    fn open_pull_request(&mut self) {
+        let Some((branch, url)) = self.selected_pull_request() else {
+            return;
+        };
+        let (lane, url) = (branch.name.clone(), url.to_string());
+        match self.browser.open(&url) {
+            Ok(opening) => self.opening = Some((lane, url, opening)),
+            Err(error) => self.show_open_failure(&lane, &url, error),
+        }
+    }
+
+    /// Show why the browser did not open `url`, the PR of `lane`.
+    fn show_open_failure(&mut self, lane: &str, url: &str, error: String) {
+        let title = format!("Open the PR of {lane}");
+        let popup = CommandPopup::failure(lane, title, vec![url.to_string()], error);
+        self.command = Some(popup);
+    }
+
+    /// Take the result of the opener, once it ended and no popup is
+    /// open. A failure shows in a popup. Returns whether a popup opened.
+    fn collect_opening(&mut self) -> bool {
+        if self.command.is_some() || self.move_popup.is_some() || self.reword.is_some() {
+            return false;
+        }
+        let Some(result) = self
+            .opening
+            .as_ref()
+            .and_then(|(_, _, opening)| opening.poll())
+        else {
+            return false;
+        };
+        let Some((lane, url, _)) = self.opening.take() else {
+            return false;
+        };
+        match result {
+            Ok(()) => false,
+            Err(error) => {
+                self.show_open_failure(&lane, &url, error);
+                true
+            }
+        }
+    }
+
+    /// The applied lane of the selected lane row and the URL of its pull
+    /// request. `None` on a commit row, and for a lane with no URL.
+    fn selected_pull_request(&self) -> Option<(&Branch, &str)> {
+        if self.tree_commit().is_some() {
+            return None;
+        }
+        let (branch, _) = self.selected_lane()?;
+        let url = branch.pr.as_ref()?.url.as_deref()?;
+        Some((branch, url))
+    }
+
+    /// The applied lane of the selected row on the branches screen, with
+    /// the number of lanes in its stack.
+    fn selected_lane(&self) -> Option<(&Branch, usize)> {
+        if self.screen != Screen::Branches {
+            return None;
+        }
+        let tree = self.tree.as_ref().ok()?;
+        tree.lane(self.branch_cursor.selected)
+            .filter(|(branch, _)| branch.id.is_some())
+    }
+
+    /// A key for the open command popup. While a land runs, the popup
+    /// takes no key.
+    fn command_key(&mut self, key: KeyCode) -> AppCommand {
+        if self.job.is_some() {
+            return AppCommand::Continue;
+        }
+        let Some(popup) = self.command.as_mut() else {
+            return AppCommand::Continue;
+        };
+        match popup.handle_key(key) {
+            CommandKey::Stay => {}
+            CommandKey::Close => self.command = None,
+            CommandKey::Run { branch, action } => self.start_job(move |writer| match action {
+                LaneAction::Land { whole_stack, tip } => writer
+                    .land(&branch, tip.as_deref(), whole_stack)
+                    .map(|()| None),
+                LaneAction::StackAbove { base, tip } => {
+                    writer.move_lane(&branch, tip.as_deref(), Some(&base))
+                }
+                LaneAction::Unstack { tip } => writer.move_lane(&branch, tip.as_deref(), None),
+                LaneAction::RemoveLane { removal, tip } => {
+                    writer.remove_lane(removal, &branch, tip.as_deref())
+                }
+                LaneAction::RemoveCommit { removal, commit } => {
+                    writer.remove_commit(removal, &commit)
+                }
+            }),
+        }
+        AppCommand::Continue
+    }
+
+    /// A key for the open move popup. While a move runs, the popup takes
+    /// no key.
+    fn move_key(&mut self, key: KeyCode) -> AppCommand {
+        if self.job.is_some() {
+            return AppCommand::Continue;
+        }
+        let Some(popup) = self.move_popup.as_mut() else {
+            return AppCommand::Continue;
+        };
+        match popup.handle_key(key) {
+            MoveKey::Stay => {}
+            MoveKey::Close => self.move_popup = None,
+            MoveKey::Run { commit, lane } => {
+                self.start_job(move |writer| writer.move_commit(&commit, &lane).map(|()| None));
+            }
+        }
+        AppCommand::Continue
+    }
+
+    /// Run `work` with the writer of this repository on the worker job.
+    /// Nothing for a bare repository, which has no writer.
+    fn start_job(&mut self, work: impl FnOnce(Writer) -> job::Outcome + Send + 'static) {
+        if let Some(writer) = self.vcs.writer() {
+            self.job = Some(Job::start(move || work(writer)));
+        }
+    }
+
+    /// Take the result of the command, when it came. Success closes the
+    /// popup and reads the branches again. A warning then shows as
+    /// [`Self::show_warning`] says. A failure shows in the popup. Returns whether a result came.
+    fn collect_job(&mut self) -> bool {
+        let Some(result) = self.job.as_ref().and_then(Job::poll) else {
+            return false;
+        };
+        self.job = None;
+        match result {
+            Ok(warning) => {
+                let ran = self.command.take();
+                self.move_popup = None;
+                self.refresh();
+                if let Some(warning) = warning {
+                    self.show_warning(warning, ran);
+                }
+            }
+            Err(error) => {
+                if let Some(popup) = self.command.as_mut() {
+                    popup.fail(error);
+                } else if let Some(popup) = self.move_popup.as_mut() {
+                    popup.fail(error);
+                }
+            }
+        }
+        true
+    }
+
+    /// Show `warning`. After a move, the popup of the selected lane
+    /// opens again, on the branches as read now, and shows it. After a
+    /// removal, or when the selection is no longer a lane, `ran`, the
+    /// popup that ran the command, shows it.
+    fn show_warning(&mut self, warning: String, ran: Option<CommandPopup>) {
+        let removed = ran.as_ref().is_some_and(CommandPopup::removes);
+        if !removed && self.tree_commit().is_none() {
+            self.open_lane_action();
+        }
+        if self.command.is_none() {
+            self.command = ran;
+        }
+        if let Some(popup) = self.command.as_mut() {
+            popup.warn(warning);
+        }
     }
 
     /// A key for the open reword popup. A save re-reads the branches at
@@ -606,9 +946,21 @@ impl Section for History {
         draw_rows(frame, area, rows, &mut self.branch_cursor, theme);
     }
 
+    /// The author and age of the selected commit, after `files` while
+    /// the files show.
     fn footer(&self, theme: &Theme) -> Option<Line<'static>> {
-        self.tree_commit()
-            .map(|c| commit_footer(c, self.now, theme))
+        let commit = self
+            .selected_commit()
+            .map(|c| commit_footer(c, self.now, theme));
+        if !self.show_files {
+            return commit;
+        }
+        let flag = Style::default()
+            .fg(rgb_to_color(theme.border_active))
+            .add_modifier(Modifier::BOLD);
+        let mut spans = vec![Span::styled(" files", flag)];
+        spans.extend(commit.map_or_else(|| vec![Span::raw(" ")], |line| line.spans));
+        Some(Line::from(spans))
     }
 
     fn has_selectable(&self) -> bool {
@@ -684,6 +1036,12 @@ impl Panel for History {
         if let Some(popup) = self.reword.as_mut() {
             popup.draw(frame, area, theme);
         }
+        if let Some(popup) = self.command.as_ref() {
+            popup.draw(frame, area, theme);
+        }
+        if let Some(popup) = self.move_popup.as_ref() {
+            popup.draw(frame, area, theme);
+        }
     }
 
     fn focus_main(&mut self, main: bool) {
@@ -695,6 +1053,12 @@ impl Panel for History {
     }
 
     fn handle_key(&mut self, key: KeyCode, height: usize) -> AppCommand {
+        if self.command.is_some() {
+            return self.command_key(key);
+        }
+        if self.move_popup.is_some() {
+            return self.move_key(key);
+        }
         if self.reword.is_some() {
             return self.reword_key(KeyEvent::from(key));
         }
@@ -714,6 +1078,10 @@ impl Panel for History {
             KeyCode::Esc => self.screen = Screen::Branches,
             KeyCode::Enter => self.open_selected(),
             KeyCode::Char('r') => self.open_reword(),
+            KeyCode::Char('m') => self.open_lane_action(),
+            KeyCode::Char('d') => self.open_removal(),
+            KeyCode::Char('o') => self.open_pull_request(),
+            KeyCode::Char('z') => self.toggle_files(),
             // Shift+J/K scroll the preview, as they scroll the diff from
             // the Files panel.
             KeyCode::Char('J' | 'K') => return self.forward_key(key, height),
@@ -759,14 +1127,31 @@ impl Panel for History {
     }
 
     fn background(&mut self, active: bool) -> BackgroundWork {
-        self.preview()
+        let finished = self.collect_job() | self.collect_opening() | self.collect_files();
+        let mut work = self
+            .preview()
             .map_or_else(BackgroundWork::default, |preview| {
                 preview.background(active)
-            })
+            });
+        work.changed |= finished;
+        work.pending |= self.job.is_some() || self.file_loader.pending();
+        work
     }
 
     fn reserves_key(&self, key: KeyCode) -> bool {
-        if key == KeyCode::Char('r') && !self.main_focused && self.selected_commit().is_some() {
+        let rewords = self.reword_commit().is_some() || self.selected_lane().is_some();
+        if key == KeyCode::Char('r') && !self.main_focused && rewords {
+            return true;
+        }
+        let on_lane = !self.main_focused && self.selected_lane().is_some();
+        if matches!(key, KeyCode::Char('m' | 'd')) && on_lane {
+            return true;
+        }
+        let opens = self.selected_pull_request().is_some();
+        if key == KeyCode::Char('o') && !self.main_focused && opens {
+            return true;
+        }
+        if key == KeyCode::Char('z') && self.toggles_files() {
             return true;
         }
         self.preview_ref()
@@ -775,7 +1160,10 @@ impl Panel for History {
     }
 
     fn captures_text_input(&self) -> bool {
-        self.reword.is_some() || self.preview_ref().is_some_and(Panel::captures_text_input)
+        self.reword.is_some()
+            || self.command.is_some()
+            || self.move_popup.is_some()
+            || self.preview_ref().is_some_and(Panel::captures_text_input)
     }
 
     fn report_copy(&mut self, result: Result<(), String>) {
@@ -935,20 +1323,4 @@ fn age(now: i64, time: i64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::age;
-
-    #[test]
-    fn ages_read_in_the_largest_whole_unit() {
-        assert_eq!(age(1_000, 1_000), "0s");
-        assert_eq!(age(1_059, 1_000), "59s");
-        assert_eq!(age(1_000 + 60, 1_000), "1m");
-        assert_eq!(age(1_000 + 2 * 3600, 1_000), "2h");
-        assert_eq!(age(1_000 + 3 * 86_400, 1_000), "3d");
-        assert_eq!(age(1_000 + 14 * 86_400, 1_000), "2w");
-        assert_eq!(age(1_000 + 60 * 86_400, 1_000), "2M");
-        assert_eq!(age(1_000 + 800 * 86_400, 1_000), "2y");
-        // A commit from the future (clock skew) reads as now.
-        assert_eq!(age(1_000, 2_000), "0s");
-    }
-}
+mod tests;

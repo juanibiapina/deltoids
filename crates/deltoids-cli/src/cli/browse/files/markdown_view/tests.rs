@@ -382,6 +382,134 @@ fn a_code_block_nested_in_a_list_item_or_quote_has_no_panel() {
     }
 }
 
+const TABLE: &str = "| Term | Meaning |\n|---|---|\n| Forge | A host |\n";
+const SPACE_ROW: &str = "| Space | A place on a forge that holds repositories |\n";
+
+fn kinds(rows: &[DiffRow]) -> Vec<Option<LineKind>> {
+    rows.iter().map(|row| row.kind.clone()).collect()
+}
+
+#[test]
+fn a_row_added_to_a_table_marks_that_row_alone() {
+    let rows = rows(TABLE, &format!("{TABLE}{SPACE_ROW}"), 80);
+    assert_eq!(
+        texts(&rows),
+        [
+            "  ┌───────┬────────────────────────────────────────────┐",
+            "  │ Term  │ Meaning                                    │",
+            "  ├───────┼────────────────────────────────────────────┤",
+            "  │ Forge │ A host                                     │",
+            "▎ │ Space │ A place on a forge that holds repositories │",
+            "  └───────┴────────────────────────────────────────────┘",
+        ]
+    );
+    assert_eq!(
+        kinds(&rows),
+        [None, None, None, None, Some(LineKind::Added), None]
+    );
+}
+
+#[test]
+fn a_wrapped_row_added_to_a_table_marks_its_lines_alone() {
+    let rows = rows(TABLE, &format!("{TABLE}{SPACE_ROW}"), 30);
+    let text = texts(&rows);
+    assert_eq!(
+        text.iter().filter(|row| row.contains('┌')).count(),
+        1,
+        "{text:#?}"
+    );
+    let first = text
+        .iter()
+        .position(|row| row.contains("Space"))
+        .expect("the new row");
+    let last = text.len() - 1;
+    assert!(first + 1 < last, "the new row wraps: {text:#?}");
+    for (index, kind) in kinds(&rows).into_iter().enumerate() {
+        let expected = (first..last).contains(&index).then_some(LineKind::Added);
+        assert_eq!(kind, expected, "row {index}: {text:#?}");
+    }
+    assert!(rows.iter().all(|row| row.line.width() <= 30), "{text:#?}");
+}
+
+#[test]
+fn a_changed_table_cell_shows_as_a_red_and_green_row() {
+    let after = TABLE.replace("A host", "A code host");
+    let rows = rows(TABLE, &after, 80);
+    let text = texts(&rows);
+    let changed: Vec<_> = kinds(&rows).into_iter().flatten().collect();
+    assert_eq!(changed, [LineKind::Removed, LineKind::Added], "{text:#?}");
+    let added = rows
+        .iter()
+        .find(|row| row.kind == Some(LineKind::Added))
+        .expect("the new row");
+    assert_eq!(
+        background(added, "code"),
+        Some(rgb_to_color(theme().diff_added_emph_bg))
+    );
+}
+
+#[test]
+fn a_changed_table_header_shows_as_one_modified_row() {
+    let rows = rows(TABLE, &TABLE.replace("Meaning", "Definition"), 80);
+    let text = texts(&rows);
+    let changed: Vec<_> = rows
+        .iter()
+        .filter_map(|row| Some((row.kind.clone()?, line_text(&row.line))))
+        .collect();
+    assert_eq!(changed.len(), 2, "{text:#?}");
+    assert_eq!(changed[0].0, LineKind::Removed);
+    assert!(changed[0].1.contains("Meaning"), "{text:#?}");
+    assert_eq!(changed[1].0, LineKind::Added);
+    assert!(changed[1].1.contains("Definition"), "{text:#?}");
+}
+
+#[test]
+fn a_row_added_to_a_nested_table_marks_that_row_alone() {
+    let nest = |table: &str, first: &str, rest: &str| -> String {
+        let lines: Vec<String> = table.lines().map(|line| format!("{rest}{line}")).collect();
+        format!("{first}{}\n", lines.join("\n"))
+    };
+    let new = format!("{TABLE}{SPACE_ROW}");
+    for (before, after) in [
+        (
+            nest(TABLE, "- item\n\n", "  "),
+            nest(&new, "- item\n\n", "  "),
+        ),
+        (nest(TABLE, "", "> "), nest(&new, "", "> ")),
+    ] {
+        let rows = rows(&before, &after, 80);
+        let text = texts(&rows);
+        let marked: Vec<_> = rows
+            .iter()
+            .filter_map(|row| Some((row.kind.clone()?, line_text(&row.line))))
+            .collect();
+        assert_eq!(marked.len(), 1, "{text:#?}");
+        assert_eq!(marked[0].0, LineKind::Added);
+        assert!(marked[0].1.contains("Space"), "{text:#?}");
+    }
+}
+
+#[test]
+fn a_column_added_to_a_table_shows_the_old_table_then_the_new() {
+    let after = "| Term | Meaning | X |\n|---|---|---|\n| Forge | A host | y |\n";
+    let rows = rows(TABLE, after, 80);
+    let text = texts(&rows);
+    let kinds = kinds(&rows);
+    let removed = kinds
+        .iter()
+        .take_while(|kind| **kind == Some(LineKind::Removed))
+        .count();
+    assert!(removed > 0, "{text:#?}");
+    assert!(
+        kinds[removed..]
+            .iter()
+            .all(|kind| *kind == Some(LineKind::Added)),
+        "{text:#?}"
+    );
+    assert_eq!(text[0].matches('┬').count(), 1, "{text:#?}");
+    assert_eq!(text[removed].matches('┬').count(), 2, "{text:#?}");
+}
+
 #[test]
 fn gaps_and_breadcrumbs_are_muted_rows() {
     let before = "# Guide\n\n## Install\n\nOne.\n\nTwo.\n\nThree.\n";

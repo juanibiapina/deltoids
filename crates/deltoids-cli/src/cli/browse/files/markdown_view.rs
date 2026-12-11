@@ -9,6 +9,7 @@
 //! first line.
 
 mod mermaid;
+mod tables;
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -147,8 +148,7 @@ impl View<'_> {
                 self.whole(&block.content, Mark::Added, new);
             }
             BlockChange::Modified { before, .. } => {
-                let (before, _) = self.lines(before);
-                let (after, fit) = self.lines(&block.content);
+                let (before, after, fit) = self.lines_alike(before, &block.content);
                 let marked = self.compare(before, after);
                 self.emit(marked, fit, new);
             }
@@ -235,17 +235,7 @@ impl View<'_> {
     fn lines(&self, content: &BlockContent) -> (Vec<Line<'static>>, Fit) {
         let room = self.room();
         match content {
-            BlockContent::Markdown(source) => {
-                let options = Options::new(self.sheet.clone())
-                    .table_width(room.min(u16::MAX as usize) as u16);
-                let text = tui_markdown::from_str_with_options(source, &options);
-                let lines = text
-                    .lines
-                    .into_iter()
-                    .map(|line| self.sheet.without_code_panel(owned(line)))
-                    .collect();
-                (trim_blank(lines), Fit::Words)
-            }
+            BlockContent::Markdown(source) => (trim_blank(self.markdown(source)), Fit::Words),
             BlockContent::Fence { language, code, .. } if language == "mermaid" => {
                 self.mermaid(code, room)
             }
@@ -253,6 +243,43 @@ impl View<'_> {
                 code, highlight, ..
             } => (self.code(code, highlight.as_deref()), Fit::Chars),
         }
+    }
+
+    /// `before` and `after` rendered as by [`Self::lines`], their tables
+    /// with the same column widths, so unchanged rows render alike.
+    fn lines_alike(
+        &self,
+        before: &BlockContent,
+        after: &BlockContent,
+    ) -> (Vec<Line<'static>>, Vec<Line<'static>>, Fit) {
+        if let (BlockContent::Markdown(before), BlockContent::Markdown(after)) = (before, after)
+            && let Some(old) = self.padded(before, after)
+            && let Some(new) = self.padded(after, before)
+        {
+            return (old, new, Fit::Words);
+        }
+        let (before, _) = self.lines(before);
+        let (after, fit) = self.lines(after);
+        (before, after, fit)
+    }
+
+    /// `source` rendered with `other`'s table rows sizing its tables'
+    /// columns, when its tables pair with `other`'s.
+    fn padded(&self, source: &str, other: &str) -> Option<Vec<Line<'static>>> {
+        let padded = tables::padded(source, other)?;
+        let lines = padded.trim(self.markdown(&padded.source))?;
+        Some(trim_blank(lines))
+    }
+
+    fn markdown(&self, source: &str) -> Vec<Line<'static>> {
+        let room = self.room();
+        let options =
+            Options::new(self.sheet.clone()).table_width(room.min(u16::MAX as usize) as u16);
+        let text = tui_markdown::from_str_with_options(source, &options);
+        text.lines
+            .into_iter()
+            .map(|line| self.sheet.without_code_panel(owned(line)))
+            .collect()
     }
 
     fn code(&self, code: &str, highlight: Option<&str>) -> Vec<Line<'static>> {

@@ -33,6 +33,9 @@ pub(super) fn render_padded(
 /// as many, and pad when they have as many columns.
 fn padded(source: &str, other: &str) -> Option<(String, usize)> {
     let mine = tables(source);
+    if mine.is_empty() {
+        return None;
+    }
     let theirs = tables(other);
     if mine.len() != theirs.len() {
         return None;

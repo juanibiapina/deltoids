@@ -589,20 +589,10 @@ impl Sheet {
             let style = Style::new()
                 .fg(rgb_to_color(color))
                 .add_modifier(Modifier::BOLD);
-            match background {
-                Some(base) => style.bg(rgb_to_color(blend(color, base, HEADING_TINT))),
-                None => style,
-            }
+            tinted(style, color, background, HEADING_TINT)
         });
         let accent = rgb_to_color(theme.border_active);
-        let code = match background {
-            Some(base) => {
-                Style::new()
-                    .fg(accent)
-                    .bg(rgb_to_color(blend(theme.muted, base, CODE_TINT)))
-            }
-            None => Style::new().fg(accent),
-        };
+        let code = tinted(Style::new().fg(accent), theme.muted, background, CODE_TINT);
         Self {
             accent,
             muted: rgb_to_color(theme.muted),
@@ -631,6 +621,20 @@ const HEADING_TINT: f32 = 0.2;
 
 /// How much of the muted color tints the chip behind inline code.
 const CODE_TINT: f32 = 0.4;
+
+/// `style` on `amount` of `color` blended into the syntax theme's
+/// background, or as it is when that background is not a color.
+fn tinted(
+    style: Style,
+    color: (u8, u8, u8),
+    background: Option<(u8, u8, u8)>,
+    amount: f32,
+) -> Style {
+    match background {
+        Some(base) => style.bg(rgb_to_color(blend(color, base, amount))),
+        None => style,
+    }
+}
 
 fn heading_index(level: u8) -> usize {
     usize::from(level.clamp(1, 6)) - 1

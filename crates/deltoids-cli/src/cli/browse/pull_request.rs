@@ -94,6 +94,10 @@ impl Mode for PullRequestMode {
     }
 
     fn handle_key_event(&mut self, key: KeyEvent, height: usize) -> AppCommand {
+        if !self.captures_text_input() && matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+            self.focus(!self.main_focused);
+            return AppCommand::Continue;
+        }
         let height = self.focused_height(height);
         let command = self.panel.handle_key_event(key, height);
         self.main_focused = self.panel.main_focused();

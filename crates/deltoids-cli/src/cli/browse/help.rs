@@ -37,7 +37,10 @@ pub(super) const KEY_SECTIONS: &[HelpSection] = &[
     HelpSection {
         title: "Panels",
         rows: &[
-            ("Tab / Shift+Tab", "jump between changes and branches"),
+            (
+                "Tab / Shift+Tab",
+                "switch between the side panel and the main view",
+            ),
             ("Enter", "open a file's diff, a branch, or a commit"),
             ("Esc", "back out / close review / quit at the top"),
         ],
@@ -82,7 +85,6 @@ pub(super) const KEY_SECTIONS: &[HelpSection] = &[
     HelpSection {
         title: "Diff",
         rows: &[
-            ("Tab", "switch staged / unstaged diff"),
             ("z / x", "expand / shrink hunk under the cursor"),
             (
                 "h / l, ← / →",

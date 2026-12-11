@@ -7,9 +7,10 @@
 //! review takes the left column ([`SnapshotPanel`]); `Esc` closes it and
 //! returns to the Status panel, still on the reviewed row.
 //!
-//! Focus is on the side panel or on the main view. `Enter` on a file
-//! focuses its diff, a click focuses the half under the pointer, and
-//! `Esc` leaves the main view. Every other key goes to the shown panel,
+//! Focus is on the side panel or on the main view. `Tab` and
+//! `Shift+Tab` switch between them, `Enter` on a file focuses its diff,
+//! a click focuses the half under the pointer, and `Esc` leaves the main
+//! view. Every other key goes to the shown panel,
 //! which owns both of its halves through the [`Panel`] seam.
 //!
 //! The working tree is the one watched source. A reload rebuilds its
@@ -219,6 +220,7 @@ impl Mode for Workspace {
                 self.focus(false);
             }
             KeyCode::Esc if !self.status.drilled_in() => return AppCommand::EscapeAtTop,
+            KeyCode::Tab | KeyCode::BackTab => self.focus(!self.main_focused),
             _ => return self.forward_key(key, height),
         }
         AppCommand::Continue

@@ -141,16 +141,20 @@ fn panel(workspace: &mut Workspace, n: char) -> String {
 }
 
 /// Move the cursor into part `n` the way a user does: leave the main
-/// view, then `Tab` until it is there.
+/// view, then `g` to the top for the changes, or `j` past the last
+/// change onto the first branch.
 fn show(workspace: &mut Workspace, n: char) {
     if right_focused(workspace) {
         press(workspace, &[KeyCode::Esc]);
     }
-    for _ in 0..2 {
+    if current_tab(workspace) != n && n == '1' {
+        press(workspace, &[KeyCode::Char('g')]);
+    }
+    for _ in 0..20 {
         if current_tab(workspace) == n {
             return;
         }
-        press(workspace, &[KeyCode::Tab]);
+        press(workspace, &[KeyCode::Char('j')]);
     }
     assert_eq!(current_tab(workspace), n, "{}", left_text(workspace));
 }
@@ -340,21 +344,6 @@ fn clicking_a_row_moves_the_cursor_into_its_section() {
 }
 
 #[test]
-fn tab_keeps_each_section_selection() {
-    let dir = fixture();
-    let mut workspace = workspace(dir.path());
-    show(&mut workspace, '2');
-    press(&mut workspace, &[KeyCode::Char('j')]);
-    let branches = panel(&mut workspace, '2');
-
-    show(&mut workspace, '1');
-    show(&mut workspace, '2');
-
-    assert_eq!(panel(&mut workspace, '2'), branches);
-    assert!(right_text(&mut workspace).contains("add feature"));
-}
-
-#[test]
 fn a_clean_tree_says_so_and_puts_the_cursor_on_the_branches() {
     let dir = clean_fixture();
     let mut workspace = workspace(dir.path());
@@ -370,7 +359,7 @@ fn on_a_clean_tree_the_cursor_stays_on_the_branches() {
     let dir = clean_fixture();
     let mut workspace = workspace(dir.path());
 
-    for key in [KeyCode::Tab, KeyCode::BackTab, KeyCode::Char('k')] {
+    for key in [KeyCode::Char('g'), KeyCode::Char('k')] {
         press(&mut workspace, &[key]);
         assert_eq!(focused_panel(&mut workspace), Some('2'), "{key:?}");
     }
@@ -612,17 +601,19 @@ fn number_keys_leave_focus_alone_and_free_for_custom_commands() {
 }
 
 #[test]
-fn tab_and_shift_tab_switch_between_the_side_panels() {
+fn tab_and_shift_tab_switch_between_the_side_panel_and_the_main_view() {
     let dir = fixture();
     let mut workspace = workspace(dir.path());
+    show(&mut workspace, '2');
 
     press(&mut workspace, &[KeyCode::Tab]);
-    assert_eq!(focused_panel(&mut workspace), Some('2'));
+    assert!(right_focused(&mut workspace));
     press(&mut workspace, &[KeyCode::Tab]);
-    assert_eq!(focused_panel(&mut workspace), Some('1'));
+    assert_eq!(focused_panel(&mut workspace), Some('2'));
+    press(&mut workspace, &[KeyCode::BackTab]);
+    assert!(right_focused(&mut workspace));
     press(&mut workspace, &[KeyCode::BackTab]);
     assert_eq!(focused_panel(&mut workspace), Some('2'));
-    assert!(!right_focused(&mut workspace));
 }
 
 #[test]
@@ -673,37 +664,16 @@ fn enter_on_a_commit_file_focuses_its_diff() {
 }
 
 #[test]
-fn tab_in_the_main_view_switches_staged_and_unstaged() {
-    let dir = fixture();
-    edit_unstaged(dir.path());
-    let mut workspace = workspace(dir.path());
-    focus_main(&mut workspace);
-    let unstaged = right_text(&mut workspace);
-    assert!(unstaged.contains("Hey"), "{unstaged}");
-    assert!(!unstaged.contains("HELLO"), "{unstaged}");
-
-    press(&mut workspace, &[KeyCode::Tab]);
-    let staged = right_text(&mut workspace);
-    assert!(staged.contains("HELLO"), "{staged}");
-    assert!(!staged.contains("Hey"), "{staged}");
-    assert!(right_focused(&mut workspace));
-
-    press(&mut workspace, &[KeyCode::BackTab]);
-    assert!(right_text(&mut workspace).contains("Hey"));
-}
-
-#[test]
-fn tab_in_the_main_view_never_leaves_it() {
+fn tab_in_a_file_diff_returns_to_the_file() {
     let dir = fixture();
     let mut workspace = workspace(dir.path());
-    show(&mut workspace, '2');
+    let files = left_text(&mut workspace);
     focus_main(&mut workspace);
 
     press(&mut workspace, &[KeyCode::Tab]);
 
-    assert!(right_focused(&mut workspace));
-    press(&mut workspace, &[KeyCode::Esc]);
-    assert_eq!(focused_panel(&mut workspace), Some('2'));
+    assert_eq!(focused_panel(&mut workspace), Some('1'));
+    assert_eq!(left_text(&mut workspace), files);
 }
 
 #[test]
@@ -913,10 +883,10 @@ fn a_review_is_the_only_tab_until_esc_returns_to_the_reviewed_row() {
     assert!(!left_text(&mut workspace).contains("[uncommitted]"));
     assert!(title(&mut workspace).starts_with(&format!(" Commit {short}  ")));
 
-    for key in [KeyCode::Tab, KeyCode::BackTab] {
-        press(&mut workspace, &[key]);
-        assert_eq!(focused_panel(&mut workspace), Some('1'), "{key:?}");
-    }
+    press(&mut workspace, &[KeyCode::Tab]);
+    assert!(right_focused(&mut workspace));
+    press(&mut workspace, &[KeyCode::BackTab]);
+    assert_eq!(focused_panel(&mut workspace), Some('1'));
 
     press(&mut workspace, &[KeyCode::Esc]);
     assert_eq!(focused_panel(&mut workspace), Some('2'));

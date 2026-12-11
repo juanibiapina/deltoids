@@ -8,8 +8,7 @@
 //! - The body splits between the sections ([`split`]); each scrolls on
 //!   its own to keep its selection in view.
 //! - `j`/`k` past a section's last or first row move the cursor into the
-//!   other section; `g`/`G` go to the top or bottom of the whole panel,
-//!   and `Tab`/`Shift+Tab` jump to the other section.
+//!   other section; `g`/`G` go to the top or bottom of the whole panel.
 //! - The section under the cursor owns every other key and drives the
 //!   main view, through its own [`Panel`].
 //! - A branch's commit list, opened with `Enter` on a branch outside the
@@ -234,7 +233,6 @@ impl StatusPanel {
     /// Keys while the side panel has focus. Moves across sections here;
     /// everything else goes to the section under the cursor.
     fn handle_side_key(&mut self, key: KeyCode) -> AppCommand {
-        let other = self.other();
         let first = if self.has_selectable(Part::Changes) {
             Part::Changes
         } else {
@@ -246,8 +244,6 @@ impl StatusPanel {
             Part::Changes
         };
         match key {
-            KeyCode::Tab | KeyCode::BackTab if self.has_selectable(other) => self.jump(other),
-            KeyCode::Tab | KeyCode::BackTab => {}
             KeyCode::Char('g') | KeyCode::Home => self.set_cursor(first, true),
             KeyCode::Char('G') | KeyCode::End => self.set_cursor(last, false),
             KeyCode::Char('j') | KeyCode::Down if self.crosses(true) => {

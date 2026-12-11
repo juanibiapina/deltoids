@@ -1313,11 +1313,6 @@ fn handle_mode_key(state: &mut FilesMode, key: KeyCode, height: usize) -> AppCom
             state.toggle_column();
             AppCommand::Continue
         }
-        // In the diff, Tab switches staged and unstaged like `s`.
-        KeyCode::Tab | KeyCode::BackTab if state.focus == Focus::Diff => {
-            state.toggle_column();
-            AppCommand::Continue
-        }
 
         // Enter on a file or the root row opens its diff; on a directory
         // it folds.

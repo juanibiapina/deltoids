@@ -44,7 +44,9 @@ pub(in crate::cli::browse) fn fixture(name: &str) -> PathBuf {
 /// the recorded branch list. `reword` saves its stdin to
 /// `reword-message`, and fails with a JSON error when the message
 /// starts with `fail`. `discard` fails when `dir` holds a file
-/// `discard-error`, printing it to stderr.
+/// `discard-error`, printing it to stderr. A `discard` that succeeds
+/// copies `dir`'s file `status-after-discard`, when there is one, over
+/// `status`, as a real discard changes what `but status` shows.
 #[cfg(unix)]
 pub(in crate::cli::browse) fn stub_but(dir: &Path, status: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
@@ -53,10 +55,11 @@ pub(in crate::cli::browse) fn stub_but(dir: &Path, status: &Path) -> PathBuf {
     fs::write(
         &script,
         format!(
-            "#!/bin/sh\nshift 3\necho \"$*\" >> '{log}'\ncase \"$1\" in\n  status) cat '{status}' ;;\n  branch) cat '{branches}' ;;\n  reword)\n    cat > '{message}'\n    case \"$(cat '{message}')\" in\n      fail*) echo '{{\"message\":\"cannot reword this commit\"}}'; exit 1 ;;\n    esac ;;\n  discard)\n    if [ -f '{discard_error}' ]; then cat '{discard_error}' >&2; exit 1; fi ;;\nesac\n",
+            "#!/bin/sh\nshift 3\necho \"$*\" >> '{log}'\ncase \"$1\" in\n  status) cat '{status}' ;;\n  branch) cat '{branches}' ;;\n  reword)\n    cat > '{message}'\n    case \"$(cat '{message}')\" in\n      fail*) echo '{{\"message\":\"cannot reword this commit\"}}'; exit 1 ;;\n    esac ;;\n  discard)\n    if [ -f '{discard_error}' ]; then cat '{discard_error}' >&2; exit 1; fi\n    if [ -f '{after}' ]; then cp '{after}' '{status}'; fi ;;\nesac\n",
             log = log.display(),
             message = dir.join("reword-message").display(),
             discard_error = dir.join("discard-error").display(),
+            after = dir.join("status-after-discard").display(),
             status = status.display(),
             branches = fixture("but-branch-list.json").display(),
         ),

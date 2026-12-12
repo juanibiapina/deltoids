@@ -538,6 +538,22 @@ impl Vcs {
         }
     }
 
+    /// Drop `path`'s changes from `commit` (a full commit id), rebasing
+    /// the commits above it: `but discard` in a GitButler workspace,
+    /// where `but undo` brings the changes back. Git mode drops no files.
+    pub(in crate::cli::browse) fn drop_file(&self, commit: &str, path: &str) -> Result<(), String> {
+        match self.backend() {
+            Backend::Git => Err("Only GitButler drops files from commits".to_string()),
+            Backend::GitButler => {
+                let workdir = self
+                    .repo
+                    .workdir()
+                    .ok_or("GitButler needs a working tree to drop a file")?;
+                gitbutler::discard_file(&self.but, workdir, commit, path)
+            }
+        }
+    }
+
     /// The discard menu's rows before a selection is read: this kind of
     /// repository's choices, none available yet.
     pub(in crate::cli::browse) fn discard_placeholders(vcs: Option<&Self>) -> Vec<DiscardChoice> {

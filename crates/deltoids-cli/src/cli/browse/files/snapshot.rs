@@ -320,6 +320,16 @@ impl SnapshotPanel {
         self.view.as_ref()?.as_ref().ok()
     }
 
+    /// The commit this review shows and the file row selected in its
+    /// focused file tree. `None` for a branch or pull request, before the
+    /// build, and off a file row.
+    pub(in crate::cli::browse) fn selected_commit_file(&self) -> Option<(&git::Commit, &str)> {
+        let Some(Snapshot::Commit(commit)) = &self.snapshot else {
+            return None;
+        };
+        Some((commit, self.view_ref()?.selected_file_row()?))
+    }
+
     /// `Loading…`, or the build's error, in a pane under `title`.
     fn draw_message(
         &self,

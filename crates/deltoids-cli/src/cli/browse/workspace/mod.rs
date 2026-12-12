@@ -5,7 +5,10 @@
 //! `but status`. The right pane is the main view, showing what the
 //! selection drives. While a review of a commit or a branch is open, the
 //! review takes the left column ([`SnapshotPanel`]); `Esc` closes it and
-//! returns to the Status panel, still on the reviewed row.
+//! returns to the Status panel, still on the reviewed row. In a GitButler
+//! workspace, `d` on a file in the review of a commit from the branches
+//! opens the branches' drop popup over the main view to drop that file's
+//! changes from the commit. The popup takes every key until it closes.
 //!
 //! Focus is on the side panel or on the main view. `Tab` and
 //! `Shift+Tab` switch between them, `Enter` on a file focuses its diff,
@@ -24,7 +27,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 
-use deltoids::Theme;
+use deltoids::{Theme, git};
 
 use super::files::{FilesMode, SnapshotPanel};
 use super::history::History;
@@ -130,6 +133,44 @@ impl Workspace {
         self.focus(false);
     }
 
+    /// The commit and file `d` drops: the file row selected in the
+    /// focused file tree of a commit review, when the branches can drop
+    /// from that commit.
+    fn drop_target(&self) -> Option<(git::Commit, String)> {
+        let (commit, path) = self.review.as_ref()?.selected_commit_file()?;
+        self.status
+            .branches()?
+            .can_drop_from(commit)
+            .then(|| (commit.clone(), path.to_string()))
+    }
+
+    /// `d` on a review's file: open the drop popup on it. `false` when
+    /// there is nothing to drop.
+    fn open_file_drop(&mut self) -> bool {
+        let Some((commit, path)) = self.drop_target() else {
+            return false;
+        };
+        self.status
+            .branches_mut()
+            .is_some_and(|branches| branches.open_file_drop(&commit, &path))
+    }
+
+    /// Whether the branches' popup is open over a review.
+    fn review_popup_open(&self) -> bool {
+        self.review.is_some() && self.status.branches().is_some_and(History::has_popup)
+    }
+
+    /// A key for the popup over a review. A drop asks to review the
+    /// rewritten commit.
+    fn review_popup_key(&mut self, key: KeyEvent, height: usize) -> AppCommand {
+        let Some(branches) = self.status.branches_mut() else {
+            return AppCommand::Continue;
+        };
+        let command = branches.handle_key_event(key, height);
+        self.open_review();
+        command
+    }
+
     /// Inner height of the half with focus; `main` is the main view's.
     fn focused_height(&self, main: usize) -> usize {
         if self.main_focused {
@@ -193,9 +234,17 @@ impl Mode for Workspace {
         let title = panel_title(&panel.label());
         panel.draw_side(frame, left, title, !main_focused, theme);
         panel.draw_main(frame, right, main_focused, theme, budget);
+        if self.review_popup_open()
+            && let Some(branches) = self.status.branches_mut()
+        {
+            branches.draw_popup(frame, right, theme);
+        }
     }
 
     fn handle_key_event(&mut self, key: KeyEvent, height: usize) -> AppCommand {
+        if self.review_popup_open() {
+            return self.review_popup_key(key, height);
+        }
         // An open editor sees every modifier: `Alt+Enter` is not `Enter`.
         let editing = self.captures_text_input();
         if !editing && !key.modifiers.contains(KeyModifiers::CONTROL) {
@@ -209,6 +258,9 @@ impl Mode for Workspace {
 
     fn handle_key(&mut self, key: KeyCode, height: usize) -> AppCommand {
         let height = self.focused_height(height);
+        if self.review_popup_open() {
+            return self.review_popup_key(KeyEvent::from(key), height);
+        }
         if self.captures_text_input() {
             return self.forward_key(key, height);
         }
@@ -221,13 +273,15 @@ impl Mode for Workspace {
             }
             KeyCode::Esc if !self.status.drilled_in() => return AppCommand::EscapeAtTop,
             KeyCode::Tab | KeyCode::BackTab => self.focus(!self.main_focused),
+            KeyCode::Char('d') if self.open_file_drop() => {}
             _ => return self.forward_key(key, height),
         }
         AppCommand::Continue
     }
 
     fn reserves_key(&self, key: KeyCode) -> bool {
-        self.panel_ref().reserves_key(key)
+        (key == KeyCode::Char('d') && self.drop_target().is_some())
+            || self.panel_ref().reserves_key(key)
     }
 
     fn take_refresh_request(&mut self) -> bool {
@@ -235,7 +289,7 @@ impl Mode for Workspace {
     }
 
     fn captures_text_input(&self) -> bool {
-        self.panel_ref().captures_text_input()
+        self.review_popup_open() || self.panel_ref().captures_text_input()
     }
 
     fn report_copy(&mut self, result: Result<(), String>) {

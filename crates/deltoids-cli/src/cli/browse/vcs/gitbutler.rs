@@ -77,7 +77,7 @@ struct ListedBranch {
 #[serde(rename_all = "camelCase")]
 struct Status {
     #[serde(default)]
-    uncommitted_changes: Vec<UncommittedChange>,
+    uncommitted_changes: Vec<StatusChange>,
     #[serde(default)]
     stacks: Vec<StatusStack>,
     #[serde(default)]
@@ -86,9 +86,11 @@ struct Status {
     upstream_state: Option<UpstreamState>,
 }
 
+/// A file in `but status`: an uncommitted change, or a commit's file
+/// in `but status -f`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct UncommittedChange {
+struct StatusChange {
     cli_id: String,
     file_path: String,
 }
@@ -158,6 +160,9 @@ struct StatusCommitJson {
     author_name: String,
     #[serde(default)]
     author_email: String,
+    /// The commit's files. Only `but status -f` lists them.
+    #[serde(default)]
+    changes: Option<Vec<StatusChange>>,
 }
 
 #[derive(Deserialize)]
@@ -410,6 +415,29 @@ pub(super) fn discard(
 /// rebasing the commits above it.
 pub(super) fn discard_commit(program: &OsStr, workdir: &Path, commit: &str) -> Result<(), String> {
     run(program, workdir, &["discard", commit]).map(drop)
+}
+
+/// Drop `path`'s changes from `commit` (a full commit id) with
+/// `but discard`, rebasing the commits above it. Fails without
+/// discarding when GitButler does not list the file in that commit.
+pub(super) fn discard_file(
+    program: &OsStr,
+    workdir: &Path,
+    commit: &str,
+    path: &str,
+) -> Result<(), String> {
+    let status: Status = parse(&run(program, workdir, &["status", "-f"])?)?;
+    let id = status
+        .stacks
+        .iter()
+        .flat_map(|stack| &stack.branches)
+        .flat_map(|branch| &branch.commits)
+        .filter(|json| json.commit_id == commit)
+        .flat_map(|json| json.changes.iter().flatten())
+        .find(|change| change.file_path == path)
+        .map(|change| change.cli_id.as_str())
+        .ok_or_else(|| format!("GitButler does not list {path} in this commit"))?;
+    run(program, workdir, &["discard", id]).map(drop)
 }
 
 fn local() -> bool {

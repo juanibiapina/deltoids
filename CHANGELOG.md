@@ -21,7 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TUI: custom commands get `DELTOIDS_FILE`, `DELTOIDS_LINE` and `DELTOIDS_COMMIT` in their environment. The line and the commit are only set when there is one.
 - TUI: show why a background custom command failed in the footer.
 - TUI: `{{line}}` in a custom command expands to the line under the diff cursor, so `nvim +{{line}} {{filename}}` opens the file at that line.
-- TUI: in GitButler mode, press `d` on a commit to drop it and its changes. `but undo` brings it back.
+- TUI: in GitButler mode, press `d` on a commit to drop it and its changes.
+- TUI: in GitButler mode, press `d` on a file in a commit's review to drop that file's changes from the commit.
 
 ### Changed
 

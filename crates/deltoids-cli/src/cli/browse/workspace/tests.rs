@@ -1558,6 +1558,14 @@ fn feature_status(dir: &Path) -> std::path::PathBuf {
 /// [`status_branch`]es, top first, all resting on `feature`'s parent.
 #[cfg(unix)]
 fn write_status(dir: &Path, stacks: &[&[String]]) -> std::path::PathBuf {
+    let path = dir.join(".git").join("but-status.json");
+    fs::write(&path, status_json(dir, stacks)).unwrap();
+    path
+}
+
+/// The `but status` JSON that [`write_status`] writes.
+#[cfg(unix)]
+fn status_json(dir: &Path, stacks: &[&[String]]) -> String {
     let repo = TestRepo::open(dir);
     let base = repo.rev("feature~1");
     let stacks: Vec<String> = stacks
@@ -1570,7 +1578,7 @@ fn write_status(dir: &Path, stacks: &[&[String]]) -> std::path::PathBuf {
             )
         })
         .collect();
-    let json = format!(
+    format!(
         r#"{{
   "uncommittedChanges": [],
   "stacks": [{}],
@@ -1580,10 +1588,7 @@ fn write_status(dir: &Path, stacks: &[&[String]]) -> std::path::PathBuf {
   "upstreamState": {{"behind": 0, "latestCommit": null, "lastFetched": null}}
 }}"#,
         stacks.join(",")
-    );
-    let path = dir.join(".git").join("but-status.json");
-    fs::write(&path, json).unwrap();
-    path
+    )
 }
 
 #[cfg(unix)]
@@ -1818,6 +1823,131 @@ fn d_on_a_commit_does_nothing_in_git_mode() {
     assert_eq!(left_text(&mut workspace), before);
 }
 
+/// [`feature_status`]'s JSON, with `abcd` at commit `id` listing
+/// `changes` as `but status -f` does.
+#[cfg(unix)]
+fn feature_files_json(dir: &Path, id: &str, changes: &[(&str, &str)]) -> String {
+    let commit = status_commit("abcd", id, "add feature", changes);
+    status_json(dir, &[&[branch_json("fe", "feature", &[commit])]])
+}
+
+/// A GitButler workspace whose `but status` lists `changes` for `abcd`,
+/// with the review of `abcd add feature` open on its root row.
+#[cfg(unix)]
+fn reviewing_feature(dir: &Path, stubs: &Path, changes: &[(&str, &str)]) -> Workspace {
+    let feature = TestRepo::open(dir).rev("feature");
+    let status = dir.join(".git").join("but-status.json");
+    fs::write(&status, feature_files_json(dir, &feature, changes)).unwrap();
+    let mut workspace = gitbutler_workspace(dir, stubs, &status);
+    show(&mut workspace, '2');
+    select_row(&mut workspace, "abcd add feature");
+    press(&mut workspace, &[KeyCode::Enter]);
+    let review = panel(&mut workspace, '1');
+    assert!(review.contains("feature.rs"), "{review}");
+    workspace
+}
+
+#[cfg(unix)]
+#[test]
+fn d_on_a_file_in_a_commit_review_drops_it_from_the_commit() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = reviewing_feature(dir.path(), stubs.path(), &[("abcd:fe", "feature.rs")]);
+    assert!(!workspace.reserves_key(KeyCode::Char('d')));
+
+    press(&mut workspace, &[KeyCode::Char('j')]);
+    assert!(workspace.reserves_key(KeyCode::Char('d')));
+    press(&mut workspace, &[KeyCode::Char('d')]);
+    assert!(workspace.captures_text_input());
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("Drop file from"), "{popup}");
+    assert!(popup.contains("feature.rs"), "{popup}");
+    press(&mut workspace, &[KeyCode::Esc]);
+    assert!(!workspace.captures_text_input());
+    let log = crate::cli::browse::vcs::test_support::but_log(stubs.path());
+    assert!(
+        !log.iter().any(|line| line.starts_with("discard")),
+        "{log:#?}"
+    );
+
+    let repo = TestRepo::open(dir.path());
+    repo.git(&["branch", "scratch", "feature~1"]);
+    let rewritten = commit_on(&repo, "scratch", &[], "add feature");
+    fs::write(
+        stubs.path().join("status-after-discard"),
+        feature_files_json(dir.path(), &rewritten, &[]),
+    )
+    .unwrap();
+
+    press(&mut workspace, &[KeyCode::Char('d'), KeyCode::Enter]);
+
+    let log = crate::cli::browse::vcs::test_support::but_log(stubs.path());
+    let status = log.iter().rposition(|line| line == "status -f");
+    let discard = log.iter().position(|line| line == "discard abcd:fe");
+    assert!(status.is_some() && status < discard, "{log:#?}");
+    assert!(!workspace.captures_text_input());
+    let title = title(&mut workspace);
+    assert!(
+        title.starts_with(&format!(" Commit {}", &rewritten[..7])),
+        "{title}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_drop_that_but_cannot_find_keeps_the_popup() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = reviewing_feature(dir.path(), stubs.path(), &[]);
+
+    press(
+        &mut workspace,
+        &[KeyCode::Char('j'), KeyCode::Char('d'), KeyCode::Enter],
+    );
+
+    assert!(workspace.captures_text_input());
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("GitButler does not list"), "{popup}");
+    assert!(popup.contains("feature.rs"), "{popup}");
+    let log = crate::cli::browse::vcs::test_support::but_log(stubs.path());
+    assert!(
+        !log.iter().any(|line| line.starts_with("discard")),
+        "{log:#?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn d_in_a_commit_review_drops_nothing_it_cannot() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = reviewing_feature(dir.path(), stubs.path(), &[("abcd:fe", "feature.rs")]);
+    press(&mut workspace, &[KeyCode::Char('j'), KeyCode::Enter]);
+    assert!(right_focused(&mut workspace));
+    assert!(!workspace.reserves_key(KeyCode::Char('d')));
+
+    press(&mut workspace, &[KeyCode::Esc, KeyCode::Esc]);
+    select_row(&mut workspace, "(common base");
+    press(&mut workspace, &[KeyCode::Enter, KeyCode::Enter]);
+    assert!(panel(&mut workspace, '1').contains("Commit "));
+    press(&mut workspace, &[KeyCode::Char('j')]);
+    assert!(!workspace.reserves_key(KeyCode::Char('d')));
+    press(&mut workspace, &[KeyCode::Char('d')]);
+    assert!(!workspace.captures_text_input());
+
+    let dir = based_fixture();
+    let mut workspace = self::workspace(dir.path());
+    select_row(&mut workspace, "shout greeting");
+    press(&mut workspace, &[KeyCode::Enter]);
+    assert!(panel(&mut workspace, '1').contains("Commit "));
+    press(&mut workspace, &[KeyCode::Char('j')]);
+    assert!(!workspace.reserves_key(KeyCode::Char('d')));
+    let before = left_text(&mut workspace);
+    press(&mut workspace, &[KeyCode::Char('d')]);
+    assert!(!workspace.captures_text_input());
+    assert_eq!(left_text(&mut workspace), before);
+}
+
 #[cfg(unix)]
 #[test]
 fn double_clicking_a_workspace_commit_reviews_it_in_files() {
@@ -1870,14 +2000,33 @@ fn commit_on(repo: &TestRepo, branch: &str, files: &[(&str, &str)], msg: &str) -
 fn status_branch(cli_id: &str, name: &str, commits: &[(&str, &str, &str)]) -> String {
     let commits: Vec<String> = commits
         .iter()
-        .map(|(cli_id, id, message)| {
-            format!(
-                r#"{{"cliId": "{cli_id}", "commitId": "{id}",
-                  "createdAt": "1970-01-01T00:06:40+00:00", "message": "{message}",
-                  "authorName": "Ada Lovelace", "authorEmail": "ada@example.com"}}"#
-            )
+        .map(|(cli_id, id, message)| status_commit(cli_id, id, message, &[]))
+        .collect();
+    branch_json(cli_id, name, &commits)
+}
+
+/// One `but status` commit. `changes` lists its files as
+/// `but status -f` does, as (CLI ID, path).
+#[cfg(unix)]
+fn status_commit(cli_id: &str, id: &str, message: &str, changes: &[(&str, &str)]) -> String {
+    let changes: Vec<String> = changes
+        .iter()
+        .map(|(cli_id, path)| {
+            format!(r#"{{"cliId": "{cli_id}", "filePath": "{path}", "changeType": "added"}}"#)
         })
         .collect();
+    format!(
+        r#"{{"cliId": "{cli_id}", "commitId": "{id}",
+          "createdAt": "1970-01-01T00:06:40+00:00", "message": "{message}",
+          "authorName": "Ada Lovelace", "authorEmail": "ada@example.com",
+          "changes": [{}]}}"#,
+        changes.join(",")
+    )
+}
+
+/// One `but status` branch of `commits`, as [`status_commit`] writes them.
+#[cfg(unix)]
+fn branch_json(cli_id: &str, name: &str, commits: &[String]) -> String {
     format!(
         r#"{{"cliId": "{cli_id}", "name": "{name}", "branchStatus": "completelyUnpushed",
             "commits": [{}]}}"#,

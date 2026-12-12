@@ -18,7 +18,10 @@
 //! does what `Enter` does on it. `r` on a commit opens
 //! [`reword::RewordPopup`] over the main view to edit its message. In a
 //! GitButler workspace, `d` on a commit of the branches screen opens
-//! [`drop::DropPopup`] to drop it and its changes.
+//! [`drop::DropPopup`] to drop it and its changes. In that commit's
+//! review, the workspace opens the same popup through
+//! [`History::open_file_drop`] to drop one file's changes from it, then
+//! asks to review the rewritten commit.
 //!
 //! The lists are a snapshot; [`History::refresh`] re-reads them and keeps
 //! each selection on the same branch or commit.
@@ -568,10 +571,41 @@ impl History {
             .map(|commit| Popup::Drop(DropPopup::open(commit)));
     }
 
+    /// Whether `d` can drop a file from `commit`: it is the droppable
+    /// commit, selected while its review is open.
+    pub(super) fn can_drop_from(&self, commit: &git::Commit) -> bool {
+        self.droppable_commit().is_some_and(|c| c.id == commit.id)
+    }
+
+    /// `d` on a file in `commit`'s review: open the drop popup on
+    /// `path`. `false` when `commit` is not droppable.
+    pub(super) fn open_file_drop(&mut self, commit: &git::Commit, path: &str) -> bool {
+        if !self.can_drop_from(commit) {
+            return false;
+        }
+        self.popup = Some(Popup::Drop(DropPopup::file(commit, path)));
+        true
+    }
+
+    pub(super) fn has_popup(&self) -> bool {
+        self.popup.is_some()
+    }
+
+    /// Draw the open popup centered over `area`.
+    pub(super) fn draw_popup(&mut self, frame: &mut Frame<'_>, area: Rect, theme: &Theme) {
+        match self.popup.as_mut() {
+            Some(Popup::Reword(popup)) => popup.draw(frame, area, theme),
+            Some(Popup::Drop(popup)) => popup.draw(frame, area, theme),
+            None => {}
+        }
+    }
+
     /// A key for the open popup. A reword or a drop re-reads the
     /// branches at once, so the list changes without waiting for the
-    /// watcher.
+    /// watcher. A file drop then asks to review the rewritten commit,
+    /// which the refresh selects in place of the old one.
     fn popup_key(&mut self, key: KeyEvent) -> AppCommand {
+        let file = matches!(&self.popup, Some(Popup::Drop(popup)) if popup.drops_file());
         let changed = match self.popup.as_mut() {
             None => return AppCommand::Continue,
             Some(Popup::Reword(popup)) => match popup.handle_key(key, &self.vcs) {
@@ -587,6 +621,9 @@ impl History {
         self.popup = None;
         if changed {
             self.refresh();
+            if file {
+                self.review_request = self.tree_commit().cloned().map(Snapshot::Commit);
+            }
         }
         AppCommand::Continue
     }
@@ -713,11 +750,7 @@ impl Panel for History {
             MainView::Log => self.draw_branch_log(frame, area, focused, theme, budget),
             MainView::Commit => self.draw_commit_diff(frame, area, focused, theme, budget),
         }
-        match self.popup.as_mut() {
-            Some(Popup::Reword(popup)) => popup.draw(frame, area, theme),
-            Some(Popup::Drop(popup)) => popup.draw(frame, area, theme),
-            None => {}
-        }
+        self.draw_popup(frame, area, theme);
     }
 
     fn focus_main(&mut self, main: bool) {

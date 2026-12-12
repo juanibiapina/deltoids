@@ -412,6 +412,18 @@ impl FilesMode {
         ))
     }
 
+    /// The path of the file row selected in the focused file tree. `None`
+    /// on the root or a directory row, or while the diff has focus.
+    pub(super) fn selected_file_row(&self) -> Option<&str> {
+        if self.focus != Focus::Sidebar {
+            return None;
+        }
+        let idx = self.sidebar.selected_file_index()?;
+        Some(crate::sidebar::display_path(
+            &self.model.files.get(idx)?.file,
+        ))
+    }
+
     /// What custom commands run on, with paths on disk under `root`: the
     /// file and line under the diff cursor while the diff has focus, the
     /// selected file otherwise.

@@ -1741,6 +1741,16 @@ fn an_unchanged_or_empty_message_writes_nothing() {
     );
 }
 
+/// Fails when the `but` stand-in in `stubs` logged a `discard`.
+#[cfg(unix)]
+fn assert_nothing_discarded(stubs: &Path) {
+    let log = crate::cli::browse::vcs::test_support::but_log(stubs);
+    assert!(
+        !log.iter().any(|line| line.starts_with("discard")),
+        "{log:#?}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn d_drops_a_workspace_commit_through_but_and_esc_cancels() {
@@ -1769,11 +1779,7 @@ fn d_drops_a_workspace_commit_through_but_and_esc_cancels() {
     assert!(popup.contains("add feature"), "{popup}");
     press(&mut workspace, &[KeyCode::Esc]);
     assert!(!workspace.captures_text_input());
-    let log = crate::cli::browse::vcs::test_support::but_log(stubs.path());
-    assert!(
-        !log.iter().any(|line| line.starts_with("discard")),
-        "{log:#?}"
-    );
+    assert_nothing_discarded(stubs.path());
 
     press(&mut workspace, &[KeyCode::Char('d'), KeyCode::Enter]);
 
@@ -1864,11 +1870,7 @@ fn d_on_a_file_in_a_commit_review_drops_it_from_the_commit() {
     assert!(popup.contains("feature.rs"), "{popup}");
     press(&mut workspace, &[KeyCode::Esc]);
     assert!(!workspace.captures_text_input());
-    let log = crate::cli::browse::vcs::test_support::but_log(stubs.path());
-    assert!(
-        !log.iter().any(|line| line.starts_with("discard")),
-        "{log:#?}"
-    );
+    assert_nothing_discarded(stubs.path());
 
     let repo = TestRepo::open(dir.path());
     repo.git(&["branch", "scratch", "feature~1"]);
@@ -1909,11 +1911,7 @@ fn a_file_drop_that_but_cannot_find_keeps_the_popup() {
     let popup = right_text(&mut workspace);
     assert!(popup.contains("GitButler does not list"), "{popup}");
     assert!(popup.contains("feature.rs"), "{popup}");
-    let log = crate::cli::browse::vcs::test_support::but_log(stubs.path());
-    assert!(
-        !log.iter().any(|line| line.starts_with("discard")),
-        "{log:#?}"
-    );
+    assert_nothing_discarded(stubs.path());
 }
 
 #[cfg(unix)]

@@ -66,7 +66,7 @@ impl DropPopup {
         self.path.is_some()
     }
 
-    fn drop(&self, vcs: &Vcs) -> Result<(), String> {
+    fn run(&self, vcs: &Vcs) -> Result<(), String> {
         match &self.path {
             Some(path) => vcs.drop_file(&self.commit.id, path),
             None => vcs.drop_commit(&self.commit.id),
@@ -77,7 +77,7 @@ impl DropPopup {
         self.error = None;
         match key.code {
             KeyCode::Esc => DropKey::Close { dropped: false },
-            KeyCode::Enter => match self.drop(vcs) {
+            KeyCode::Enter => match self.run(vcs) {
                 Ok(()) => DropKey::Close { dropped: true },
                 Err(err) => {
                     self.error = Some(err);

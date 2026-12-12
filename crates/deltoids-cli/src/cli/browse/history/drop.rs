@@ -24,7 +24,6 @@ use super::super::vcs::Vcs;
 const KEYS: &str = "Enter drop · Esc cancel";
 const NOTE: &str = "Drops the commit and its changes. but undo brings it back.";
 const WIDTH: u16 = 80;
-const MIN_HEIGHT: u16 = 6;
 
 pub(super) struct DropPopup {
     /// The commit selected when `d` was pressed.
@@ -83,7 +82,7 @@ impl DropPopup {
             lines.extend(wrapped(err, error));
         }
         let rows = u16::try_from(lines.len()).unwrap_or(u16::MAX);
-        let height = rows.saturating_add(2).max(MIN_HEIGHT);
+        let height = rows.saturating_add(2);
         let popup = centered_columns(area, WIDTH, height);
         let title = panel_title(&format!("Drop {}", self.commit.short_id));
         let footer = Line::from(Span::styled(format!(" {KEYS} "), muted));

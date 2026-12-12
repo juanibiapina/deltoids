@@ -1720,6 +1720,1360 @@ fn an_unchanged_or_empty_message_writes_nothing() {
     );
 }
 
+/// The remote of the target in the land tests.
+#[cfg(unix)]
+const REMOTE: &str = "https://example.com/deltoids.git";
+
+/// The fixture in a GitButler workspace with the branches of `status`,
+/// a target whose remote is `remote` (none for a local target), and the
+/// cursor in the branches.
+#[cfg(unix)]
+fn land_workspace(dir: &Path, stubs: &Path, status: &Path, remote: Option<&str>) -> Workspace {
+    let mut workspace = gitbutler_workspace(dir, stubs, status);
+    crate::cli::browse::vcs::test_support::stub_land(stubs, remote);
+    crate::cli::browse::vcs::test_support::stub_after_run(stubs);
+    show(&mut workspace, '2');
+    workspace
+}
+
+/// Select the row that holds `text`, and press `m`.
+#[cfg(unix)]
+fn press_m_on(workspace: &mut Workspace, text: &str) {
+    select_row(workspace, text);
+    press(workspace, &[KeyCode::Char('m')]);
+}
+
+#[cfg(unix)]
+#[test]
+fn m_on_a_lane_shows_the_command_that_lands_it_and_the_remote_it_pushes_to() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let log = crate::cli::browse::vcs::test_support::but_log(stubs.path());
+    assert!(
+        !log.iter().any(|line| line.starts_with("config")),
+        "{log:#?}"
+    );
+
+    press_m_on(&mut workspace, "[feature]");
+
+    assert!(workspace.captures_text_input());
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("Land or move feature"), "{popup}");
+    assert!(popup.contains("but merge feature --yes"), "{popup}");
+    assert!(!popup.contains("--whole-stack"), "{popup}");
+    assert!(popup.contains(&format!("pushes to {REMOTE}")), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_target_with_no_remote_says_that_the_land_stays_local() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, None);
+
+    press_m_on(&mut workspace, "[feature]");
+
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("stays local"), "{popup}");
+    assert!(!popup.contains("pushes to"), "{popup}");
+}
+
+/// The `merge` command lines that the stand-in in `stubs` ran.
+#[cfg(unix)]
+fn merges(stubs: &Path) -> Vec<String> {
+    crate::cli::browse::vcs::test_support::but_log(stubs)
+        .into_iter()
+        .filter(|line| line.starts_with("merge"))
+        .collect()
+}
+
+/// Make `but status` list `stacks` once the stand-in in `stubs` ran a
+/// `merge` or a `move`. Until then it lists what it listed before.
+#[cfg(unix)]
+fn after_the_run(dir: &Path, stubs: &Path, stacks: &[&[String]]) {
+    let status = dir.join(".git").join("but-status.json");
+    let before = fs::read_to_string(&status).unwrap();
+    let after = stubs.join("status-after-run.json");
+    fs::rename(write_status(dir, stacks), &after).unwrap();
+    fs::write(&status, before).unwrap();
+    let script = format!("cp '{}' '{}'\n", after.display(), status.display());
+    fs::write(stubs.join("run-after"), script).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_on_the_command_lands_the_lane_by_its_name_and_reads_the_workspace_again() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    press_m_on(&mut workspace, "[feature]");
+    // What `but status` shows after the land.
+    after_the_run(dir.path(), stubs.path(), &[]);
+    TestRepo::open(dir.path()).git(&["branch", "landed"]);
+
+    press(&mut workspace, &[KeyCode::Down, KeyCode::Enter]);
+
+    let branches = left_text(&mut workspace);
+    assert_eq!(merges(stubs.path()), ["merge feature --yes"]);
+    assert!(!workspace.captures_text_input());
+    assert!(!branches.contains("[feature]"), "{branches}");
+}
+
+#[cfg(unix)]
+#[test]
+fn esc_or_enter_on_cancel_closes_the_land_popup_and_runs_nothing() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+
+    for keys in [&[KeyCode::Esc][..], &[KeyCode::Enter]] {
+        press_m_on(&mut workspace, "[feature]");
+        press(&mut workspace, keys);
+        right_text(&mut workspace);
+        assert!(!workspace.captures_text_input(), "{keys:?}");
+    }
+
+    assert_eq!(merges(stubs.path()), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn m_on_a_commit_row_offers_to_move_the_commit_to_another_lane() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let commit = TestRepo::open(dir.path()).rev("upper");
+
+    press_m_on(&mut workspace, "u2 finish upper");
+    press(&mut workspace, &[KeyCode::Down]);
+
+    let popup = words(&right_text(&mut workspace));
+    assert!(popup.contains("Cancel feature empty"), "{popup}");
+    assert!(
+        popup.contains(&format!("but move {commit} -b feature")),
+        "{popup}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_on_a_lane_moves_the_commit_by_its_full_id_and_reads_the_workspace_again() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let commit = TestRepo::open(dir.path()).rev("upper");
+    press_m_on(&mut workspace, "u2 finish upper");
+    // What `but status` shows after the move.
+    after_the_run(dir.path(), stubs.path(), &[]);
+    TestRepo::open(dir.path()).git(&["branch", "moved"]);
+
+    press(&mut workspace, &[KeyCode::Down, KeyCode::Enter]);
+
+    let branches = left_text(&mut workspace);
+    assert_eq!(moves(stubs.path()), [format!("move {commit} -b feature")]);
+    assert!(!workspace.captures_text_input());
+    assert!(!branches.contains("[upper]"), "{branches}");
+}
+
+#[cfg(unix)]
+#[test]
+fn esc_or_enter_on_cancel_closes_the_move_popup_and_runs_nothing() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+
+    for keys in [&[KeyCode::Esc][..], &[KeyCode::Enter]] {
+        press_m_on(&mut workspace, "u2 finish upper");
+        press(&mut workspace, keys);
+        right_text(&mut workspace);
+        assert!(!workspace.captures_text_input(), "{keys:?}");
+    }
+
+    assert_eq!(moves(stubs.path()), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn with_no_other_lane_the_move_popup_says_so_and_offers_only_cancel() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    press_m_on(&mut workspace, "abcd add feature");
+
+    let popup = words(&right_text(&mut workspace));
+    assert!(popup.contains("No other lane to move it to"), "{popup}");
+    assert!(popup.contains("Cancel ╰"), "{popup}");
+
+    press(&mut workspace, &[KeyCode::Down, KeyCode::Enter]);
+    right_text(&mut workspace);
+    assert!(!workspace.captures_text_input());
+    assert_eq!(moves(stubs.path()), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_refused_move_keeps_the_popup_open_with_every_line_of_the_error() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let error = "Error: Cannot move this commit\n\nHint: Move the commit above it first\n";
+    fs::write(stubs.path().join("move-error"), error).unwrap();
+    press_m_on(&mut workspace, "u2 finish upper");
+
+    press(&mut workspace, &[KeyCode::Down, KeyCode::Enter]);
+
+    let popup = words(&right_text(&mut workspace));
+    assert_eq!(moves(stubs.path()).len(), 1);
+    assert!(workspace.captures_text_input());
+    assert!(
+        popup.contains("Error: Cannot move this commit Hint: Move the commit above it first"),
+        "{popup}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_commit_move_runs_nothing_when_the_commit_or_the_lane_is_gone_since_m() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let before = fs::read_to_string(&status).unwrap();
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let repo = TestRepo::open(dir.path());
+    let (tip, draft) = (repo.rev("upper"), repo.rev("upper~1"));
+    let upper = status_branch("up", "upper", &[("u1", &draft, "draft upper")]);
+    let alone = status_branch(
+        "up",
+        "upper",
+        &[("u2", &tip, "finish upper"), ("u1", &draft, "draft upper")],
+    );
+    let short = &tip[..7];
+    let cases = [
+        (
+            upper,
+            format!("but status no longer lists the commit {short}."),
+        ),
+        (
+            alone,
+            "but status no longer lists the lane feature.".to_string(),
+        ),
+    ];
+    select_row(&mut workspace, "u2 finish upper");
+
+    for (after, message) in cases {
+        fs::write(&status, &before).unwrap();
+        press(&mut workspace, &[KeyCode::Char('m')]);
+        write_status(dir.path(), &[std::slice::from_ref(&after)]);
+        press(&mut workspace, &[KeyCode::Down, KeyCode::Enter]);
+
+        let popup = words(&right_text(&mut workspace));
+        assert!(workspace.captures_text_input(), "{message}");
+        assert!(popup.contains(&message), "{message}\n{popup}");
+        assert!(popup.contains("Nothing ran."), "{popup}");
+        press(&mut workspace, &[KeyCode::Esc]);
+    }
+
+    assert_eq!(moves(stubs.path()), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn m_on_a_commit_does_nothing_in_git_mode() {
+    let dir = based_fixture();
+    let mut workspace = workspace(dir.path());
+    show(&mut workspace, '2');
+
+    press_m_on(&mut workspace, "shout greeting");
+
+    assert!(!workspace.captures_text_input());
+    assert!(!workspace.reserves_key(KeyCode::Char('m')));
+}
+
+/// The `move` command lines that the stand-in in `stubs` ran.
+#[cfg(unix)]
+fn moves(stubs: &Path) -> Vec<String> {
+    crate::cli::browse::vcs::test_support::but_log(stubs)
+        .into_iter()
+        .filter(|line| line.starts_with("move"))
+        .collect()
+}
+
+/// The words of `text` one space apart, without the side borders and the
+/// selection marker of a popup.
+#[cfg(unix)]
+fn words(text: &str) -> String {
+    text.split(|c: char| c.is_whitespace() || c == '│' || c == '›')
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lane_in_a_stack_offers_to_land_the_whole_stack() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    press_m_on(&mut workspace, "[upper]");
+    let popup = right_text(&mut workspace);
+    let commands: Vec<&str> = popup
+        .lines()
+        .filter_map(|line| Some(line.split_once("but merge")?.1.trim_end_matches([' ', '│'])))
+        .collect();
+    assert_eq!(
+        commands,
+        [" upper --yes", " upper --yes --whole-stack"],
+        "{popup}"
+    );
+
+    press(
+        &mut workspace,
+        &[KeyCode::Down, KeyCode::Down, KeyCode::Enter],
+    );
+    right_text(&mut workspace);
+
+    assert_eq!(merges(stubs.path()), ["merge upper --yes --whole-stack"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_refused_land_keeps_the_popup_open_with_the_message_of_but() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let error = "Error: Cannot land feature\nHint: Land the lane below first\n";
+    fs::write(stubs.path().join("merge-error"), error).unwrap();
+    press_m_on(&mut workspace, "[feature]");
+
+    press(&mut workspace, &[KeyCode::Down, KeyCode::Enter]);
+
+    let popup = right_text(&mut workspace);
+    assert_eq!(merges(stubs.path()), ["merge feature --yes"]);
+    assert!(workspace.captures_text_input());
+    assert!(popup.contains("Cannot land feature"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_land_that_fails_inside_but_shows_every_line_of_its_error() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let error = "Failed to merge branch. git command exited with non-zero exit code 1:\n\
+                 ARGS:\npush origin main\nSTDOUT:\n\nSTDERR:\n\
+                 ! [remote rejected] main -> main (pre-receive hook declined)\n";
+    fs::write(stubs.path().join("merge-error"), error).unwrap();
+    press_m_on(&mut workspace, "[feature]");
+
+    press(&mut workspace, &[KeyCode::Down, KeyCode::Enter]);
+
+    let popup = words(&right_text(&mut workspace));
+    assert_eq!(merges(stubs.path()), ["merge feature --yes"]);
+    assert!(workspace.captures_text_input());
+    assert!(
+        popup.contains("Failed to merge branch. git command exited"),
+        "{popup}"
+    );
+    assert!(
+        popup.contains("STDERR: ! [remote rejected] main -> main (pre-receive hook declined)"),
+        "{popup}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lane_action_runs_nothing_when_the_lane_changed_since_m() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let before = fs::read_to_string(&status).unwrap();
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let repo = TestRepo::open(dir.path());
+    let draft = repo.rev("upper~1");
+    let upper = status_branch("up", "upper", &[("u1", &draft, "draft upper")]);
+    let changed = "The lane upper changed since the popup opened. Nothing ran. Press m again.";
+    let cases = [
+        (1, None, "but status no longer lists the lane upper."),
+        (2, Some(&upper), changed),
+        (3, Some(&upper), changed),
+        (5, None, "but status no longer lists the lane upper."),
+    ];
+    select_row(&mut workspace, "[upper]");
+
+    for (downs, after, message) in cases {
+        fs::write(&status, &before).unwrap();
+        press(&mut workspace, &[KeyCode::Char('m')]);
+        let stacks: Vec<&[String]> = after.map(std::slice::from_ref).into_iter().collect();
+        write_status(dir.path(), &stacks);
+        press(&mut workspace, &vec![KeyCode::Down; downs]);
+        press(&mut workspace, &[KeyCode::Enter]);
+
+        let popup = words(&right_text(&mut workspace));
+        assert!(workspace.captures_text_input(), "{downs}");
+        assert!(popup.contains(message), "{message}\n{popup}");
+        assert!(popup.contains("Nothing ran."), "{popup}");
+        press(&mut workspace, &[KeyCode::Esc]);
+    }
+
+    assert_eq!(merges(stubs.path()), Vec::<String>::new());
+    assert_eq!(moves(stubs.path()), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn m_does_nothing_in_git_mode_or_on_an_unapplied_branch() {
+    let dir = fixture();
+    let mut git = workspace(dir.path());
+    show(&mut git, '2');
+    press(&mut git, &[KeyCode::Char('m')]);
+    assert!(!git.captures_text_input());
+
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    press_m_on(&mut workspace, "parked");
+
+    assert!(!workspace.captures_text_input());
+    let log = crate::cli::browse::vcs::test_support::but_log(stubs.path());
+    assert!(
+        !log.iter().any(|line| line.starts_with("config")),
+        "{log:#?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn m_is_reserved_only_on_an_applied_lane_or_its_commits_in_the_side_list() {
+    let dir = fixture();
+    let mut git = workspace(dir.path());
+    show(&mut git, '2');
+    assert!(!git.reserves_key(KeyCode::Char('m')));
+
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    for (text, reserved) in [
+        ("[feature]", true),
+        ("abcd add feature", true),
+        ("parked", false),
+    ] {
+        select_row(&mut workspace, text);
+        assert_eq!(
+            workspace.reserves_key(KeyCode::Char('m')),
+            reserved,
+            "{text}"
+        );
+    }
+
+    select_row(&mut workspace, "[feature]");
+    focus_main(&mut workspace);
+    assert!(!workspace.reserves_key(KeyCode::Char('m')));
+}
+
+/// The `but merge` and `but move` rows of the open popup, in order.
+#[cfg(unix)]
+fn popup_commands(workspace: &mut Workspace) -> Vec<String> {
+    popup_rows(workspace, &["but merge", "but move"])
+}
+
+/// The rows of the open popup that start with one of `starts`, in
+/// order.
+#[cfg(unix)]
+fn popup_rows(workspace: &mut Workspace, starts: &[&str]) -> Vec<String> {
+    right_text(workspace)
+        .lines()
+        .filter_map(|line| {
+            let inside = line.split_once('│')?.1.rsplit_once('│')?.0;
+            let row = words(inside);
+            let command = starts.iter().any(|start| row.starts_with(start));
+            command.then_some(row)
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn m_on_a_lane_offers_to_stack_it_on_each_other_lane_and_to_unstack_it_when_stacked() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+
+    press_m_on(&mut workspace, "[upper]");
+    assert_eq!(
+        popup_commands(&mut workspace),
+        [
+            "but merge upper --yes",
+            "but merge upper --yes --whole-stack",
+            "but move upper --above feature",
+            "but move upper --above empty",
+            "but move upper --unstack",
+        ]
+    );
+
+    press(&mut workspace, &[KeyCode::Esc]);
+    press_m_on(&mut workspace, "[empty]");
+    assert_eq!(
+        popup_commands(&mut workspace),
+        [
+            "but merge empty --yes",
+            "but move empty --above upper",
+            "but move empty --above feature",
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn esc_or_enter_on_cancel_closes_the_lane_popup_and_moves_nothing() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+
+    for keys in [&[KeyCode::Esc][..], &[KeyCode::Enter]] {
+        press_m_on(&mut workspace, "[upper]");
+        press(&mut workspace, keys);
+        right_text(&mut workspace);
+        assert!(!workspace.captures_text_input(), "{keys:?}");
+    }
+
+    assert_eq!(moves(stubs.path()), Vec::<String>::new());
+    assert_eq!(merges(stubs.path()), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_on_a_stack_choice_moves_the_lane_above_the_other_and_reads_the_workspace_again() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    press_m_on(&mut workspace, "[upper]");
+    // What `but status` shows after the move.
+    after_the_run(dir.path(), stubs.path(), &[]);
+    TestRepo::open(dir.path()).git(&["branch", "moved"]);
+
+    press(
+        &mut workspace,
+        &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Enter],
+    );
+
+    let branches = left_text(&mut workspace);
+    assert_eq!(moves(stubs.path()), ["move upper --above feature"]);
+    assert!(!workspace.captures_text_input());
+    assert!(!branches.contains("[upper]"), "{branches}");
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_on_the_unstack_choice_takes_the_lane_out_of_its_stack() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    press_m_on(&mut workspace, "[upper]");
+
+    press(&mut workspace, &[KeyCode::Down; 5]);
+    press(&mut workspace, &[KeyCode::Enter]);
+    right_text(&mut workspace);
+
+    assert_eq!(moves(stubs.path()), ["move upper --unstack"]);
+    assert!(!workspace.captures_text_input());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_refused_lane_move_keeps_the_popup_open_with_every_line_of_the_error() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let error = "Error: Cannot stack upper on empty\n\nHint: Unstack it first\n";
+    fs::write(stubs.path().join("move-error"), error).unwrap();
+    press_m_on(&mut workspace, "[upper]");
+
+    press(&mut workspace, &[KeyCode::Down; 4]);
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let popup = words(&right_text(&mut workspace));
+    assert_eq!(moves(stubs.path()), ["move upper --above empty"]);
+    assert!(workspace.captures_text_input());
+    assert!(
+        popup.contains("Error: Cannot stack upper on empty Hint: Unstack it first"),
+        "{popup}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lane_move_that_leaves_a_conflict_shows_the_warning_of_but_after_the_refresh() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let warning = "warning: this operation left 1 commit(s) conflicted: 1c3cfab.";
+    let stderr = format!("Moved upper\n{warning}\n");
+    fs::write(stubs.path().join("move-warning"), stderr).unwrap();
+    press_m_on(&mut workspace, "[upper]");
+    // What `but status` shows after the move: `upper` on its own.
+    let repo = TestRepo::open(dir.path());
+    let upper = status_branch(
+        "up",
+        "upper",
+        &[
+            ("u2", &repo.rev("upper"), "finish upper"),
+            ("u1", &repo.rev("upper~1"), "draft upper"),
+        ],
+    );
+    let lower = status_branch(
+        "fe",
+        "feature",
+        &[("f1", &repo.rev("feature"), "add feature")],
+    );
+    after_the_run(dir.path(), stubs.path(), &[&[upper], &[lower]]);
+    repo.git(&["branch", "moved"]);
+
+    press(&mut workspace, &[KeyCode::Down; 5]);
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let popup = words(&right_text(&mut workspace));
+    assert_eq!(moves(stubs.path()), ["move upper --unstack"]);
+    assert!(workspace.captures_text_input());
+    assert!(popup.contains(warning), "{popup}");
+    assert!(!popup.contains("Moved upper"), "{popup}");
+    assert_eq!(
+        popup_commands(&mut workspace),
+        ["but merge upper --yes", "but move upper --above feature"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_warning_of_a_lane_move_shows_even_when_the_lane_is_gone_after_the_refresh() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let warning = "warning: this operation left 1 commit(s) conflicted: 1c3cfab.";
+    fs::write(stubs.path().join("move-warning"), warning).unwrap();
+    press_m_on(&mut workspace, "[upper]");
+    // What `but status` shows after the move: no lane.
+    after_the_run(dir.path(), stubs.path(), &[]);
+    TestRepo::open(dir.path()).git(&["branch", "moved"]);
+
+    press(&mut workspace, &[KeyCode::Down; 5]);
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let popup = words(&right_text(&mut workspace));
+    assert_eq!(moves(stubs.path()), ["move upper --unstack"]);
+    assert!(workspace.captures_text_input());
+    assert!(popup.contains(warning), "{popup}");
+}
+
+/// The push remote in the rename tests: a fork, not the remote of the
+/// target.
+#[cfg(unix)]
+const PUSH_REMOTE: &str = "fork";
+
+/// The fixture in a GitButler workspace with the branches of `status`,
+/// the push remote [`PUSH_REMOTE`], and the cursor in the branches.
+#[cfg(unix)]
+fn rename_workspace(dir: &Path, stubs: &Path, status: &Path) -> Workspace {
+    let mut workspace = gitbutler_workspace(dir, stubs, status);
+    crate::cli::browse::vcs::test_support::stub_rename(stubs, PUSH_REMOTE);
+    show(&mut workspace, '2');
+    workspace
+}
+
+/// Select the row that holds `text`, and press `r`.
+#[cfg(unix)]
+fn press_r_on(workspace: &mut Workspace, text: &str) {
+    select_row(workspace, text);
+    press(workspace, &[KeyCode::Char('r')]);
+}
+
+#[cfg(unix)]
+#[test]
+fn r_on_a_lane_opens_a_rename_popup_with_its_name() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = rename_workspace(dir.path(), stubs.path(), &status);
+
+    press_r_on(&mut workspace, "[feature]");
+    type_text(&mut workspace, "-two");
+
+    assert!(workspace.captures_text_input());
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("Rename feature"), "{popup}");
+    assert!(popup.contains("feature-two"), "{popup}");
+}
+
+/// The `reword` command lines that the stand-in in `stubs` ran.
+#[cfg(unix)]
+fn rewords(stubs: &Path) -> Vec<String> {
+    crate::cli::browse::vcs::test_support::but_log(stubs)
+        .into_iter()
+        .filter(|line| line.starts_with("reword"))
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_renames_the_lane_through_but_with_the_new_name_on_stdin() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = rename_workspace(dir.path(), stubs.path(), &status);
+    press_r_on(&mut workspace, "[feature]");
+    clear_line(&mut workspace);
+    type_text(&mut workspace, "renamed");
+    // What `but status` shows after the rename.
+    let repo = TestRepo::open(dir.path());
+    let feature = repo.rev("feature");
+    let renamed = status_branch("fe", "renamed", &[("abcd", &feature, "add feature")]);
+    write_status(dir.path(), &[&[renamed]]);
+    repo.git(&["branch", "other"]);
+
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    assert_eq!(rewords(stubs.path()), ["reword feature -F -"]);
+    let name = fs::read_to_string(stubs.path().join("reword-message")).unwrap();
+    assert_eq!(name, "renamed");
+    assert!(!workspace.captures_text_input());
+    let branches = left_text(&mut workspace);
+    assert!(branches.contains("[renamed]"), "{branches}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unchanged_or_empty_lane_name_writes_nothing() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = rename_workspace(dir.path(), stubs.path(), &status);
+    press_r_on(&mut workspace, "[feature]");
+    press(&mut workspace, &[KeyCode::Enter]);
+    assert!(!workspace.captures_text_input());
+
+    press(&mut workspace, &[KeyCode::Char('r')]);
+    clear_line(&mut workspace);
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    assert_eq!(rewords(stubs.path()), Vec::<String>::new());
+    assert!(workspace.captures_text_input());
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("The name is empty"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_name_on_the_push_remote_or_of_a_local_branch_is_refused() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = rename_workspace(dir.path(), stubs.path(), &status);
+    let repo = TestRepo::open(dir.path());
+    let feature = repo.rev("feature");
+    repo.git(&["update-ref", "refs/remotes/origin/elsewhere", &feature]);
+    repo.git(&["update-ref", "refs/remotes/fork/taken", &feature]);
+    press_r_on(&mut workspace, "[feature]");
+
+    clear_line(&mut workspace);
+    type_text(&mut workspace, "taken");
+    press(&mut workspace, &[KeyCode::Enter]);
+    let popup = words(&right_text(&mut workspace));
+    assert!(
+        popup.contains("The remote branch fork/taken exists"),
+        "{popup}"
+    );
+    assert!(popup.contains("would overwrite it"), "{popup}");
+
+    clear_line(&mut workspace);
+    type_text(&mut workspace, "main");
+    press(&mut workspace, &[KeyCode::Enter]);
+    let popup = words(&right_text(&mut workspace));
+    assert!(popup.contains("The branch main exists"), "{popup}");
+
+    assert!(workspace.captures_text_input());
+    assert_eq!(rewords(stubs.path()), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pushed_lane_or_one_with_a_pull_request_warns_that_the_remote_branch_stays() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let feature = TestRepo::open(dir.path()).rev("feature");
+    let lane = status_branch("fe", "feature", &[("abcd", &feature, "add feature")]);
+    let status = write_status(dir.path(), &[std::slice::from_ref(&lane)]);
+    let mut workspace = rename_workspace(dir.path(), stubs.path(), &status);
+    select_row(&mut workspace, "[feature]");
+    let warning = "The remote branch fork/feature stays. The next push creates \
+                   fork/renamed. Delete fork/feature yourself.";
+    let mut popup_after = |lane: String| {
+        write_status(dir.path(), &[&[lane]]);
+        press(&mut workspace, &[KeyCode::Char('r')]);
+        clear_line(&mut workspace);
+        type_text(&mut workspace, "renamed");
+        let popup = words(&right_text(&mut workspace));
+        press(&mut workspace, &[KeyCode::Esc]);
+        popup
+    };
+
+    let unpushed = popup_after(lane.clone());
+    let pushed = popup_after(lane.replace("completelyUnpushed", "nothingToPush"));
+    let reviewed = popup_after(lane.replace(
+        "\"branchStatus\"",
+        "\"reviewId\": \"(#12)\", \"branchStatus\"",
+    ));
+
+    assert!(!unpushed.contains("stays"), "{unpushed}");
+    assert!(pushed.contains(warning), "{pushed}");
+    assert!(!pushed.contains("PR"), "{pushed}");
+    assert!(reviewed.contains(warning), "{reviewed}");
+    assert!(
+        reviewed.contains("PR #12 likely stays on feature."),
+        "{reviewed}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_refused_rename_keeps_the_popup_open_with_each_line_of_the_error() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = rename_workspace(dir.path(), stubs.path(), &status);
+    let error =
+        "Error: Bad input 'has space'\n\nInvalid branch name\n\nHint: Try 'has-space' instead\n";
+    fs::write(stubs.path().join("rename-error"), error).unwrap();
+    press_r_on(&mut workspace, "[feature]");
+    clear_line(&mut workspace);
+    type_text(&mut workspace, "has space");
+
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    assert_eq!(rewords(stubs.path()), ["reword feature -F -"]);
+    assert!(workspace.captures_text_input());
+    let popup = right_text(&mut workspace);
+    let rows: Vec<&str> = popup
+        .lines()
+        .flat_map(|line| line.split('│'))
+        .map(str::trim)
+        .collect();
+    for line in [
+        "Error: Bad input 'has space'",
+        "Invalid branch name",
+        "Hint: Try 'has-space' instead",
+    ] {
+        assert!(rows.contains(&line), "{line}\n{popup}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_rename_popup_keeps_the_name_on_one_line_with_no_editor() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = rename_workspace(dir.path(), stubs.path(), &status);
+    press_r_on(&mut workspace, "[feature]");
+
+    chord(&mut workspace, KeyCode::Enter, KeyModifiers::SHIFT);
+    type_text(&mut workspace, "x");
+    let edit = chord(&mut workspace, KeyCode::Char('g'), KeyModifiers::CONTROL);
+
+    assert_eq!(edit, AppCommand::Continue);
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("featurex"), "{popup}");
+    assert!(popup.contains("Enter rename · Esc cancel"), "{popup}");
+    assert!(!popup.contains("$EDITOR"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn r_is_reserved_on_an_applied_lane_or_a_commit_in_the_side_list() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = rename_workspace(dir.path(), stubs.path(), &status);
+    for (text, reserved) in [
+        ("[feature]", true),
+        ("abcd add feature", true),
+        ("parked", false),
+    ] {
+        select_row(&mut workspace, text);
+        assert_eq!(
+            workspace.reserves_key(KeyCode::Char('r')),
+            reserved,
+            "{text}"
+        );
+    }
+
+    select_row(&mut workspace, "[feature]");
+    focus_main(&mut workspace);
+    assert!(!workspace.reserves_key(KeyCode::Char('r')));
+}
+
+#[cfg(unix)]
+#[test]
+fn r_renames_nothing_in_git_mode_or_outside_the_applied_lanes() {
+    let dir = fixture();
+    let mut git = workspace(dir.path());
+    show(&mut git, '2');
+    press_r_on(&mut git, "feature");
+    assert!(!git.captures_text_input());
+
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = rename_workspace(dir.path(), stubs.path(), &status);
+    for text in ["parked", "(common base)"] {
+        press_r_on(&mut workspace, text);
+        assert!(!workspace.captures_text_input(), "{text}");
+    }
+}
+
+/// The fixture in a GitButler workspace with the branches of `status`,
+/// the push remote [`PUSH_REMOTE`], and the cursor in the branches. A
+/// `discard`, `unapply` or `uncommit` fails with the text of
+/// `remove-error` in `stubs`, or succeeds and prints the text of
+/// `remove-warning`.
+#[cfg(unix)]
+fn remove_workspace(dir: &Path, stubs: &Path, status: &Path) -> Workspace {
+    let mut workspace = gitbutler_workspace(dir, stubs, status);
+    crate::cli::browse::vcs::test_support::stub_rename(stubs, PUSH_REMOTE);
+    crate::cli::browse::vcs::test_support::stub_remove(stubs);
+    show(&mut workspace, '2');
+    workspace
+}
+
+/// Select the row that holds `text`, and press `d`.
+#[cfg(unix)]
+fn press_d_on(workspace: &mut Workspace, text: &str) {
+    select_row(workspace, text);
+    press(workspace, &[KeyCode::Char('d')]);
+}
+
+/// The `but discard`, `but unapply` and `but uncommit` rows of the open
+/// popup, in order.
+#[cfg(unix)]
+fn removal_rows(workspace: &mut Workspace) -> Vec<String> {
+    popup_rows(
+        workspace,
+        &["but discard ", "but unapply ", "but uncommit "],
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn d_on_a_lane_offers_to_discard_unapply_or_uncommit_it_with_cancel_first() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+
+    press_d_on(&mut workspace, "[feature]");
+
+    assert!(workspace.captures_text_input());
+    assert_eq!(
+        removal_rows(&mut workspace),
+        [
+            "but discard feature",
+            "but unapply feature",
+            "but uncommit feature"
+        ]
+    );
+    let popup = words(&right_text(&mut workspace));
+    assert!(
+        popup.contains("Run `but undo` before you edit files"),
+        "{popup}"
+    );
+    let details = [
+        "Delete the lane and its commits. The remote branch stays.",
+        "Take the lane and its stack out of the workspace. `but apply <top>` brings it back.",
+        "Delete the lane and keep its changes as uncommitted changes.",
+    ];
+    assert!(!details.iter().any(|d| popup.contains(d)), "{popup}");
+    for detail in details {
+        press(&mut workspace, &[KeyCode::Down]);
+        let popup = words(&right_text(&mut workspace));
+        assert!(popup.contains(detail), "{detail}\n{popup}");
+    }
+}
+
+/// The `discard`, `unapply` and `uncommit` command lines that the
+/// stand-in in `stubs` ran.
+#[cfg(unix)]
+fn removals(stubs: &Path) -> Vec<String> {
+    crate::cli::browse::vcs::test_support::but_log(stubs)
+        .into_iter()
+        .filter(|line| {
+            let verb = line.split(' ').next().unwrap_or_default();
+            ["discard", "unapply", "uncommit"].contains(&verb)
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_on_a_lane_choice_runs_it_on_the_lane_by_its_name() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+
+    select_row(&mut workspace, "[feature]");
+    for downs in 1..=3 {
+        press(&mut workspace, &[KeyCode::Char('d')]);
+        press(&mut workspace, &vec![KeyCode::Down; downs]);
+        press(&mut workspace, &[KeyCode::Enter]);
+        right_text(&mut workspace);
+        assert!(!workspace.captures_text_input(), "{downs}");
+    }
+
+    assert_eq!(
+        removals(stubs.path()),
+        ["discard feature", "unapply feature", "uncommit feature"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn d_on_a_commit_offers_to_discard_or_uncommit_it_by_its_full_id() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+    let commit = TestRepo::open(dir.path()).rev("feature");
+
+    press_d_on(&mut workspace, "abcd add feature");
+    assert_eq!(
+        removal_rows(&mut workspace),
+        [
+            format!("but discard {commit}"),
+            format!("but uncommit {commit}")
+        ]
+    );
+    for detail in [
+        "Drop the commit. Commits above it rebase and can conflict.",
+        "Move the changes of the commit to uncommitted changes.",
+    ] {
+        press(&mut workspace, &[KeyCode::Down]);
+        let popup = words(&right_text(&mut workspace));
+        assert!(popup.contains(detail), "{detail}\n{popup}");
+    }
+    press(&mut workspace, &[KeyCode::Esc]);
+
+    for downs in 1..=2 {
+        press(&mut workspace, &[KeyCode::Char('d')]);
+        press(&mut workspace, &vec![KeyCode::Down; downs]);
+        press(&mut workspace, &[KeyCode::Enter]);
+        right_text(&mut workspace);
+        assert!(!workspace.captures_text_input(), "{downs}");
+    }
+    assert_eq!(
+        removals(stubs.path()),
+        [format!("discard {commit}"), format!("uncommit {commit}")]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn esc_or_enter_on_cancel_closes_the_removal_popup_and_runs_nothing() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+
+    for text in ["[feature]", "abcd add feature"] {
+        select_row(&mut workspace, text);
+        for keys in [&[KeyCode::Esc][..], &[KeyCode::Enter]] {
+            press(&mut workspace, &[KeyCode::Char('d')]);
+            assert!(workspace.captures_text_input(), "{text}");
+            press(&mut workspace, keys);
+            right_text(&mut workspace);
+            assert!(!workspace.captures_text_input(), "{text} {keys:?}");
+        }
+    }
+
+    assert_eq!(removals(stubs.path()), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn d_on_a_pushed_lane_or_one_with_a_pull_request_warns_that_they_stay() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let feature = TestRepo::open(dir.path()).rev("feature");
+    let lane = status_branch("fe", "feature", &[("abcd", &feature, "add feature")]);
+    let status = write_status(dir.path(), &[std::slice::from_ref(&lane)]);
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+    let pushed_lane = lane.replace("completelyUnpushed", "nothingToPush");
+    let reviewed_lane = lane.replace(
+        "\"branchStatus\"",
+        "\"reviewId\": \"(#12)\", \"branchStatus\"",
+    );
+    let mut popup_on = |text: &str, lane: &String| {
+        write_status(dir.path(), &[std::slice::from_ref(lane)]);
+        press_d_on(&mut workspace, text);
+        let popup = words(&right_text(&mut workspace));
+        press(&mut workspace, &[KeyCode::Esc]);
+        popup
+    };
+
+    let unpushed = popup_on("[feature]", &lane);
+    let pushed = popup_on("abcd add feature", &pushed_lane);
+    let reviewed = popup_on("[feature]", &reviewed_lane);
+    write_status(dir.path(), &[]);
+    press_d_on(&mut workspace, "abcd add feature");
+    let unread = words(&right_text(&mut workspace));
+
+    assert!(!unpushed.contains("stay"), "{unpushed}");
+    assert!(
+        pushed.contains("The remote branch fork/feature stays."),
+        "{pushed}"
+    );
+    assert!(
+        reviewed.contains("The remote branch fork/feature and PR #12 stay."),
+        "{reviewed}"
+    );
+    assert!(
+        unread.contains("Cannot read the push state: but status does not list feature"),
+        "{unread}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_removal_runs_nothing_when_the_lane_or_the_commit_changed_since_d() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let repo = TestRepo::open(dir.path());
+    let feature = repo.rev("feature");
+    let lane = status_branch("fe", "feature", &[("abcd", &feature, "add feature")]);
+    let status = write_status(dir.path(), &[std::slice::from_ref(&lane)]);
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+    let parent = repo.rev("feature~1");
+    let moved = status_branch("fe", "feature", &[("abcd", &parent, "add feature")]);
+    let short = &feature[..7];
+    let cases = [
+        (
+            "[feature]",
+            None,
+            "but status no longer lists the lane feature.".to_string(),
+        ),
+        (
+            "abcd add feature",
+            Some(&moved),
+            format!("but status no longer lists the commit {short}."),
+        ),
+        (
+            "[feature]",
+            Some(&moved),
+            "The lane feature changed since the popup opened.".to_string(),
+        ),
+    ];
+
+    for (text, after, message) in cases {
+        write_status(dir.path(), &[std::slice::from_ref(&lane)]);
+        press_d_on(&mut workspace, text);
+        let stacks: Vec<&[String]> = after.map(std::slice::from_ref).into_iter().collect();
+        write_status(dir.path(), &stacks);
+        press(&mut workspace, &[KeyCode::Down, KeyCode::Enter]);
+
+        let popup = words(&right_text(&mut workspace));
+        assert!(workspace.captures_text_input(), "{text}");
+        assert!(popup.contains(&message), "{message}\n{popup}");
+        assert!(popup.contains("Nothing ran."), "{popup}");
+        press(&mut workspace, &[KeyCode::Esc]);
+    }
+
+    assert_eq!(removals(stubs.path()), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_refused_removal_shows_every_line_of_the_error_and_offers_no_undo() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+    let commit = TestRepo::open(dir.path()).rev("feature");
+    let error = "Error: Cannot uncommit commits that would result in merge conflicts\n\n\
+                 Hint: Later commits depend on these changes.\n";
+    fs::write(stubs.path().join("remove-error"), error).unwrap();
+    press_d_on(&mut workspace, "abcd add feature");
+
+    press(
+        &mut workspace,
+        &[KeyCode::Down, KeyCode::Down, KeyCode::Enter],
+    );
+
+    let popup = words(&right_text(&mut workspace));
+    assert_eq!(removals(stubs.path()), [format!("uncommit {commit}")]);
+    assert!(workspace.captures_text_input());
+    assert!(
+        popup.contains(
+            "Error: Cannot uncommit commits that would result in merge conflicts \
+             Hint: Later commits depend on these changes."
+        ),
+        "{popup}"
+    );
+    assert!(!popup.contains("but undo"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_removal_that_leaves_a_conflict_shows_the_warning_of_but_after_the_refresh() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+    let repo = TestRepo::open(dir.path());
+    let warning = "warning: this operation left 1 commit(s) conflicted: 1c3cfab. \
+                   Resolve with `but resolve`, or back out with `but undo`.";
+    fs::write(stubs.path().join("remove-warning"), format!("{warning}\n")).unwrap();
+
+    for (text, run) in [
+        ("u1 draft upper", format!("discard {}", repo.rev("upper~1"))),
+        ("[feature]", "discard feature".to_string()),
+    ] {
+        press_d_on(&mut workspace, text);
+        // A ref moves, so the refresh reads `but status` again.
+        repo.git(&["branch", &format!("moved-{}", run.len())]);
+        press(&mut workspace, &[KeyCode::Down, KeyCode::Enter]);
+
+        let popup = words(&right_text(&mut workspace));
+        let log = crate::cli::browse::vcs::test_support::but_log(stubs.path());
+        let after: Vec<&String> = log.iter().skip_while(|line| **line != run).collect();
+        assert!(after.iter().any(|line| *line == "status"), "{log:#?}");
+        assert!(workspace.captures_text_input(), "{text}");
+        assert!(popup.contains(warning), "{popup}");
+        assert!(popup.contains("Discard"), "{popup}");
+        assert_eq!(removal_rows(&mut workspace), Vec::<String>::new());
+        press(&mut workspace, &[KeyCode::Esc]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unapply_that_checks_out_the_last_stack_leaves_its_lanes_in_gitbutler_mode() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let repo = TestRepo::open(dir.path());
+    let status = stacked_status(dir.path());
+    let before = fs::read_to_string(&status).unwrap();
+    let upper = status_branch(
+        "up",
+        "upper",
+        &[
+            ("u2", &repo.rev("upper"), "finish upper"),
+            ("u1", &repo.rev("upper~1"), "draft upper"),
+        ],
+    );
+    let lower = status_branch(
+        "fe",
+        "feature",
+        &[("f1", &repo.rev("feature"), "add feature")],
+    );
+    write_status(dir.path(), &[&[upper, lower]]);
+    let after = stubs.path().join("after-status.json");
+    fs::rename(&status, &after).unwrap();
+    fs::write(&status, before).unwrap();
+    repo.git(&["branch", "-f", "gitbutler/workspace"]);
+    repo.set_head("gitbutler/workspace");
+    // What `but unapply` does when one stack is left: `but status`
+    // lists that stack, and HEAD leaves `gitbutler/workspace`.
+    let script = format!(
+        "cp '{}' '{}'\ngit -C '{}' symbolic-ref HEAD refs/heads/upper\n",
+        after.display(),
+        status.display(),
+        dir.path().display()
+    );
+    fs::write(stubs.path().join("remove-after"), script).unwrap();
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+    press_d_on(&mut workspace, "[empty]");
+
+    press(
+        &mut workspace,
+        &[KeyCode::Down, KeyCode::Down, KeyCode::Enter],
+    );
+
+    let branches = left_text(&mut workspace);
+    assert_eq!(removals(stubs.path()), ["unapply empty"]);
+    assert_eq!(repo.git(&["symbolic-ref", "HEAD"]), "refs/heads/upper");
+    assert!(!workspace.captures_text_input());
+    assert!(branches.contains("┊╭┄ up [upper]"), "{branches}");
+    assert!(branches.contains("[feature]"), "{branches}");
+    assert!(!branches.contains("[empty]"), "{branches}");
+}
+
+#[cfg(unix)]
+#[test]
+fn d_does_nothing_in_git_mode_or_outside_the_applied_lanes() {
+    let dir = based_fixture();
+    let mut git = workspace(dir.path());
+    show(&mut git, '2');
+    for text in ["shout greeting", "feature"] {
+        press_d_on(&mut git, text);
+        assert!(!git.captures_text_input(), "{text}");
+    }
+
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+    for text in ["parked", "(common base)"] {
+        press_d_on(&mut workspace, text);
+        assert!(!workspace.captures_text_input(), "{text}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn d_is_reserved_only_on_an_applied_lane_or_its_commits_in_the_side_list() {
+    let dir = fixture();
+    let mut git = workspace(dir.path());
+    show(&mut git, '2');
+    assert!(!git.reserves_key(KeyCode::Char('d')));
+
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = remove_workspace(dir.path(), stubs.path(), &status);
+    for (text, reserved) in [
+        ("[feature]", true),
+        ("abcd add feature", true),
+        ("parked", false),
+        ("(common base)", false),
+    ] {
+        select_row(&mut workspace, text);
+        assert_eq!(
+            workspace.reserves_key(KeyCode::Char('d')),
+            reserved,
+            "{text}"
+        );
+    }
+
+    select_row(&mut workspace, "[feature]");
+    focus_main(&mut workspace);
+    assert!(!workspace.reserves_key(KeyCode::Char('d')));
+}
+
 #[cfg(unix)]
 #[test]
 fn double_clicking_a_workspace_commit_reviews_it_in_files() {
@@ -1945,6 +3299,250 @@ fn a_gitbutler_branch_log_stops_at_the_base() {
 
     assert!(log.contains("add feature"), "{log}");
     assert!(!log.contains("add greeting"), "{log}");
+}
+
+/// The URL of PR #31 in `but-branch-show-review.json`.
+#[cfg(unix)]
+const PR_URL: &str = "https://github.com/juanibiapina/deltoids/pull/31";
+
+/// [`reviewing_workspace`] once the review of PR #31 is in, with URLs
+/// that open with `opener`. The returned directory holds the stubbed
+/// `but`; keep it alive.
+#[cfg(unix)]
+fn pull_request_workspace(dir: &Path, opener: &Path) -> (Workspace, tempfile::TempDir) {
+    let (mut workspace, but) = reviewing_workspace(dir);
+    open_urls_with(&mut workspace, opener);
+    main_view_on_the_reviewed_lane(&mut workspace);
+    (workspace, but)
+}
+
+/// Open URLs in `workspace` with `opener`.
+#[cfg(unix)]
+fn open_urls_with(workspace: &mut Workspace, opener: &Path) {
+    let branches = workspace.status.branches_mut().unwrap();
+    branches.open_urls_with(opener.as_os_str().to_os_string());
+}
+
+/// Select the row that holds `text`, and press `o`.
+#[cfg(unix)]
+fn press_o_on(workspace: &mut Workspace, text: &str) {
+    select_row(workspace, text);
+    press(workspace, &[KeyCode::Char('o')]);
+}
+
+#[cfg(unix)]
+#[test]
+fn o_on_a_lane_opens_its_pull_request_in_the_browser() {
+    use crate::cli::browse::vcs::test_support::{opened, stub_opener};
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let opener = stub_opener(stubs.path());
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+
+    press_o_on(&mut workspace, "[fix-tui-terminal-query]");
+
+    assert_eq!(opened(stubs.path(), 1), [format!("[{PR_URL}]")]);
+    assert!(!workspace.captures_text_input());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_opener_that_cannot_start_shows_why_in_a_popup() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let missing = stubs.path().join("no-opener");
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &missing);
+
+    press_o_on(&mut workspace, "[fix-tui-terminal-query]");
+
+    assert!(workspace.captures_text_input());
+    let popup = words(&right_text(&mut workspace));
+    assert!(popup.contains("Cannot start "), "{popup}");
+    assert!(popup.contains("No such file or directory"), "{popup}");
+    press(&mut workspace, &[KeyCode::Esc]);
+    assert!(!workspace.captures_text_input());
+}
+
+/// Run the background work of `workspace` until a popup opens or 5
+/// seconds pass. Whether a popup opened.
+#[cfg(unix)]
+fn popup_opens(workspace: &mut Workspace) -> bool {
+    popup_opens_within(workspace, std::time::Duration::from_secs(5))
+}
+
+/// [`popup_opens`], with `wait` in place of 5 seconds.
+#[cfg(unix)]
+fn popup_opens_within(workspace: &mut Workspace, wait: std::time::Duration) -> bool {
+    let start = std::time::Instant::now();
+    while start.elapsed() < wait {
+        workspace.background(true);
+        if workspace.captures_text_input() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    false
+}
+
+#[cfg(unix)]
+#[test]
+fn an_opener_that_fails_shows_each_line_of_its_error_in_a_popup() {
+    use crate::cli::browse::vcs::test_support::stub_opener_exiting;
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let stderr = "LSOpenURLsWithRole() failed with error -10810\n\nfor the URL\n";
+    let opener = stub_opener_exiting(stubs.path(), stderr, 1);
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+
+    press_o_on(&mut workspace, "[fix-tui-terminal-query]");
+
+    assert!(popup_opens(&mut workspace));
+    let popup = right_text(&mut workspace);
+    assert!(
+        popup.contains("Open the PR of fix-tui-terminal-query"),
+        "{popup}"
+    );
+    assert!(
+        popup.contains("LSOpenURLsWithRole() failed with error -10810"),
+        "{popup}"
+    );
+    assert!(popup.contains("for the URL"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_opener_failure_shows_while_a_child_of_the_opener_still_runs() {
+    use crate::cli::browse::vcs::test_support::stub_opener_leaving_a_child;
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let opener = stub_opener_leaving_a_child(stubs.path(), "no browser found\n");
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+
+    press_o_on(&mut workspace, "[fix-tui-terminal-query]");
+
+    assert!(popup_opens(&mut workspace));
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("no browser found"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_opener_failure_waits_until_the_open_popup_closes() {
+    use crate::cli::browse::vcs::test_support::stub_opener_failing_late;
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let opener = stub_opener_failing_late(stubs.path(), "no browser found\n");
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+    press_o_on(&mut workspace, "[fix-tui-terminal-query]");
+    press(&mut workspace, &[KeyCode::Char('m')]);
+
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_millis(2500) {
+        workspace.background(true);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("Land or move"), "{popup}");
+    assert!(!popup.contains("no browser found"), "{popup}");
+
+    press(&mut workspace, &[KeyCode::Esc]);
+    assert!(popup_opens(&mut workspace));
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("no browser found"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_opener_that_fails_with_no_message_shows_its_exit_status() {
+    use crate::cli::browse::vcs::test_support::stub_opener_exiting;
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let opener = stub_opener_exiting(stubs.path(), "", 3);
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+
+    press_o_on(&mut workspace, "[fix-tui-terminal-query]");
+
+    assert!(popup_opens(&mut workspace));
+    let popup = words(&right_text(&mut workspace));
+    assert!(popup.contains("failed with exit status: 3"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_opener_that_succeeds_with_a_warning_shows_no_popup() {
+    use crate::cli::browse::vcs::test_support::{opened, stub_opener_exiting};
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let opener = stub_opener_exiting(stubs.path(), "a warning\n", 0);
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+
+    press_o_on(&mut workspace, "[fix-tui-terminal-query]");
+    assert_eq!(opened(stubs.path(), 1), ["ended"]);
+
+    let wait = std::time::Duration::from_millis(500);
+    assert!(
+        !popup_opens_within(&mut workspace, wait),
+        "{}",
+        right_text(&mut workspace)
+    );
+}
+
+/// An opener that cannot start, in `stubs`: an `o` that acts shows a
+/// popup at once.
+#[cfg(unix)]
+fn missing_opener(stubs: &Path) -> std::path::PathBuf {
+    stubs.join("no-opener")
+}
+
+#[cfg(unix)]
+#[test]
+fn o_on_a_commit_of_a_lane_with_a_pull_request_does_nothing() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let opener = missing_opener(stubs.path());
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+
+    press_o_on(&mut workspace, "Note the TUI color query fix");
+
+    assert!(
+        !workspace.captures_text_input(),
+        "{}",
+        right_text(&mut workspace)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn o_beats_a_custom_command_only_on_a_lane_with_the_url_of_a_pull_request() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let opener = missing_opener(stubs.path());
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+    let reserved = |workspace: &mut Workspace, text: &str| {
+        select_row(workspace, text);
+        workspace.reserves_key(KeyCode::Char('o'))
+    };
+
+    assert!(reserved(&mut workspace, "[fix-tui-terminal-query]"));
+    assert!(!reserved(&mut workspace, "Note the TUI color query fix"));
+    assert!(!reserved(&mut workspace, "[feat-tui-repo-config]"));
+}
+
+#[cfg(unix)]
+#[test]
+fn o_does_nothing_on_a_lane_without_the_url_of_a_pull_request() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    // `but status` gives the number of the PR, and no URL.
+    let status = but_fixture("but-status-review.json");
+    let mut workspace = gitbutler_workspace(dir.path(), stubs.path(), &status);
+    open_urls_with(&mut workspace, &missing_opener(stubs.path()));
+    show(&mut workspace, '2');
+
+    for lane in ["[feat-tui-repo-config]", "[fix-tui-terminal-query] #31"] {
+        press_o_on(&mut workspace, lane);
+        assert!(!workspace.captures_text_input(), "{lane}");
+    }
 }
 
 #[cfg(unix)]

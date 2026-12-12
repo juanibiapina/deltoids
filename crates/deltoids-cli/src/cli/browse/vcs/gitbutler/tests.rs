@@ -720,3 +720,44 @@ fn discard_in_a_workspace_refuses_a_file_gitbutler_does_not_list() {
     assert!(error.contains("kept.txt"), "{error}");
     assert_eq!(but_log(stubs.path()), ["status"]);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_move_that_fails_with_no_message_says_that_but_failed() {
+    let (dir, repo) = repo_with(&["a.txt"]);
+    enter_workspace(&repo);
+    let stubs = tempfile::tempdir().unwrap();
+    let writer = Writer {
+        workdir: dir.path().to_path_buf(),
+        but: stub_but(stubs.path(), &fixture("but-status.json")).into_os_string(),
+        backend: Backend::GitButler,
+    };
+    super::super::test_support::stub_land(stubs.path(), None);
+    fs::write(stubs.path().join("move-error"), "").unwrap();
+    let commit = "6a4d31d41c8275d8ad225afa0b889910e1526e8f";
+
+    let error = writer.move_commit(commit, "top-feature").unwrap_err();
+
+    assert_eq!(error, "but failed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lane_removal_reads_but_status_and_then_runs_on_the_lane_by_its_name() {
+    let (dir, repo) = repo_with(&["a.txt"]);
+    enter_workspace(&repo);
+    let stubs = tempfile::tempdir().unwrap();
+    let writer = Writer {
+        workdir: dir.path().to_path_buf(),
+        but: stub_but(stubs.path(), &fixture("but-status.json")).into_os_string(),
+        backend: Backend::GitButler,
+    };
+    let tip = "6a4d31d41c8275d8ad225afa0b889910e1526e8f";
+
+    let warning = writer
+        .remove_lane(super::super::Removal::Unapply, "side", Some(tip))
+        .unwrap();
+
+    assert_eq!(warning, None);
+    assert_eq!(but_log(stubs.path()), ["status", "unapply side"]);
+}

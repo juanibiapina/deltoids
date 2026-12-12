@@ -101,3 +101,193 @@ pub(in crate::cli::browse) fn but_log(dir: &Path) -> Vec<String> {
         .map(str::to_string)
         .collect()
 }
+
+/// Wrap the [`stub_but`] stand-in in `dir` so that it answers
+/// `config target` with a target on `origin/main`. Its remote is
+/// `remote_url`, or none for a local target. A `merge` fails with the
+/// text of `merge-error` in `dir` on stderr when that file exists, and a
+/// `move` with the text of `move-error`. A `move` that succeeds writes
+/// the text of `move-warning` on stderr when that file exists. Each
+/// other command goes to the stand-in, which logs its arguments and
+/// exits 0 with no output. So does a `move` with no `move-warning`
+/// file, as `but --json` does on success.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn stub_land(dir: &Path, remote_url: Option<&str>) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("but");
+    let inner = dir.join("but-inner");
+    let target = dir.join("target.json");
+    fs::rename(&script, &inner).unwrap();
+    let json = serde_json::json!({
+        "branch": "origin/main",
+        "remote_url": remote_url,
+        "sha": "0000000000000000000000000000000000000000",
+    });
+    fs::write(&target, json.to_string()).unwrap();
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncase \"$4\" in\n  config)\n    shift 3\n    echo \"$*\" >> '{log}'\n    cat '{target}' ;;\n  merge)\n    [ -f '{error}' ] || exec '{inner}' \"$@\"\n    shift 3\n    echo \"$*\" >> '{log}'\n    cat '{error}' >&2\n    exit 1 ;;\n  move)\n    [ -f '{move_error}' ] || {{ [ -f '{move_warning}' ] && cat '{move_warning}' >&2; exec '{inner}' \"$@\"; }}\n    shift 3\n    echo \"$*\" >> '{log}'\n    cat '{move_error}' >&2\n    exit 1 ;;\n  *) exec '{inner}' \"$@\" ;;\nesac\n",
+            log = dir.join("but.log").display(),
+            target = target.display(),
+            error = dir.join("merge-error").display(),
+            move_error = dir.join("move-error").display(),
+            move_warning = dir.join("move-warning").display(),
+            inner = inner.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Wrap the [`stub_but`] stand-in in `dir` so that it answers
+/// `config push-remote` with `remote`. A `reword` fails with the text
+/// of `rename-error` in `dir` on stderr when that file exists. Each
+/// other command goes to the stand-in, so a `reword` logs its arguments
+/// and saves its stdin.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn stub_rename(dir: &Path, remote: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("but");
+    let inner = dir.join("but-before-rename");
+    fs::rename(&script, &inner).unwrap();
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncase \"$4\" in\n  config)\n    shift 3\n    echo \"$*\" >> '{log}'\n    echo '{{\"push_remote\":\"{remote}\",\"explicit\":false}}' ;;\n  reword)\n    [ -f '{error}' ] || exec '{inner}' \"$@\"\n    shift 3\n    echo \"$*\" >> '{log}'\n    cat '{error}' >&2\n    exit 1 ;;\n  *) exec '{inner}' \"$@\" ;;\nesac\n",
+            log = dir.join("but.log").display(),
+            error = dir.join("rename-error").display(),
+            inner = inner.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Wrap the `but` stand-in in `dir` so that a `discard`, an `unapply`
+/// or an `uncommit` fails with the text of `remove-error` in `dir` on
+/// stderr when that file exists. Else it runs the shell script
+/// `remove-after` and writes the text of `remove-warning` on stderr,
+/// each when its file exists. Then it goes to the stand-in, which logs
+/// its arguments and exits 0 with no output. Each other command goes to
+/// the stand-in too.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn stub_remove(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("but");
+    let inner = dir.join("but-before-remove");
+    fs::rename(&script, &inner).unwrap();
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncase \"$4\" in\n  discard|unapply|uncommit)\n    [ -f '{error}' ] || {{ [ -f '{after}' ] && sh '{after}'; [ -f '{warning}' ] && cat '{warning}' >&2; exec '{inner}' \"$@\"; }}\n    shift 3\n    echo \"$*\" >> '{log}'\n    cat '{error}' >&2\n    exit 1 ;;\n  *) exec '{inner}' \"$@\" ;;\nesac\n",
+            log = dir.join("but.log").display(),
+            error = dir.join("remove-error").display(),
+            warning = dir.join("remove-warning").display(),
+            after = dir.join("remove-after").display(),
+            inner = inner.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Wrap the `but` stand-in in `dir` so that a `merge` or a `move` that
+/// succeeds then runs the shell script `run-after` in `dir`, when that
+/// file exists. Each other command goes to the stand-in as before.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn stub_after_run(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("but");
+    let inner = dir.join("but-before-run-after");
+    fs::rename(&script, &inner).unwrap();
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncase \"$4\" in\n  merge|move)\n    '{inner}' \"$@\" || exit\n    [ ! -f '{after}' ] || sh '{after}' ;;\n  *) exec '{inner}' \"$@\" ;;\nesac\n",
+            after = dir.join("run-after").display(),
+            inner = inner.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A stand-in for `open` or `xdg-open` in `dir`. Each run adds a line
+/// to `opened.log` with each argument in brackets, such as `[url]`.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn stub_opener(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("opener");
+    let log = dir.join("opened.log");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n{{ printf '[%s]' \"$@\"; echo; }} >> '{}'\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+/// A stand-in for `open` or `xdg-open` in `dir` that writes `stderr`
+/// to stderr and exits with `status`.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn stub_opener_exiting(dir: &Path, stderr: &str, status: u8) -> PathBuf {
+    stub_opener_running(dir, stderr, "", status)
+}
+
+/// [`stub_opener_exiting`] that first starts a child that keeps its
+/// stderr for 8 seconds, as `xdg-open` can start a browser.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn stub_opener_leaving_a_child(dir: &Path, stderr: &str) -> PathBuf {
+    stub_opener_running(dir, stderr, "sleep 8 &\n", 1)
+}
+
+/// [`stub_opener_exiting`] with status 1, after a wait of one second.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn stub_opener_failing_late(dir: &Path, stderr: &str) -> PathBuf {
+    stub_opener_running(dir, stderr, "sleep 1\n", 1)
+}
+
+/// An opener stand-in in `dir` that writes `stderr` to stderr, runs the
+/// shell lines `then`, adds a line to `opened.log` as it ends (see
+/// [`opened`]), and exits with `status`.
+#[cfg(unix)]
+fn stub_opener_running(dir: &Path, stderr: &str, then: &str, status: u8) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("opener");
+    let text = dir.join("opener-stderr");
+    fs::write(&text, stderr).unwrap();
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncat '{}' >&2\n{then}echo ended >> '{}'\nexit {status}\n",
+            text.display(),
+            dir.join("opened.log").display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+/// The lines of the opener stand-in in `dir`, once `count` lines are
+/// there or 5 seconds passed.
+#[cfg(unix)]
+pub(in crate::cli::browse) fn opened(dir: &Path, count: usize) -> Vec<String> {
+    let start = std::time::Instant::now();
+    loop {
+        let lines: Vec<String> = fs::read_to_string(dir.join("opened.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        if lines.len() >= count || start.elapsed() > std::time::Duration::from_secs(5) {
+            return lines;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}

@@ -521,6 +521,87 @@ impl Vcs {
         }
     }
 
+    /// Rename the GitButler lane `branch` to `name` with `but reword`.
+    /// It refuses a name that a local branch has, or a branch on the push
+    /// remote: `but` accepts that name, and a plain `but push` of the
+    /// lane then overwrites the remote branch. Git mode has no lanes.
+    pub(in crate::cli::browse) fn rename_lane(
+        &self,
+        branch: &str,
+        name: &str,
+    ) -> Result<(), String> {
+        let workdir = match self.backend() {
+            Backend::Git => return Err("Only GitButler renames lanes".into()),
+            Backend::GitButler => self
+                .repo
+                .workdir()
+                .ok_or("GitButler needs a working tree to rename")?,
+        };
+        if self.has_ref(&format!("refs/heads/{name}")) {
+            return Err(format!("The branch {name} exists. Pick another name."));
+        }
+        let remote = gitbutler::push_remote(&self.but, workdir)?;
+        if self.has_ref(&format!("refs/remotes/{remote}/{name}")) {
+            return Err(format!(
+                "The remote branch {remote}/{name} exists. A push of this lane would overwrite it. Pick another name."
+            ));
+        }
+        gitbutler::rename(&self.but, workdir, branch, name)
+    }
+
+    /// Whether the GitButler lane `branch` was pushed, its pull request,
+    /// and the push remote: what a rename leaves on the remote.
+    pub(in crate::cli::browse) fn lane_push(&self, branch: &str) -> Result<LanePush, String> {
+        let workdir = self
+            .repo
+            .workdir()
+            .ok_or("GitButler needs a working tree to rename")?;
+        gitbutler::lane_push(&self.but, workdir, branch)
+    }
+
+    /// Whether the full ref `name` points to a commit.
+    fn has_ref(&self, name: &str) -> bool {
+        self.repo.commits(name, 1).is_ok()
+    }
+
+    /// Where a land of a lane goes, as `but config target` reports it.
+    /// Read at each call, because `but` can set the remote of the target
+    /// at any time.
+    pub(in crate::cli::browse) fn land_target(&self) -> Result<LandTarget, String> {
+        let workdir = self
+            .repo
+            .workdir()
+            .ok_or("GitButler needs a working tree to land")?;
+        gitbutler::target(&self.but, workdir)
+    }
+
+    /// The command that moves `commit` (a full commit id) to the top of
+    /// `lane`, as a user types it.
+    pub(in crate::cli::browse) fn move_command(commit: &str, lane: &str) -> String {
+        let args = gitbutler::move_args(commit, lane);
+        format!("{} {}", gitbutler::BUT, args.join(" "))
+    }
+
+    /// The command that stacks the lane `branch` above the lane `base`,
+    /// or with no `base` takes it out of its stack, as a user types it.
+    pub(in crate::cli::browse) fn move_lane_command(branch: &str, base: Option<&str>) -> String {
+        let args = gitbutler::move_lane_args(branch, base);
+        format!("{} {}", gitbutler::BUT, args.join(" "))
+    }
+
+    /// The command that lands `branch`, as a user types it.
+    pub(in crate::cli::browse) fn land_command(branch: &str, whole_stack: bool) -> String {
+        let args = gitbutler::merge_args(branch, whole_stack);
+        format!("{} {}", gitbutler::BUT, args.join(" "))
+    }
+
+    /// The command that does `removal` to `target`, a lane name or a
+    /// full commit id, as a user types it.
+    pub(in crate::cli::browse) fn removal_command(removal: Removal, target: &str) -> String {
+        let args = gitbutler::removal_args(removal, target);
+        format!("{} {}", gitbutler::BUT, args.join(" "))
+    }
+
     /// The discard menu's rows before a selection is read: this kind of
     /// repository's choices, none available yet.
     pub(in crate::cli::browse) fn discard_placeholders(vcs: Option<&Self>) -> Vec<DiscardChoice> {
@@ -648,7 +729,42 @@ impl PendingDiscard {
     }
 }
 
-/// Stage and discard on one working tree, in the mode of the [`Vcs`]
+/// The branch that a GitButler lane lands on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::cli::browse) struct LandTarget {
+    /// The target branch, such as `origin/main`.
+    pub(in crate::cli::browse) branch: String,
+    /// The URL of the remote that a land pushes to. `None` when a land
+    /// stays local.
+    pub(in crate::cli::browse) remote: Option<String>,
+}
+
+/// What a rename of a GitButler lane leaves on its push remote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::cli::browse) struct LanePush {
+    /// The remote that `but push` pushes the lane to, such as `origin`.
+    pub(in crate::cli::browse) remote: String,
+    /// Whether the lane was pushed. Its remote branch then keeps the old
+    /// name.
+    pub(in crate::cli::browse) pushed: bool,
+    /// The pull request of the lane, such as `#31`.
+    pub(in crate::cli::browse) pr: Option<String>,
+}
+
+/// What `d` does to a GitButler lane or commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::cli::browse) enum Removal {
+    /// `but discard`: delete the lane and its commits, or drop the
+    /// commit.
+    Discard,
+    /// `but unapply`: take the lane and its stack out of the workspace.
+    Unapply,
+    /// `but uncommit`: delete the lane, or the commit, and keep its
+    /// changes as uncommitted changes.
+    Uncommit,
+}
+
+/// Stage, discard and land on one working tree, in the mode of the [`Vcs`]
 /// that handed it out.
 #[derive(Debug, Clone)]
 pub(in crate::cli::browse) struct Writer {
@@ -740,6 +856,91 @@ impl Writer {
             Backend::GitButler => {
                 gitbutler::discard(&self.but, &self.workdir, &pending.state.change_paths())?;
                 Ok("Discarded with GitButler (but undo brings them back)".into())
+            }
+        }
+    }
+
+    /// Land the GitButler lane `branch` on the target, with the lanes
+    /// under it when `whole_stack`. It runs nothing when the lane is
+    /// gone or its newest commit is no longer `tip` (a full commit id,
+    /// `None` for no commit). Git mode has no lanes to land.
+    pub(in crate::cli::browse) fn land(
+        &self,
+        branch: &str,
+        tip: Option<&str>,
+        whole_stack: bool,
+    ) -> Result<(), String> {
+        match self.backend {
+            Backend::Git => Err("Only GitButler lands lanes".into()),
+            Backend::GitButler => {
+                gitbutler::land(&self.but, &self.workdir, branch, tip, whole_stack)
+            }
+        }
+    }
+
+    /// Move `commit` (a full commit id) to the top of the GitButler lane
+    /// `lane`. It runs nothing when `but status` no longer lists the
+    /// commit or the lane. Git mode has no lanes.
+    pub(in crate::cli::browse) fn move_commit(
+        &self,
+        commit: &str,
+        lane: &str,
+    ) -> Result<(), String> {
+        match self.backend {
+            Backend::Git => Err("Only GitButler moves commits between lanes".into()),
+            Backend::GitButler => gitbutler::move_commit(&self.but, &self.workdir, commit, lane),
+        }
+    }
+
+    /// Stack the GitButler lane `branch` above the lane `base`, or with
+    /// no `base` take it out of its stack. It runs nothing when the lane
+    /// is gone or its newest commit is no longer `tip`. A move that ran
+    /// can give a warning of `but`, such as a conflict it left. Git mode
+    /// has no lanes.
+    pub(in crate::cli::browse) fn move_lane(
+        &self,
+        branch: &str,
+        tip: Option<&str>,
+        base: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        match self.backend {
+            Backend::Git => Err("Only GitButler moves lanes".into()),
+            Backend::GitButler => gitbutler::move_lane(&self.but, &self.workdir, branch, tip, base),
+        }
+    }
+
+    /// Do `removal` to the GitButler lane `branch`, whose newest commit
+    /// was `tip` (a full commit id, `None` for no commit). It runs
+    /// nothing when the lane is gone or its newest commit changed. A
+    /// removal that ran can give a warning of `but`. Git mode has no
+    /// lanes.
+    pub(in crate::cli::browse) fn remove_lane(
+        &self,
+        removal: Removal,
+        branch: &str,
+        tip: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        match self.backend {
+            Backend::Git => Err("Only GitButler removes lanes".into()),
+            Backend::GitButler => {
+                gitbutler::remove_lane(&self.but, &self.workdir, removal, branch, tip)
+            }
+        }
+    }
+
+    /// Do `removal` to `commit` (a full commit id) of a GitButler lane.
+    /// It runs nothing when no lane holds the commit. A removal that ran
+    /// can give a warning of `but`, such as a conflict it left. Git mode
+    /// has no lanes.
+    pub(in crate::cli::browse) fn remove_commit(
+        &self,
+        removal: Removal,
+        commit: &str,
+    ) -> Result<Option<String>, String> {
+        match self.backend {
+            Backend::Git => Err("Only GitButler removes commits of lanes".into()),
+            Backend::GitButler => {
+                gitbutler::remove_commit(&self.but, &self.workdir, removal, commit)
             }
         }
     }

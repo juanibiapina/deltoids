@@ -148,6 +148,13 @@ cursor. With the side panel focused, it runs on the selected file, and
   over the screen, such as an inline editor.
 </Note>
 
+In the branch list of the Status panel, some built-in keys win over a
+custom key. `r` on a commit wins in every mode. In GitButler mode, `m`,
+`r`, and `d` win on an applied lane or its commits. `o` wins on a lane
+whose PR has a URL (see
+[lane actions](/docs/tui/history/#lane-actions)). On every other row of
+the branch list, a custom key bound to one of them runs.
+
 Custom keys cannot override these built-in keys:
 
 - `q`, `?`, `t`, `R`, `<`, `>`, `\`, and `f`, everywhere.

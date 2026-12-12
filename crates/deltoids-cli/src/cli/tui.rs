@@ -45,10 +45,11 @@ the Status panel follows GitButler: it shows every uncommitted change in one
 column (GitButler has no staging, so Space and a change nothing), then each
 applied stack and the unapplied branches, and discard runs `but discard`, so
 `but undo` brings changes back. d on a commit of an applied stack drops it
-and its changes with `but discard`; `but undo` brings it back. To use it for one repository only, run
-`git config deltoids.tui.vcs gitbutler` in that repository. A repository
-with neither setting works as plain git. Any other [tui] key works the
-same way, such as `git config deltoids.tui.quitOnEsc false`.
+and its changes with `but discard`; `but undo` brings it back. To use it
+for one repository only, run `git config deltoids.tui.vcs gitbutler` in
+that repository. A repository with neither setting works as plain git. Any
+other [tui] key works the same way, such as
+`git config deltoids.tui.quitOnEsc false`.
 
 Review comments, with a diff in the main view focused (0):
 - c:               comment on the diff line under the cursor

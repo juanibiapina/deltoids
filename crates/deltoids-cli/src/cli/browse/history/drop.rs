@@ -69,23 +69,18 @@ impl DropPopup {
         let width = usize::from(WIDTH.min(area.width).saturating_sub(4));
         let muted = Style::default().fg(rgb_to_color(theme.muted));
         let error = Style::default().fg(rgb_to_color(theme.status_deleted));
-        let mut lines: Vec<Line<'static>> = wrap_text(&self.commit.summary, width)
-            .into_iter()
-            .map(Line::from)
-            .collect();
-        lines.push(Line::default());
-        lines.extend(
-            wrap_text(NOTE, width)
+        let wrapped = |text: &str, style: Style| {
+            wrap_text(text, width)
                 .into_iter()
-                .map(|row| Line::from(Span::styled(row, muted))),
-        );
+                .map(move |row| Line::from(Span::styled(row, style)))
+        };
+        let mut lines: Vec<Line<'static>> = wrapped(&self.commit.summary, Style::default())
+            .chain([Line::default()])
+            .chain(wrapped(NOTE, muted))
+            .collect();
         if let Some(err) = &self.error {
             lines.push(Line::default());
-            lines.extend(
-                wrap_text(err, width)
-                    .into_iter()
-                    .map(|row| Line::from(Span::styled(row, error))),
-            );
+            lines.extend(wrapped(err, error));
         }
         let rows = u16::try_from(lines.len()).unwrap_or(u16::MAX);
         let height = rows.saturating_add(2).max(MIN_HEIGHT);

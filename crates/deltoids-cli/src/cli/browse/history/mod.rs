@@ -161,10 +161,14 @@ pub(super) struct History {
     servers: Option<(crate::lsp::Lsp, std::path::PathBuf)>,
     /// The session's reviewed marks, shared with commit previews.
     review_marks: ReviewMarks,
-    /// The open reword popup, which owns every key.
-    reword: Option<RewordPopup>,
-    /// The open drop popup, which owns every key.
-    drop: Option<DropPopup>,
+    /// The open popup, which owns every key.
+    popup: Option<Popup>,
+}
+
+/// A popup over the main view.
+enum Popup {
+    Reword(Box<RewordPopup>),
+    Drop(DropPopup),
 }
 
 impl History {
@@ -208,8 +212,7 @@ impl History {
             main_rect: Rect::default(),
             servers: None,
             review_marks: ReviewMarks::default(),
-            reword: None,
-            drop: None,
+            popup: None,
         }
     }
 
@@ -544,7 +547,9 @@ impl History {
     /// `r`: open the reword popup on the selected commit. Nothing on a
     /// branch row.
     fn open_reword(&mut self) {
-        self.reword = self.selected_commit().map(RewordPopup::open);
+        self.popup = self
+            .selected_commit()
+            .map(|commit| Popup::Reword(Box::new(RewordPopup::open(commit))));
     }
 
     /// The commit `d` drops: a commit of an applied GitButler stack,
@@ -558,56 +563,30 @@ impl History {
 
     /// `d`: open the drop popup on the droppable commit.
     fn open_drop(&mut self) {
-        self.drop = self.droppable_commit().map(DropPopup::open);
+        self.popup = self
+            .droppable_commit()
+            .map(|commit| Popup::Drop(DropPopup::open(commit)));
     }
 
-    /// A key for the open drop popup. A drop re-reads the branches at
-    /// once, so the commit leaves the list without waiting for the
+    /// A key for the open popup. A reword or a drop re-reads the
+    /// branches at once, so the list changes without waiting for the
     /// watcher.
-    fn drop_key(&mut self, key: KeyEvent) -> AppCommand {
-        let Some(popup) = self.drop.as_mut() else {
-            return AppCommand::Continue;
-        };
-        match popup.handle_key(key, &self.vcs) {
-            DropKey::Stay => {}
-            DropKey::Close { dropped } => {
-                self.drop = None;
-                if dropped {
-                    self.refresh();
-                }
-            }
-        }
-        AppCommand::Continue
-    }
-
-    /// Whether a popup owns every key.
-    fn popup_open(&self) -> bool {
-        self.reword.is_some() || self.drop.is_some()
-    }
-
-    /// A key for the open popup.
     fn popup_key(&mut self, key: KeyEvent) -> AppCommand {
-        if self.drop.is_some() {
-            return self.drop_key(key);
-        }
-        self.reword_key(key)
-    }
-
-    /// A key for the open reword popup. A save re-reads the branches at
-    /// once, so the new message shows without waiting for the watcher.
-    fn reword_key(&mut self, key: KeyEvent) -> AppCommand {
-        let Some(popup) = self.reword.as_mut() else {
-            return AppCommand::Continue;
+        let changed = match self.popup.as_mut() {
+            None => return AppCommand::Continue,
+            Some(Popup::Reword(popup)) => match popup.handle_key(key, &self.vcs) {
+                RewordKey::Stay => return AppCommand::Continue,
+                RewordKey::Close { saved } => saved,
+                RewordKey::Edit(path) => return AppCommand::Edit(path),
+            },
+            Some(Popup::Drop(popup)) => match popup.handle_key(key, &self.vcs) {
+                DropKey::Stay => return AppCommand::Continue,
+                DropKey::Close { dropped } => dropped,
+            },
         };
-        match popup.handle_key(key, &self.vcs) {
-            RewordKey::Stay => {}
-            RewordKey::Close { saved } => {
-                self.reword = None;
-                if saved {
-                    self.refresh();
-                }
-            }
-            RewordKey::Edit(path) => return AppCommand::Edit(path),
+        self.popup = None;
+        if changed {
+            self.refresh();
         }
         AppCommand::Continue
     }
@@ -734,11 +713,10 @@ impl Panel for History {
             MainView::Log => self.draw_branch_log(frame, area, focused, theme, budget),
             MainView::Commit => self.draw_commit_diff(frame, area, focused, theme, budget),
         }
-        if let Some(popup) = self.reword.as_mut() {
-            popup.draw(frame, area, theme);
-        }
-        if let Some(popup) = &self.drop {
-            popup.draw(frame, area, theme);
+        match self.popup.as_mut() {
+            Some(Popup::Reword(popup)) => popup.draw(frame, area, theme),
+            Some(Popup::Drop(popup)) => popup.draw(frame, area, theme),
+            None => {}
         }
     }
 
@@ -751,7 +729,7 @@ impl Panel for History {
     }
 
     fn handle_key(&mut self, key: KeyCode, height: usize) -> AppCommand {
-        if self.popup_open() {
+        if self.popup.is_some() {
             return self.popup_key(KeyEvent::from(key));
         }
         if self.captures_text_input() {
@@ -780,7 +758,7 @@ impl Panel for History {
     }
 
     fn handle_key_event(&mut self, key: KeyEvent, height: usize) -> AppCommand {
-        if self.popup_open() {
+        if self.popup.is_some() {
             return self.popup_key(key);
         }
         if self.main_focused && key.modifiers.contains(KeyModifiers::CONTROL) {
@@ -829,11 +807,15 @@ impl Panel for History {
     }
 
     fn reserves_key(&self, key: KeyCode) -> bool {
-        if key == KeyCode::Char('r') && !self.main_focused && self.selected_commit().is_some() {
-            return true;
-        }
-        if key == KeyCode::Char('d') && !self.main_focused && self.droppable_commit().is_some() {
-            return true;
+        if !self.main_focused {
+            let commit_key = match key {
+                KeyCode::Char('r') => self.selected_commit().is_some(),
+                KeyCode::Char('d') => self.droppable_commit().is_some(),
+                _ => false,
+            };
+            if commit_key {
+                return true;
+            }
         }
         self.preview_ref()
             .filter(|_| self.main_focused)
@@ -841,7 +823,7 @@ impl Panel for History {
     }
 
     fn captures_text_input(&self) -> bool {
-        self.popup_open() || self.preview_ref().is_some_and(Panel::captures_text_input)
+        self.popup.is_some() || self.preview_ref().is_some_and(Panel::captures_text_input)
     }
 
     fn report_copy(&mut self, result: Result<(), String>) {
@@ -857,7 +839,7 @@ impl Panel for History {
     }
 
     fn report_edit(&mut self, result: Result<(), String>) {
-        if let Some(popup) = self.reword.as_mut() {
+        if let Some(Popup::Reword(popup)) = self.popup.as_mut() {
             popup.report_edit(result);
         }
     }

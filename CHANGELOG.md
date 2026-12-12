@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TUI: custom commands get `DELTOIDS_FILE`, `DELTOIDS_LINE` and `DELTOIDS_COMMIT` in their environment. The line and the commit are only set when there is one.
 - TUI: show why a background custom command failed in the footer.
 - TUI: `{{line}}` in a custom command expands to the line under the diff cursor, so `nvim +{{line}} {{filename}}` opens the file at that line.
+- TUI: in GitButler mode, press `d` on a commit to drop it and its changes. `but undo` brings it back.
 
 ### Changed
 
@@ -34,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TUI: with the main view focused on several files, `{{filename}}` names the file under the diff cursor instead of the file selected in the side panel.
 - `deltoids pr`: a pull request stacked on one that has merged shows only its own commits and files. It showed the merged pull request's changes too until it was pushed again, and kept showing them after it merged itself.
 - TUI: with `[theme] mode = "auto"` (the default), the "Discard changes" dialog could open on its own at start. The terminal's reply to a second color query arrived as key presses. The TUI now asks the terminal once, before it takes over the screen.
+- TUI: a failed GitButler action shows `but`'s error. It showed a note about the `--json` flag.
 
 ## [0.21.0] - 2026-12-02
 

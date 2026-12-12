@@ -521,6 +521,23 @@ impl Vcs {
         }
     }
 
+    /// Drop `commit` (a full commit id) and its changes from its branch,
+    /// rebasing the commits above it: `but discard` in a GitButler
+    /// workspace, where `but undo` brings the commit back. Git mode drops
+    /// no commits.
+    pub(in crate::cli::browse) fn drop_commit(&self, commit: &str) -> Result<(), String> {
+        match self.backend() {
+            Backend::Git => Err("Only GitButler drops commits".to_string()),
+            Backend::GitButler => {
+                let workdir = self
+                    .repo
+                    .workdir()
+                    .ok_or("GitButler needs a working tree to drop a commit")?;
+                gitbutler::discard_commit(&self.but, workdir, commit)
+            }
+        }
+    }
+
     /// The discard menu's rows before a selection is read: this kind of
     /// repository's choices, none available yet.
     pub(in crate::cli::browse) fn discard_placeholders(vcs: Option<&Self>) -> Vec<DiscardChoice> {

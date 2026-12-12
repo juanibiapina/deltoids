@@ -16,7 +16,9 @@
 //! view previews the selected commit's diff. `Esc` steps back up to the
 //! branches, keeping the selection. A double click on a branch or commit
 //! does what `Enter` does on it. `r` on a commit opens
-//! [`reword::RewordPopup`] over the main view to edit its message.
+//! [`reword::RewordPopup`] over the main view to edit its message. In a
+//! GitButler workspace, `d` on a commit of the branches screen opens
+//! [`drop::DropPopup`] to drop it and its changes.
 //!
 //! The lists are a snapshot; [`History::refresh`] re-reads them and keeps
 //! each selection on the same branch or commit.
@@ -40,15 +42,17 @@ use super::mode::{AppCommand, BackgroundWork, CommandTarget, DrawBudget};
 use super::pane;
 use super::panel::{Panel, panel_title};
 use super::status::{self, Section};
-use super::vcs::{Branch, PullRequest, Vcs};
+use super::vcs::{Backend, Branch, PullRequest, Vcs};
 use crate::pull_request::PullRequestInfo;
 
 mod cursor;
+mod drop;
 mod log_view;
 mod reword;
 mod tree;
 
 use cursor::Cursor;
+use drop::{DropKey, DropPopup};
 use log_view::LogView;
 use reword::{RewordKey, RewordPopup};
 use tree::{Key, Tree};
@@ -159,6 +163,8 @@ pub(super) struct History {
     review_marks: ReviewMarks,
     /// The open reword popup, which owns every key.
     reword: Option<RewordPopup>,
+    /// The open drop popup, which owns every key.
+    drop: Option<DropPopup>,
 }
 
 impl History {
@@ -203,6 +209,7 @@ impl History {
             servers: None,
             review_marks: ReviewMarks::default(),
             reword: None,
+            drop: None,
         }
     }
 
@@ -540,6 +547,52 @@ impl History {
         self.reword = self.selected_commit().map(RewordPopup::open);
     }
 
+    /// The commit `d` drops: a commit of an applied GitButler stack,
+    /// which `but discard` can drop.
+    fn droppable_commit(&self) -> Option<&git::Commit> {
+        if self.vcs.backend() != Backend::GitButler || self.screen != Screen::Branches {
+            return None;
+        }
+        self.tree_commit()
+    }
+
+    /// `d`: open the drop popup on the droppable commit.
+    fn open_drop(&mut self) {
+        self.drop = self.droppable_commit().map(DropPopup::open);
+    }
+
+    /// A key for the open drop popup. A drop re-reads the branches at
+    /// once, so the commit leaves the list without waiting for the
+    /// watcher.
+    fn drop_key(&mut self, key: KeyEvent) -> AppCommand {
+        let Some(popup) = self.drop.as_mut() else {
+            return AppCommand::Continue;
+        };
+        match popup.handle_key(key, &self.vcs) {
+            DropKey::Stay => {}
+            DropKey::Close { dropped } => {
+                self.drop = None;
+                if dropped {
+                    self.refresh();
+                }
+            }
+        }
+        AppCommand::Continue
+    }
+
+    /// Whether a popup owns every key.
+    fn popup_open(&self) -> bool {
+        self.reword.is_some() || self.drop.is_some()
+    }
+
+    /// A key for the open popup.
+    fn popup_key(&mut self, key: KeyEvent) -> AppCommand {
+        if self.drop.is_some() {
+            return self.drop_key(key);
+        }
+        self.reword_key(key)
+    }
+
     /// A key for the open reword popup. A save re-reads the branches at
     /// once, so the new message shows without waiting for the watcher.
     fn reword_key(&mut self, key: KeyEvent) -> AppCommand {
@@ -684,6 +737,9 @@ impl Panel for History {
         if let Some(popup) = self.reword.as_mut() {
             popup.draw(frame, area, theme);
         }
+        if let Some(popup) = &self.drop {
+            popup.draw(frame, area, theme);
+        }
     }
 
     fn focus_main(&mut self, main: bool) {
@@ -695,8 +751,8 @@ impl Panel for History {
     }
 
     fn handle_key(&mut self, key: KeyCode, height: usize) -> AppCommand {
-        if self.reword.is_some() {
-            return self.reword_key(KeyEvent::from(key));
+        if self.popup_open() {
+            return self.popup_key(KeyEvent::from(key));
         }
         if self.captures_text_input() {
             return self.forward_key(key, height);
@@ -714,6 +770,7 @@ impl Panel for History {
             KeyCode::Esc => self.screen = Screen::Branches,
             KeyCode::Enter => self.open_selected(),
             KeyCode::Char('r') => self.open_reword(),
+            KeyCode::Char('d') => self.open_drop(),
             // Shift+J/K scroll the preview, as they scroll the diff from
             // the Files panel.
             KeyCode::Char('J' | 'K') => return self.forward_key(key, height),
@@ -723,8 +780,8 @@ impl Panel for History {
     }
 
     fn handle_key_event(&mut self, key: KeyEvent, height: usize) -> AppCommand {
-        if self.reword.is_some() {
-            return self.reword_key(key);
+        if self.popup_open() {
+            return self.popup_key(key);
         }
         if self.main_focused && key.modifiers.contains(KeyModifiers::CONTROL) {
             return self.preview().map_or(AppCommand::Continue, |preview| {
@@ -775,13 +832,16 @@ impl Panel for History {
         if key == KeyCode::Char('r') && !self.main_focused && self.selected_commit().is_some() {
             return true;
         }
+        if key == KeyCode::Char('d') && !self.main_focused && self.droppable_commit().is_some() {
+            return true;
+        }
         self.preview_ref()
             .filter(|_| self.main_focused)
             .is_some_and(|preview| preview.reserves_key(key))
     }
 
     fn captures_text_input(&self) -> bool {
-        self.reword.is_some() || self.preview_ref().is_some_and(Panel::captures_text_input)
+        self.popup_open() || self.preview_ref().is_some_and(Panel::captures_text_input)
     }
 
     fn report_copy(&mut self, result: Result<(), String>) {

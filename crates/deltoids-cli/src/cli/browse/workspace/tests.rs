@@ -1738,6 +1738,88 @@ fn an_unchanged_or_empty_message_writes_nothing() {
 
 #[cfg(unix)]
 #[test]
+fn d_drops_a_workspace_commit_through_but_and_esc_cancels() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = gitbutler_workspace(dir.path(), stubs.path(), &status);
+    show(&mut workspace, '2');
+    select_row(&mut workspace, "[feature]");
+    assert!(!workspace.reserves_key(KeyCode::Char('d')));
+
+    select_row(&mut workspace, "(common base");
+    press(&mut workspace, &[KeyCode::Enter]);
+    assert!(title(&mut workspace).starts_with(" Commits (common base)"));
+    assert!(!workspace.reserves_key(KeyCode::Char('d')));
+    press(&mut workspace, &[KeyCode::Char('d')]);
+    assert!(!workspace.captures_text_input());
+    esc(&mut workspace);
+
+    select_row(&mut workspace, "abcd add feature");
+    assert!(workspace.reserves_key(KeyCode::Char('d')));
+    press(&mut workspace, &[KeyCode::Char('d')]);
+    assert!(workspace.captures_text_input());
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("Drop"), "{popup}");
+    assert!(popup.contains("add feature"), "{popup}");
+    press(&mut workspace, &[KeyCode::Esc]);
+    assert!(!workspace.captures_text_input());
+    let log = crate::cli::browse::vcs::test_support::but_log(stubs.path());
+    assert!(
+        !log.iter().any(|line| line.starts_with("discard")),
+        "{log:#?}"
+    );
+
+    press(&mut workspace, &[KeyCode::Char('d'), KeyCode::Enter]);
+
+    let feature = TestRepo::open(dir.path()).rev("feature");
+    let log = crate::cli::browse::vcs::test_support::but_log(stubs.path());
+    assert!(log.contains(&format!("discard {feature}")), "{log:#?}");
+    assert!(!workspace.captures_text_input());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_drop_keeps_the_popup_and_shows_buts_error() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    fs::write(
+        stubs.path().join("discard-error"),
+        "\nnote: `--json` now goes after the subcommand, as in `but discard --json`.\n\
+         Run `but skill install` (or `but skill check --update`) to load current command docs.\n\
+         Error: Could not find source: 'x'\n\nHint: Run `but status` for applicable targets.\n",
+    )
+    .unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = gitbutler_workspace(dir.path(), stubs.path(), &status);
+    show(&mut workspace, '2');
+    select_row(&mut workspace, "abcd add feature");
+
+    press(&mut workspace, &[KeyCode::Char('d'), KeyCode::Enter]);
+
+    assert!(workspace.captures_text_input());
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("Could not find source"), "{popup}");
+    assert!(!popup.contains("note:"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn d_on_a_commit_does_nothing_in_git_mode() {
+    let dir = based_fixture();
+    let mut workspace = workspace(dir.path());
+    select_row(&mut workspace, "shout greeting");
+    assert!(!workspace.reserves_key(KeyCode::Char('d')));
+    let before = left_text(&mut workspace);
+
+    press(&mut workspace, &[KeyCode::Char('d')]);
+
+    assert!(!workspace.captures_text_input());
+    assert_eq!(left_text(&mut workspace), before);
+}
+
+#[cfg(unix)]
+#[test]
 fn double_clicking_a_workspace_commit_reviews_it_in_files() {
     let dir = fixture();
     let stubs = tempfile::tempdir().unwrap();

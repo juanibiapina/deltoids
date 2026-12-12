@@ -406,6 +406,12 @@ pub(super) fn discard(
     run(program, workdir, &args).map(drop)
 }
 
+/// Drop `commit` and its changes from its branch with `but discard`,
+/// rebasing the commits above it.
+pub(super) fn discard_commit(program: &OsStr, workdir: &Path, commit: &str) -> Result<(), String> {
+    run(program, workdir, &["discard", commit]).map(drop)
+}
+
 fn local() -> bool {
     true
 }
@@ -457,8 +463,8 @@ fn run_with_input(
     Err(failure(&stdout, &String::from_utf8_lossy(&output.stderr)))
 }
 
-/// The message of a failed `but` run: its JSON error, or else the first
-/// line of stderr.
+/// The message of a failed `but` run: its JSON error, or else its
+/// stderr's `Error:` line. `but` can print notes before that line.
 fn failure(stdout: &str, stderr: &str) -> String {
     #[derive(Deserialize)]
     struct Failure {
@@ -467,10 +473,17 @@ fn failure(stdout: &str, stderr: &str) -> String {
     if let Ok(failure) = serde_json::from_str::<Failure>(stdout) {
         return failure.message;
     }
-    super::first_line(stderr.as_bytes()).map_or_else(
-        || "but failed".to_string(),
-        |line| line.trim_start_matches("Error: ").to_string(),
-    )
+    error_line(stderr)
+        .or_else(|| super::first_line(stderr.as_bytes()))
+        .unwrap_or_else(|| "but failed".to_string())
+}
+
+/// The first stderr line that starts with `Error: `, without that prefix.
+fn error_line(stderr: &str) -> Option<String> {
+    stderr
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Error: "))
+        .map(str::to_string)
 }
 
 #[cfg(test)]

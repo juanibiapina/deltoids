@@ -80,7 +80,10 @@ pub(super) const KEY_SECTIONS: &[HelpSection] = &[
     },
     HelpSection {
         title: "Branches",
-        rows: &[("r", "edit the selected commit's message")],
+        rows: &[
+            ("r", "edit the selected commit's message"),
+            ("d", "drop the selected commit (GitButler)"),
+        ],
     },
     HelpSection {
         title: "Diff",

@@ -790,6 +790,12 @@ impl Panel for History {
         }
     }
 
+    fn report_command(&mut self, result: Result<(), String>) {
+        if let Some(preview) = self.preview() {
+            preview.report_command(result);
+        }
+    }
+
     fn report_edit(&mut self, result: Result<(), String>) {
         if let Some(popup) = self.reword.as_mut() {
             popup.report_edit(result);

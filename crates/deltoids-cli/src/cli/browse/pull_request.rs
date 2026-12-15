@@ -133,6 +133,10 @@ impl Mode for PullRequestMode {
         self.panel.report_copy(result);
     }
 
+    fn report_command(&mut self, result: Result<(), String>) {
+        self.panel.report_command(result);
+    }
+
     /// A click focuses the half under the pointer; the wheel scrolls
     /// whatever is under the pointer without moving focus.
     fn handle_mouse(&mut self, mouse: MouseEvent, height: usize) -> AppCommand {

@@ -242,6 +242,10 @@ impl Mode for Workspace {
         self.panel().report_copy(result);
     }
 
+    fn report_command(&mut self, result: Result<(), String>) {
+        self.panel().report_command(result);
+    }
+
     fn report_edit(&mut self, result: Result<(), String>) {
         self.panel().report_edit(result);
     }

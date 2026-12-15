@@ -89,7 +89,7 @@ use command::CustomCommand;
 use events::TerminalInput;
 use files::FilesMode;
 use help::{HelpKey, HelpPopup};
-use mode::{AppCommand, CustomRun, DrawBudget, Mode, Viewport};
+use mode::{AppCommand, DrawBudget, Mode, Viewport};
 use pull_request::PullRequestMode;
 use refresh::{ChangeState, RefreshTimer};
 use sidebar_width::Preference;
@@ -360,16 +360,16 @@ fn apply_app_command(
         AppCommand::Quit => return true,
         // A custom command runs here, in the loop that owns the terminal.
         // Background: run without touching the terminal, so the next draw is
-        // unchanged (no flicker). Subprocess: suspend, hand the terminal to
-        // the child, restore. Errors are ignored in v1 (the screen is intact
-        // / rebuilt regardless).
+        // unchanged (no flicker), and hand a failure to the mode to show.
+        // Subprocess: suspend, hand the terminal to the child, restore; the
+        // child showed its own errors on the terminal.
         AppCommand::Run(run) => {
             if run.subprocess {
                 input.handoff();
-                let _ = suspend::run_foreground(terminal, &run.command);
+                let _ = suspend::run_foreground(terminal, &run.command, &run.env);
                 shell.foreground_returned();
             } else {
-                let _ = suspend::run_background(&run.command);
+                mode.report_command(suspend::run_background(&run.command, &run.env));
             }
         }
         // Clipboard writes also happen here: the OSC 52 fallback goes to the
@@ -870,10 +870,7 @@ impl Shell {
             KeyCode::Char(c) if !chord && self.command_for(c).is_some() => {
                 let cmd = self.command_for(c).expect("checked by guard");
                 match mode.command_target() {
-                    Some(target) => AppCommand::Run(CustomRun {
-                        command: command::expand(&cmd.command, &target),
-                        subprocess: cmd.subprocess,
-                    }),
+                    Some(target) => AppCommand::Run(command::prepare(cmd, &target)),
                     None => AppCommand::Continue,
                 }
             }

@@ -1656,6 +1656,22 @@ fn a_custom_command_runs_on_the_line_under_the_cursor_in_a_commit_preview() {
     assert_eq!(target.line, Some(1));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_failed_command_shows_in_the_footer_of_the_focused_preview() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = gitbutler_workspace(dir.path(), stubs.path(), &status);
+    show(&mut workspace, '2');
+    press(&mut workspace, &[KeyCode::Char('j'), KeyCode::Tab]);
+    right_text(&mut workspace);
+
+    workspace.report_command(Err("boom".to_string()));
+
+    assert!(right_text(&mut workspace).contains("Command failed: boom"));
+}
+
 /// The fixture in a GitButler workspace, with the reword popup open on
 /// `abcd add feature`.
 #[cfg(unix)]

@@ -489,6 +489,10 @@ impl Panel for StatusPanel {
         self.current().report_copy(result);
     }
 
+    fn report_command(&mut self, result: Result<(), String>) {
+        self.current().report_command(result);
+    }
+
     fn report_edit(&mut self, result: Result<(), String>) {
         self.current().report_edit(result);
     }

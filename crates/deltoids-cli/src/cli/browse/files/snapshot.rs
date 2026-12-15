@@ -499,7 +499,21 @@ impl Panel for SnapshotPanel {
         }
     }
 
+    fn report_command(&mut self, result: Result<(), String>) {
+        if let Some(view) = self.view() {
+            Panel::report_command(view, result);
+        }
+    }
+
+    /// The view's target, naming the commit when the snapshot is one
+    /// commit. A branch or pull request spans several commits, so its
+    /// targets name none.
     fn command_target(&self) -> Option<CommandTarget> {
-        self.view_ref()?.target_in(self.workdir.as_ref()?)
+        let target = self.view_ref()?.target_in(self.workdir.as_ref()?)?;
+        let commit = match &self.snapshot {
+            Some(Snapshot::Commit(commit)) => Some(commit.id.clone()),
+            _ => None,
+        };
+        Some(CommandTarget { commit, ..target })
     }
 }

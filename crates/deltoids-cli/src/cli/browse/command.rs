@@ -11,10 +11,15 @@
 //! - subprocess (`subprocess = true`): the TUI suspends, hands the
 //!   terminal to the child (an inline editor), then restores.
 //!
-//! This module owns narrowing and placeholder expansion; the run paths
-//! live in [`super::suspend`] and routing in [`super`].
+//! The command also gets the target as environment variables (see
+//! [`prepare`]): `DELTOIDS_FILE` always, `DELTOIDS_LINE` and
+//! `DELTOIDS_COMMIT` only when the target has them, so a script can tell
+//! "no line" from line 1.
+//!
+//! This module owns narrowing, placeholder expansion, and the environment;
+//! the run paths live in [`super::suspend`] and routing in [`super`].
 
-use super::mode::CommandTarget;
+use super::mode::{CommandTarget, CustomRun};
 
 use serde::Deserialize;
 
@@ -64,6 +69,23 @@ pub(super) fn custom_commands(raw: Vec<RawCommand>) -> Vec<CustomCommand> {
         .collect()
 }
 
+/// The run of `command` on `target`: its expanded shell line and the
+/// environment that names the target.
+pub(super) fn prepare(command: &CustomCommand, target: &CommandTarget) -> CustomRun {
+    let mut env = vec![("DELTOIDS_FILE", target.path.to_string_lossy().into_owned())];
+    if let Some(line) = target.line {
+        env.push(("DELTOIDS_LINE", line.to_string()));
+    }
+    if let Some(commit) = &target.commit {
+        env.push(("DELTOIDS_COMMIT", commit.clone()));
+    }
+    CustomRun {
+        command: expand(&command.command, target),
+        env,
+        subprocess: command.subprocess,
+    }
+}
+
 /// Expand a command template against `target`.
 ///
 /// Two placeholders: `{{filename}}` (lazygit's spelling) becomes the
@@ -91,7 +113,48 @@ mod tests {
         CommandTarget {
             path: PathBuf::from(path),
             line: None,
+            commit: None,
         }
+    }
+
+    fn ask(subprocess: bool) -> CustomCommand {
+        CustomCommand {
+            key: 'p',
+            command: "dev herdr ask {{filename}}".to_string(),
+            subprocess,
+            description: String::new(),
+        }
+    }
+
+    #[test]
+    fn prepare_expands_the_template_and_keeps_the_run_mode() {
+        let run = prepare(&ask(true), &file("/tmp/a.txt"));
+        assert_eq!(run.command, "dev herdr ask '/tmp/a.txt'");
+        assert!(run.subprocess);
+    }
+
+    #[test]
+    fn a_file_without_a_line_or_commit_sets_only_its_path() {
+        let run = prepare(&ask(false), &file("/tmp/a.txt"));
+        assert_eq!(run.env, vec![("DELTOIDS_FILE", "/tmp/a.txt".to_string())]);
+    }
+
+    #[test]
+    fn a_line_and_a_commit_set_every_variable() {
+        let target = CommandTarget {
+            line: Some(12),
+            commit: Some("1a2b3c".to_string()),
+            ..file("/tmp/my file.txt")
+        };
+        let run = prepare(&ask(false), &target);
+        assert_eq!(
+            run.env,
+            vec![
+                ("DELTOIDS_FILE", "/tmp/my file.txt".to_string()),
+                ("DELTOIDS_LINE", "12".to_string()),
+                ("DELTOIDS_COMMIT", "1a2b3c".to_string()),
+            ]
+        );
     }
 
     #[test]

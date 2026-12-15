@@ -91,6 +91,10 @@ pub(super) trait Panel {
     /// The outcome of a clipboard copy this panel asked for.
     fn report_copy(&mut self, _result: Result<(), String>) {}
 
+    /// The outcome of a background custom command run on this panel's
+    /// target.
+    fn report_command(&mut self, _result: Result<(), String>) {}
+
     /// The outcome of an `$EDITOR` run this panel asked for.
     fn report_edit(&mut self, _result: Result<(), String>) {}
 

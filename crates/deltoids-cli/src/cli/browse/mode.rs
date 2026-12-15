@@ -20,23 +20,29 @@ use ratatui::layout::Rect;
 use deltoids::Theme;
 
 /// A request to run a custom command, bubbled up to the `run()` loop
-/// (which owns the `Terminal`). Carries the fully-expanded shell line and
-/// which run path to take.
+/// (which owns the `Terminal`). Carries the fully-expanded shell line, the
+/// environment it runs with, and which run path to take.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CustomRun {
     /// The expanded shell command (`{{filename}}` and `{{line}}` already
     /// substituted).
     pub(crate) command: String,
+    /// Variables set for the command: `DELTOIDS_FILE` always, and
+    /// `DELTOIDS_LINE` and `DELTOIDS_COMMIT` only when the target has them.
+    pub(crate) env: Vec<(&'static str, String)>,
     /// `true` to suspend the TUI and run in the foreground.
     pub(crate) subprocess: bool,
 }
 
 /// What a custom command runs on: a file on disk and, when the diff
-/// cursor sits on one of its lines, that line in the file on disk.
+/// cursor sits on one of its lines, that line in the file on disk. A
+/// target in the review of one commit also names that commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CommandTarget {
     pub(crate) path: PathBuf,
     pub(crate) line: Option<usize>,
+    /// The full id of the one commit shown, `None` outside a commit.
+    pub(crate) commit: Option<String>,
 }
 
 /// The result of handling one input event.
@@ -152,6 +158,11 @@ pub(crate) trait Mode {
     /// performed, so the mode can correct its status message when the copy
     /// failed. Ignored by modes that never request a copy.
     fn report_copy(&mut self, _result: Result<(), String>) {}
+
+    /// Report the outcome of a background custom command the shell ran,
+    /// so the mode can show why it failed. Ignored by modes without a
+    /// place to show it.
+    fn report_command(&mut self, _result: Result<(), String>) {}
 
     /// Report the outcome of an [`AppCommand::Edit`] the shell performed:
     /// `Ok` once the editor exited successfully. Ignored by modes that

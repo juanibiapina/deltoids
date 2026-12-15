@@ -517,6 +517,18 @@ fn a_commit_review_points_custom_commands_at_the_working_tree_file() {
 }
 
 #[test]
+fn a_commit_review_names_its_commit_to_custom_commands() {
+    use crate::cli::browse::panel::Panel;
+    let (dir, _, second) = two_commits();
+    let (mut panel, _) = snapshot_view(dir.path(), second_commit(dir.path(), &second));
+
+    panel.handle_key(KeyCode::Char('j'), 20);
+
+    let target = panel.command_target().expect("a file is selected");
+    assert_eq!(target.commit, Some(second));
+}
+
+#[test]
 fn a_pull_request_review_shows_its_diff_under_its_number_and_title() {
     use crate::cli::browse::panel::Panel;
     let (dir, first, second) = two_commits();

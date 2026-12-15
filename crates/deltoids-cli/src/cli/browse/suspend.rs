@@ -22,23 +22,34 @@ use crossterm::terminal::{
 };
 use ratatui::Terminal;
 
-/// Run `command` in the background without touching the terminal.
+/// Run `command` with `env` in the background without touching the
+/// terminal.
 ///
-/// stdin/stdout/stderr are set to null so the child can never scribble on
-/// our alt screen (that would corrupt it / cause flicker). Blocks the
-/// loop until the child exits, which is fine for dispatch-and-return
-/// commands. The exit code is ignored; only a spawn failure is returned
-/// (and the caller ignores that too in v1).
-pub(super) fn run_background(command: &str) -> Result<(), String> {
-    Command::new("sh")
+/// stdin and stdout are null and stderr is captured, so the child can
+/// never scribble on our alt screen (that would corrupt it / cause
+/// flicker). Blocks the loop until the child exits, which is fine for
+/// dispatch-and-return commands. A nonzero exit is an error that carries
+/// the last nonempty line of stderr, or the exit code without one.
+pub(super) fn run_background(command: &str, env: &[(&str, String)]) -> Result<(), String> {
+    let output = Command::new("sh")
         .arg("-c")
         .arg(command)
+        .envs(env.iter().map(|(key, value)| (key, value)))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
+        .stderr(Stdio::piped())
+        .output()
         .map_err(|err| format!("failed to run command: {err}"))?;
-    Ok(())
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let last_line = stderr.lines().map(str::trim).rfind(|line| !line.is_empty());
+    Err(match (last_line, output.status.code()) {
+        (Some(line), _) => line.to_string(),
+        (None, Some(code)) => format!("exited with {code}"),
+        (None, None) => "was stopped by a signal".to_string(),
+    })
 }
 
 /// The shell line that opens `path` in `$EDITOR`. It runs through the
@@ -55,7 +66,7 @@ pub(super) fn editor_command(path: &Path) -> Result<String, String> {
 /// Run an [`editor_command`] in the foreground. A non-zero exit is an
 /// error.
 pub(super) fn edit(terminal: &mut BrowseTerminal, command: &str) -> Result<(), String> {
-    if run_foreground(terminal, command)?.success() {
+    if run_foreground(terminal, command, &[])?.success() {
         Ok(())
     } else {
         Err("The editor exited with an error".to_string())
@@ -73,11 +84,13 @@ pub(super) fn edit(terminal: &mut BrowseTerminal, command: &str) -> Result<(), S
 pub(super) fn run_foreground(
     terminal: &mut BrowseTerminal,
     command: &str,
+    env: &[(&str, String)],
 ) -> Result<ExitStatus, String> {
     leave_tui()?;
     let status = Command::new("sh")
         .arg("-c")
         .arg(command)
+        .envs(env.iter().map(|(key, value)| (key, value)))
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
@@ -121,4 +134,35 @@ fn enter_tui() -> Result<(), String> {
     .map_err(|err| format!("failed to re-enter screen: {err}"))?;
     push_key_flags();
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::run_background;
+
+    #[test]
+    fn a_failing_command_reports_its_last_stderr_line() {
+        let result = run_background("echo first >&2; echo boom >&2; echo >&2; exit 1", &[]);
+        assert_eq!(result, Err("boom".to_string()));
+    }
+
+    #[test]
+    fn a_failing_command_without_stderr_reports_its_exit_code() {
+        assert_eq!(
+            run_background("exit 3", &[]),
+            Err("exited with 3".to_string())
+        );
+    }
+
+    #[test]
+    fn a_succeeding_command_is_ok_whatever_it_prints() {
+        assert_eq!(run_background("echo note; echo warning >&2", &[]), Ok(()));
+    }
+
+    #[test]
+    fn the_command_runs_with_its_environment() {
+        let env = [("DELTOIDS_FILE", "/tmp/a b".to_string())];
+        let result = run_background("echo \"$DELTOIDS_FILE\" >&2; exit 1", &env);
+        assert_eq!(result, Err("/tmp/a b".to_string()));
+    }
 }

@@ -13,7 +13,7 @@ use ratatui::layout::Rect;
 
 use deltoids::{ColorMode, Theme};
 
-use super::mode::CommandTarget;
+use super::mode::{CommandTarget, CustomRun};
 use super::*;
 
 #[derive(Default)]
@@ -479,6 +479,7 @@ fn target(path: &str, line: Option<usize>) -> CommandTarget {
     CommandTarget {
         path: PathBuf::from(path),
         line,
+        commit: None,
     }
 }
 
@@ -494,6 +495,10 @@ fn custom_key_expands_the_line_under_the_cursor() {
         cmd,
         AppCommand::Run(CustomRun {
             command: "nvim +12 '/tmp/a.txt'".to_string(),
+            env: vec![
+                ("DELTOIDS_FILE", "/tmp/a.txt".to_string()),
+                ("DELTOIDS_LINE", "12".to_string()),
+            ],
             subprocess: true,
         })
     );
@@ -520,6 +525,7 @@ fn custom_key_with_a_target_returns_run() {
         cmd,
         AppCommand::Run(CustomRun {
             command: "nvim '/tmp/a.txt'".to_string(),
+            env: vec![("DELTOIDS_FILE", "/tmp/a.txt".to_string())],
             subprocess: false,
         })
     );
@@ -539,6 +545,7 @@ fn custom_key_preserves_subprocess_flag() {
         cmd,
         AppCommand::Run(CustomRun {
             command: "nvim '/tmp/a.txt'".to_string(),
+            env: vec![("DELTOIDS_FILE", "/tmp/a.txt".to_string())],
             subprocess: true,
         })
     );

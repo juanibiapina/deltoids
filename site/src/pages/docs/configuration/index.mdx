@@ -141,11 +141,23 @@ view focused, a custom key runs on the file and line under the diff
 cursor. With the side panel focused, it runs on the selected file, and
 `{{line}}` is `1`.
 
+The command also gets these environment variables, for scripts that need
+to know what is missing:
+
+- `DELTOIDS_FILE`: the file's absolute path. Always set.
+- `DELTOIDS_LINE`: the line under the diff cursor, counted in the file
+  on disk like `{{line}}`. Unset when no line is under the cursor, as
+  with the side panel focused.
+- `DELTOIDS_COMMIT`: the full id of the commit, while you preview or
+  review one commit. Unset for the working tree and for a branch or pull
+  request review, which span several commits.
+
 <Note>
   `subprocess` defaults to `false`. Background commands must return
   quickly and must not write to the terminal (their output is
-  discarded). Set `subprocess = true` only for a command that takes
-  over the screen, such as an inline editor.
+  discarded). When one exits with an error, the footer shows the last
+  line it wrote to stderr. Set `subprocess = true` only for a command
+  that takes over the screen, such as an inline editor.
 </Note>
 
 Custom keys cannot override these built-in keys:

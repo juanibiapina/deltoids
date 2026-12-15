@@ -425,12 +425,14 @@ impl FilesMode {
             return Some(CommandTarget {
                 path: root.join(self.selected_file()?),
                 line: None,
+                commit: None,
             });
         };
         let line = anchor.and_then(|anchor| navigate::disk_line(&self.model, column, root, anchor));
         Some(CommandTarget {
             path: root.join(path),
             line,
+            commit: None,
         })
     }
 
@@ -1832,6 +1834,12 @@ impl Mode for FilesMode {
         }
     }
 
+    fn report_command(&mut self, result: Result<(), String>) {
+        if let Err(err) = result {
+            self.status = Some(format!("Command failed: {err}"));
+        }
+    }
+
     fn handle_mouse(&mut self, mouse: MouseEvent, height: usize) -> AppCommand {
         handle_mouse(self, mouse, height)
     }
@@ -2060,6 +2068,10 @@ impl panel::Panel for FilesMode {
 
     fn report_copy(&mut self, result: Result<(), String>) {
         Mode::report_copy(self, result);
+    }
+
+    fn report_command(&mut self, result: Result<(), String>) {
+        Mode::report_command(self, result);
     }
 
     fn command_target(&self) -> Option<CommandTarget> {
@@ -2905,6 +2917,13 @@ mod tests {
         assert!(drawn_screen(&mut state).contains("No comments to copy"));
     }
 
+    #[test]
+    fn the_diff_pane_footer_shows_why_a_command_failed() {
+        let mut state = diff_state(&[edited("app.rs")]);
+        Mode::report_command(&mut state, Err("boom".to_string()));
+        assert!(drawn_screen(&mut state).contains("Command failed: boom"));
+    }
+
     /// Build a model from resolved files, as `make_state` does.
     /// Draw one frame of Files mode and return the flattened screen text.
     fn drawn_screen(mode: &mut FilesMode) -> String {
@@ -3090,7 +3109,8 @@ mod tests {
             Mode::command_target(&state),
             Some(CommandTarget {
                 path: expected,
-                line: None
+                line: None,
+                commit: None,
             })
         );
     }

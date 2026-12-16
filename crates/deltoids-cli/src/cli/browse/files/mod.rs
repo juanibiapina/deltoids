@@ -51,7 +51,7 @@ use crate::sidebar::{Root, Sidebar, display_path};
 
 use super::comment_view::render_comment_editor;
 use super::comments::{CommentAnchor, CommentStore, reanchor, review_text};
-use super::confirm::{ConfirmKey, ConfirmPopup};
+use super::confirm::ConfirmKey;
 use super::diff_cursor::Opens;
 use super::double_click::DoubleClick;
 use super::mode::{AppCommand, BackgroundWork, CommandTarget, DrawBudget, Mode, Viewport};
@@ -59,6 +59,7 @@ use super::pane;
 use super::panel;
 use super::status::{ListArea, Section};
 use super::vcs::{Backend, PendingDiscard, Vcs};
+use action_menu::{DiscardMenu, DiscardStep};
 
 mod action_menu;
 #[cfg(test)]
@@ -137,10 +138,7 @@ enum Shown {
 #[derive(Debug)]
 enum InputState {
     Normal,
-    Discarding {
-        popup: ConfirmPopup,
-        step: action_menu::DiscardStep,
-    },
+    Discarding(DiscardMenu),
     /// The comment editor is open on `anchor`, holding the text so far
     /// plus the line it annotates. The snapshot is taken when the editor
     /// opens, so saving still works when the working tree changes
@@ -365,8 +363,8 @@ impl FilesMode {
             let label = format!("{}:{}", anchor.path, anchor.line);
             render_comment_editor(frame, right, &label, buffer, theme);
         }
-        if let InputState::Discarding { popup, .. } = &self.input {
-            popup.draw(frame, right, theme);
+        if let InputState::Discarding(menu) = &self.input {
+            menu.popup.draw(frame, right, theme);
         }
     }
 
@@ -1110,17 +1108,11 @@ fn start_stage_all(state: &mut FilesMode) {
 fn start_action(state: &mut FilesMode, stage: bool) {
     let placeholders = Vcs::discard_placeholders(state.vcs.as_ref());
     if !stage {
-        state.input = InputState::Discarding {
-            popup: action_menu::checking(&placeholders),
-            step: action_menu::DiscardStep::Checking,
-        };
+        state.input = InputState::Discarding(DiscardMenu::checking(&placeholders));
     }
     let unavailable = |state: &mut FilesMode, reason: &str| {
         if !stage {
-            state.input = InputState::Discarding {
-                popup: action_menu::unavailable(&placeholders, reason),
-                step: action_menu::DiscardStep::Unavailable,
-            };
+            state.input = InputState::Discarding(DiscardMenu::unavailable(&placeholders, reason));
         }
     };
     if state.action_job.is_some() {
@@ -1196,13 +1188,10 @@ fn collect_action(state: &mut FilesMode) -> bool {
     state.status = None;
     match result {
         Ok(ActionOutcome::Choose(pending)) => {
-            if let InputState::Discarding {
-                popup,
-                step: step @ action_menu::DiscardStep::Checking,
-            } = &mut state.input
+            if let InputState::Discarding(menu) = &mut state.input
+                && matches!(menu.step, DiscardStep::Checking)
             {
-                *popup = action_menu::ready(&pending);
-                *step = action_menu::DiscardStep::Ready(pending);
+                *menu = DiscardMenu::ready(pending);
             }
         }
         Ok(ActionOutcome::Applied(message)) => {
@@ -1210,14 +1199,11 @@ fn collect_action(state: &mut FilesMode) -> bool {
             state.refresh_requested = true;
         }
         Err(message) => {
-            if let InputState::Discarding {
-                popup,
-                step: step @ action_menu::DiscardStep::Checking,
-            } = &mut state.input
+            if let InputState::Discarding(menu) = &mut state.input
+                && matches!(menu.step, DiscardStep::Checking)
             {
                 let placeholders = Vcs::discard_placeholders(state.vcs.as_ref());
-                *popup = action_menu::unavailable(&placeholders, &message);
-                *step = action_menu::DiscardStep::Unavailable;
+                *menu = DiscardMenu::unavailable(&placeholders, &message);
             }
             state.status = Some(format!("Git action failed: {message}"));
             state.refresh_requested = true;
@@ -1227,19 +1213,19 @@ fn collect_action(state: &mut FilesMode) -> bool {
 }
 
 fn handle_discard_key(state: &mut FilesMode, key: KeyCode) -> AppCommand {
-    let InputState::Discarding { popup, .. } = &mut state.input else {
+    let InputState::Discarding(menu) = &mut state.input else {
         return AppCommand::Continue;
     };
-    let index = match popup.handle_key(key) {
+    let index = match menu.popup.handle_key(key) {
         ConfirmKey::Stay => return AppCommand::Continue,
         ConfirmKey::Close => None,
         ConfirmKey::Choose(index) => Some(index),
     };
     let writer = state.vcs.as_ref().and_then(Vcs::writer);
-    if let InputState::Discarding {
-        step: action_menu::DiscardStep::Ready(pending),
+    if let InputState::Discarding(DiscardMenu {
+        step: DiscardStep::Ready(pending),
         ..
-    } = std::mem::replace(&mut state.input, InputState::Normal)
+    }) = std::mem::replace(&mut state.input, InputState::Normal)
         && let Some(kind) =
             index.and_then(|index| pending.choices().get(index).map(|choice| choice.kind))
         && let Some(writer) = writer
@@ -1300,7 +1286,7 @@ fn handle_key(state: &mut FilesMode, key: KeyCode, height: usize) -> AppCommand 
 fn handle_mode_key(state: &mut FilesMode, key: KeyCode, height: usize) -> AppCommand {
     match state.input {
         InputState::Commenting { .. } => return handle_comment_key(state, key),
-        InputState::Discarding { .. } => return handle_discard_key(state, key),
+        InputState::Discarding(_) => return handle_discard_key(state, key),
         InputState::Normal => {}
     }
     if state.action_job.is_none() {

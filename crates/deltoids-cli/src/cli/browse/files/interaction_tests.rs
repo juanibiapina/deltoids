@@ -1198,6 +1198,8 @@ fn a_long_symlink_turned_into_a_file_opens_with_its_note_on_screen() {
         "{}",
         body.join("\n")
     );
+    let (_, anchor) = mode.unstaged.cursor_line().unwrap();
+    assert_eq!((anchor.path.as_str(), anchor.line), ("f.txt", 1));
 }
 
 #[test]

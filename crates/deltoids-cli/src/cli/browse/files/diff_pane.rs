@@ -19,7 +19,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 
 use deltoids::render_tui::{self, rgb_to_color};
-use deltoids::{Hunk, LineKind, Theme, git};
+use deltoids::{Hunk, LineKind, SymlinkView, Theme, git};
 
 use deltoids::parse::FileDiff;
 use jiff::Timestamp;
@@ -195,21 +195,13 @@ pub(super) fn render_file_block(
         }
         FileBody::Symlink(view) => {
             rows.push(DiffRow::plain(Line::from("")));
-            rows.extend(
-                render_tui::render_symlink(view, symlink_icon(IconMode::from_env()), theme)
-                    .into_iter()
-                    .map(DiffRow::plain),
-            );
+            rows.extend(symlink_rows(view, theme));
         }
         // The note box stands in for the content's hunk box, so no row
         // claims a hunk start.
         FileBody::TypeChange { view, content } => {
             rows.push(DiffRow::plain(Line::from("")));
-            rows.extend(
-                render_tui::render_symlink(view, symlink_icon(IconMode::from_env()), theme)
-                    .into_iter()
-                    .map(DiffRow::plain),
-            );
+            rows.extend(symlink_rows(view, theme));
             if let Some(diff) = content {
                 render.hunks(&mut rows, diff, path, false)?;
             }
@@ -646,6 +638,25 @@ fn column_tabs(shown: Column, theme: &Theme) -> Vec<Span<'static>> {
         Span::styled(" - ", inactive),
         tab(Column::Unstaged, "Unstaged"),
     ]
+}
+
+/// The rows of a symlink or type-change view. Its last row, the
+/// `old → new` line, is the change: it counts as added when the view has
+/// a new side, else as removed when it has an old side.
+fn symlink_rows(view: &SymlinkView, theme: &Theme) -> Vec<DiffRow> {
+    let mut rows: Vec<DiffRow> =
+        render_tui::render_symlink(view, symlink_icon(IconMode::from_env()), theme)
+            .into_iter()
+            .map(DiffRow::plain)
+            .collect();
+    if let Some(last) = rows.last_mut() {
+        last.kind = match (&view.old_target, &view.new_target) {
+            (_, Some(_)) => Some(LineKind::Added),
+            (Some(_), None) => Some(LineKind::Removed),
+            (None, None) => None,
+        };
+    }
+    rows
 }
 
 /// Cheap stand-in for a not-yet-highlighted file: any type-change note

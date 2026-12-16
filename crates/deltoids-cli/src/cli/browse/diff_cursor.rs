@@ -60,7 +60,8 @@ pub(super) struct Opens {
 #[derive(Debug, Clone)]
 pub(super) struct DiffRow {
     pub(super) line: Line<'static>,
-    /// Source kind on every wrapped row; absent on chrome and comments.
+    /// Source kind on every wrapped row and on the `old → new` line of a
+    /// symlink or type-change view; absent on other chrome and comments.
     pub(super) kind: Option<LineKind>,
     /// The file line this row renders. Every row of a wrapped line
     /// carries it; `None` for header, spacer, and inline-comment rows.

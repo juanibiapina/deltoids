@@ -45,8 +45,8 @@ pub(in crate::cli::browse) fn fixture(name: &str) -> PathBuf {
 /// `reword-message`, and fails with a JSON error when the message
 /// starts with `fail`. `discard` fails when `dir` holds a file
 /// `discard-error`, printing it to stderr. `branch delete <name>`
-/// deletes `refs/heads/<name>` when it exists, as the real command does. A `discard` that succeeds
-/// copies `dir`'s file `status-after-discard`, when there is one, over
+/// deletes `refs/heads/<name>` when it exists, as the real command
+/// does. A `discard` that succeeds copies `dir`'s file `status-after-discard`, when there is one, over
 /// `status`, as a real discard changes what `but status` shows.
 #[cfg(unix)]
 pub(in crate::cli::browse) fn stub_but(dir: &Path, status: &Path) -> PathBuf {

@@ -857,14 +857,14 @@ impl Panel for History {
 
     fn reserves_key(&self, key: KeyCode) -> bool {
         if !self.main_focused {
-            let commit_key = match key {
+            let selection_key = match key {
                 KeyCode::Char('r') => self.selected_commit().is_some(),
                 KeyCode::Char('d') => {
                     self.droppable_commit().is_some() || self.deletable_branch().is_some()
                 }
                 _ => false,
             };
-            if commit_key {
+            if selection_key {
                 return true;
             }
         }

@@ -48,10 +48,11 @@ applied stack and the unapplied branches, and discard runs `but discard`, so
 and its changes with `but discard`; `but undo` brings it back. d on a file
 in that commit's review drops the file's changes from the commit; `but undo`
 brings them back. d on a branch deletes it and its commits with
-`but branch delete`; `but undo` brings it back. To use it for one repository only, run
-`git config deltoids.tui.vcs gitbutler` in that repository. A repository
-with neither setting works as plain git. Any other [tui] key works the same
-way, such as `git config deltoids.tui.quitOnEsc false`.
+`but branch delete`; `but undo` brings it back. To use it for one
+repository only, run `git config deltoids.tui.vcs gitbutler` in that
+repository. A repository with neither setting works as plain git. Any other
+[tui] key works the same way, such as
+`git config deltoids.tui.quitOnEsc false`.
 
 Review comments, with a diff in the main view focused (0):
 - c:               comment on the diff line under the cursor

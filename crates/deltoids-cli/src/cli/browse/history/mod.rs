@@ -18,7 +18,8 @@
 //! does what `Enter` does on it. `r` on a commit opens
 //! [`reword::RewordPopup`] over the main view to edit its message. In a
 //! GitButler workspace, `d` on a commit of the branches screen opens
-//! [`drop::DropPopup`] to drop it and its changes. In that commit's
+//! [`drop::DropPopup`] to drop it and its changes, and `d` on a branch
+//! opens it to delete the branch and its commits. In that commit's
 //! review, the workspace opens the same popup through
 //! [`History::open_file_drop`] to drop one file's changes from it, then
 //! asks to review the rewritten commit.
@@ -564,11 +565,26 @@ impl History {
         self.tree_commit()
     }
 
-    /// `d`: open the drop popup on the droppable commit.
+    /// The branch `d` deletes: a branch row of the branches screen in
+    /// GitButler, applied or not. The common base is no such branch.
+    fn deletable_branch(&self) -> Option<&Branch> {
+        if self.vcs.backend() != Backend::GitButler || self.screen != Screen::Branches {
+            return None;
+        }
+        match self.selected_key()? {
+            Key::Branch(_) => self.selected_branch(),
+            Key::Commit(_) | Key::Base => None,
+        }
+    }
+
+    /// `d`: open the drop popup on the deletable branch or the droppable
+    /// commit.
     fn open_drop(&mut self) {
-        self.popup = self
-            .droppable_commit()
-            .map(|commit| Popup::Drop(Box::new(DropPopup::open(commit))));
+        let popup = match self.deletable_branch() {
+            Some(branch) => Some(DropPopup::branch(branch)),
+            None => self.droppable_commit().map(DropPopup::open),
+        };
+        self.popup = popup.map(|popup| Popup::Drop(Box::new(popup)));
     }
 
     /// Whether `d` can drop a file from `commit`: it is the droppable
@@ -843,7 +859,9 @@ impl Panel for History {
         if !self.main_focused {
             let commit_key = match key {
                 KeyCode::Char('r') => self.selected_commit().is_some(),
-                KeyCode::Char('d') => self.droppable_commit().is_some(),
+                KeyCode::Char('d') => {
+                    self.droppable_commit().is_some() || self.deletable_branch().is_some()
+                }
                 _ => false,
             };
             if commit_key {

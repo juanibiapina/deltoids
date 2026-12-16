@@ -417,6 +417,13 @@ pub(super) fn discard_commit(program: &OsStr, workdir: &Path, commit: &str) -> R
     run(program, workdir, &["discard", commit]).map(drop)
 }
 
+/// Delete the branch `name` and its commits with `but branch delete`:
+/// an applied branch leaves the workspace, an unapplied one loses its
+/// ref. `but undo` brings either back.
+pub(super) fn delete_branch(program: &OsStr, workdir: &Path, name: &str) -> Result<(), String> {
+    run(program, workdir, &["branch", "delete", name]).map(drop)
+}
+
 /// Drop `path`'s changes from `commit` (a full commit id) with
 /// `but discard`, rebasing the commits above it. Fails without
 /// discarding when GitButler does not list the file in that commit.

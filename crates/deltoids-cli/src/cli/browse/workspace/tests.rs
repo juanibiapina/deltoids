@@ -1759,8 +1759,6 @@ fn d_drops_a_workspace_commit_through_but_and_esc_cancels() {
     let status = feature_status(dir.path());
     let mut workspace = gitbutler_workspace(dir.path(), stubs.path(), &status);
     show(&mut workspace, '2');
-    select_row(&mut workspace, "[feature]");
-    assert!(!workspace.reserves_key(KeyCode::Char('d')));
 
     select_row(&mut workspace, "(common base");
     press(&mut workspace, &[KeyCode::Enter]);
@@ -1827,6 +1825,77 @@ fn d_on_a_commit_does_nothing_in_git_mode() {
 
     assert!(!workspace.captures_text_input());
     assert_eq!(left_text(&mut workspace), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn d_on_a_branch_does_nothing_in_git_mode() {
+    let dir = based_fixture();
+    let mut workspace = workspace(dir.path());
+    for select in [
+        |w: &mut Workspace| select_row(w, "[main]"),
+        |w: &mut Workspace| select_branch_row(w, "feature"),
+    ] {
+        select(&mut workspace);
+        assert!(!workspace.reserves_key(KeyCode::Char('d')));
+        let before = left_text(&mut workspace);
+
+        press(&mut workspace, &[KeyCode::Char('d')]);
+
+        assert!(!workspace.captures_text_input());
+        assert_eq!(left_text(&mut workspace), before);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn d_deletes_a_gitbutler_branch_through_but_and_esc_cancels() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    let but_log = || crate::cli::browse::vcs::test_support::but_log(stubs.path());
+
+    select_row(&mut workspace, "(common base");
+    assert!(!workspace.reserves_key(KeyCode::Char('d')));
+    press(&mut workspace, &[KeyCode::Char('d')]);
+    assert!(!workspace.captures_text_input());
+
+    select_row(&mut workspace, "[feature]");
+    assert!(workspace.reserves_key(KeyCode::Char('d')));
+    press(&mut workspace, &[KeyCode::Char('d')]);
+    assert!(workspace.captures_text_input());
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("Delete branch"), "{popup}");
+    assert!(popup.contains("feature"), "{popup}");
+    press(&mut workspace, &[KeyCode::Esc]);
+    assert!(!workspace.captures_text_input());
+    assert!(
+        !but_log()
+            .iter()
+            .any(|line| line.starts_with("branch delete"))
+    );
+
+    press(&mut workspace, &[KeyCode::Char('d'), KeyCode::Enter]);
+
+    assert!(!workspace.captures_text_input());
+    let log = but_log();
+    let deleted = log.iter().position(|line| line == "branch delete feature");
+    let deleted = deleted.unwrap_or_else(|| panic!("{log:#?}"));
+    assert!(
+        log[deleted..].iter().any(|line| line.starts_with("status")),
+        "{log:#?}"
+    );
+
+    select_branch_row(&mut workspace, "parked");
+    assert!(workspace.reserves_key(KeyCode::Char('d')));
+    press(&mut workspace, &[KeyCode::Char('d'), KeyCode::Enter]);
+
+    assert!(!workspace.captures_text_input());
+    let log = but_log();
+    assert!(
+        log.iter().any(|line| line == "branch delete parked"),
+        "{log:#?}"
+    );
 }
 
 /// [`feature_status`]'s JSON, with `abcd` at commit `id` listing

@@ -554,6 +554,22 @@ impl Vcs {
         }
     }
 
+    /// Delete the branch `name` and its commits: `but branch delete` in
+    /// a GitButler workspace, applied or not, where `but undo` brings it
+    /// back. Git mode deletes no branches.
+    pub(in crate::cli::browse) fn delete_branch(&self, name: &str) -> Result<(), String> {
+        match self.backend() {
+            Backend::Git => Err("Only GitButler deletes branches".to_string()),
+            Backend::GitButler => {
+                let workdir = self
+                    .repo
+                    .workdir()
+                    .ok_or("GitButler needs a working tree to delete a branch")?;
+                gitbutler::delete_branch(&self.but, workdir, name)
+            }
+        }
+    }
+
     /// The discard menu's rows before a selection is read: this kind of
     /// repository's choices, none available yet.
     pub(in crate::cli::browse) fn discard_placeholders(vcs: Option<&Self>) -> Vec<DiscardChoice> {

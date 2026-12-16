@@ -773,8 +773,7 @@ fn content_fingerprint(resolved: &ResolvedFile) -> u64 {
 
 /// Decide one [`FileBody`] per resolved file. Done once at build time so
 /// the diff pane and the sidebar share one decision (and the same
-/// line-count totals). Symlink entries become a [`SymlinkView`]; every
-/// other file is a computed text [`Diff`].
+/// line-count totals).
 #[cfg(test)]
 pub(super) fn precompute_bodies(files: &[ResolvedFile]) -> Vec<FileBody> {
     files.iter().map(precompute_body).collect()

@@ -1708,8 +1708,8 @@ impl DiffPane {
 /// cursor stop at or before the change, or the first one after it when
 /// there is none. `None` when the window has no changed row or no cursor
 /// stop (binary, symlink, submodule, a new file in the rendered view, the
-/// outline view), which keeps the view at the top. The caller clamps the scroll, so a file
-/// that fits on screen keeps its header in view.
+/// outline view), which keeps the view at the top. The caller clamps the
+/// scroll, so a file that fits on screen keeps its header in view.
 fn land(rows: &[DiffRow], viewport: usize) -> Option<(usize, usize)> {
     let change = rows
         .iter()
@@ -1717,7 +1717,7 @@ fn land(rows: &[DiffRow], viewport: usize) -> Option<(usize, usize)> {
     let cursor = rows[..=change]
         .iter()
         .rposition(DiffRow::is_selectable)
-        .or_else(|| Some(change + rows[change..].iter().position(DiffRow::is_selectable)?))?;
+        .or_else(|| rows.iter().position(DiffRow::is_selectable))?;
     let unit: fn(&DiffRow) -> bool = if rows.iter().any(|row| row.hunk_start) {
         |row| row.hunk_start
     } else {

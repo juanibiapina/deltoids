@@ -526,47 +526,37 @@ impl Vcs {
     /// workspace, where `but undo` brings the commit back. Git mode drops
     /// no commits.
     pub(in crate::cli::browse) fn drop_commit(&self, commit: &str) -> Result<(), String> {
-        match self.backend() {
-            Backend::Git => Err("Only GitButler drops commits".to_string()),
-            Backend::GitButler => {
-                let workdir = self
-                    .repo
-                    .workdir()
-                    .ok_or("GitButler needs a working tree to drop a commit")?;
-                gitbutler::discard_commit(&self.but, workdir, commit)
-            }
-        }
+        let workdir = self.gitbutler_workdir("Only GitButler drops commits", "drop a commit")?;
+        gitbutler::discard_commit(&self.but, workdir, commit)
     }
 
     /// Drop `path`'s changes from `commit` (a full commit id), rebasing
     /// the commits above it: `but discard` in a GitButler workspace,
     /// where `but undo` brings the changes back. Git mode drops no files.
     pub(in crate::cli::browse) fn drop_file(&self, commit: &str, path: &str) -> Result<(), String> {
-        match self.backend() {
-            Backend::Git => Err("Only GitButler drops files from commits".to_string()),
-            Backend::GitButler => {
-                let workdir = self
-                    .repo
-                    .workdir()
-                    .ok_or("GitButler needs a working tree to drop a file")?;
-                gitbutler::discard_file(&self.but, workdir, commit, path)
-            }
-        }
+        let workdir =
+            self.gitbutler_workdir("Only GitButler drops files from commits", "drop a file")?;
+        gitbutler::discard_file(&self.but, workdir, commit, path)
     }
 
     /// Delete the branch `name` and its commits: `but branch delete` in
     /// a GitButler workspace, applied or not, where `but undo` brings it
     /// back. Git mode deletes no branches.
     pub(in crate::cli::browse) fn delete_branch(&self, name: &str) -> Result<(), String> {
+        let workdir =
+            self.gitbutler_workdir("Only GitButler deletes branches", "delete a branch")?;
+        gitbutler::delete_branch(&self.but, workdir, name)
+    }
+
+    /// The working tree a GitButler-only write runs `but` in. In git
+    /// mode, `refusal`; in a bare repository, an error naming `action`.
+    fn gitbutler_workdir(&self, refusal: &str, action: &str) -> Result<&Path, String> {
         match self.backend() {
-            Backend::Git => Err("Only GitButler deletes branches".to_string()),
-            Backend::GitButler => {
-                let workdir = self
-                    .repo
-                    .workdir()
-                    .ok_or("GitButler needs a working tree to delete a branch")?;
-                gitbutler::delete_branch(&self.but, workdir, name)
-            }
+            Backend::Git => Err(refusal.to_string()),
+            Backend::GitButler => self
+                .repo
+                .workdir()
+                .ok_or_else(|| format!("GitButler needs a working tree to {action}")),
         }
     }
 

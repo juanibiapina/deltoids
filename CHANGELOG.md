@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-16
+
 ### Added
 
 - TUI: set any `[tui]` key for one repository with `git config deltoids.tui.<key> <value>`, such as `git config deltoids.tui.vcs gitbutler` to open only that repository in GitButler mode. It overrides the same key in `config.toml`.

@@ -812,7 +812,7 @@ pub(super) struct DiffPane {
     /// viewport back there.
     reload_top: Option<(usize, usize)>,
     /// Set when a file is visited: the first render of its complete block
-    /// scrolls to the first hunk and puts the cursor on its first change.
+    /// scrolls to the first change of the shown view (see [`land`]).
     /// Any scroll or cursor move before then cancels it.
     landing: bool,
     /// True when the window holds one file whose block is fully rendered.
@@ -873,7 +873,7 @@ impl DiffPane {
         self.badge = badge;
     }
 
-    /// Settle what a render of `area` will show: land on the first hunk
+    /// Settle what a render of `area` will show: land on the first change
     /// of a newly visited file, bring a moved cursor back into view, and
     /// clamp the scroll. [`DiffPane::render`] does this too; calling it
     /// first lets the caller ask what will be on screen.
@@ -1130,6 +1130,8 @@ impl DiffPane {
         if self.window_key.as_ref() == Some(&key) {
             return;
         }
+        let complete =
+            !summary && matches!(selection.files, [file] if cache.complete(epoch, *file));
         let blocks: Vec<Option<&[DiffRow]>> = selection
             .files
             .iter()
@@ -1148,7 +1150,7 @@ impl DiffPane {
                 None => vec![overview::placeholder(theme)],
             }
         };
-        self.window_complete = false;
+        self.window_complete = complete;
         self.file_starts.clear();
         self.set_window(rows, true);
         self.window_key = Some(key);
@@ -1517,8 +1519,8 @@ impl DiffPane {
     /// Reset the view to the top of the current selection's window. A
     /// sidebar move re-derives the window, so the newly selected file
     /// starts from scroll 0 with the cursor on the window's first diff
-    /// line, until its block is rendered and the view lands on its first
-    /// hunk (see [`land`]).
+    /// line, until its block is rendered and the view lands on the first
+    /// change of the shown view (see [`land`]).
     pub(super) fn snap_to_top(&mut self) {
         self.cursor = Cursor::default();
         self.window_key = None;
@@ -1696,22 +1698,34 @@ impl DiffPane {
 
 /// Where a visited file opens: the scroll offset and the cursor row.
 ///
-/// The first hunk's box goes to the top of the viewport when the hunk
-/// fits, or when its first change shows in the top two thirds that way.
-/// Otherwise the first change sits a third of the way down, so a hunk
-/// expanded to a long scope still opens on its change. `None` when the
-/// window has no boxed hunk (binary, symlink, type change), which keeps
-/// the view at the top. The caller clamps the scroll, so a file that
-/// fits on screen keeps its header in view.
+/// The view is made of units: hunk boxes when the window has any,
+/// otherwise cursor stops (each block of the rendered Markdown view).
+/// The unit holding the first changed row goes to the top of the
+/// viewport when it fits, or when the change shows in the top two thirds
+/// that way. Otherwise the change sits a third of the way down, so a
+/// hunk expanded to a long scope or a tall rendered block still opens on
+/// its change. The cursor goes on the last cursor stop at or before the
+/// change. `None` when the window has no changed row (binary, symlink,
+/// submodule, a new file in the rendered view, the outline view), which
+/// keeps the view at the top. The caller clamps the scroll, so a file
+/// that fits on screen keeps its header in view.
 fn land(rows: &[DiffRow], viewport: usize) -> Option<(usize, usize)> {
-    let top = rows.iter().position(|row| row.hunk_start)?;
-    let change = top
-        + rows[top..].iter().position(|row| {
-            row.is_selectable() && matches!(row.kind, Some(LineKind::Added | LineKind::Removed))
-        })?;
+    let change = rows
+        .iter()
+        .position(|row| matches!(row.kind, Some(LineKind::Added | LineKind::Removed)))?;
+    let cursor = rows[..=change].iter().rposition(DiffRow::is_selectable)?;
+    let boxed = rows.iter().any(|row| row.hunk_start);
+    let unit = |row: &DiffRow| {
+        if boxed {
+            row.hunk_start
+        } else {
+            row.is_selectable()
+        }
+    };
+    let top = rows[..=change].iter().rposition(unit)?;
     let end = rows[top + 1..]
         .iter()
-        .position(|row| row.hunk_start)
+        .position(unit)
         .map_or(rows.len(), |next| top + next);
     let viewport = viewport.max(1);
     let scroll = if end - top <= viewport || change < top + viewport * 2 / 3 {
@@ -1719,7 +1733,7 @@ fn land(rows: &[DiffRow], viewport: usize) -> Option<(usize, usize)> {
     } else {
         change - viewport / 3
     };
-    Some((scroll, change))
+    Some((scroll, cursor))
 }
 
 /// The pane's border title. With both columns in the selection it names

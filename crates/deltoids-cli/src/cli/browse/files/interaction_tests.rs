@@ -1679,3 +1679,39 @@ fn a_custom_command_on_a_summary_row_runs_where_the_row_opens() {
     assert!(seen.contains(&("src/b.rs".into(), None)), "{seen:?}");
     assert!(seen.contains(&("src/b.rs".into(), Some(5))), "{seen:?}");
 }
+
+/// Draw until the rendered Markdown and the diff blocks are done.
+fn settle_markdown(mode: &mut FilesMode) -> String {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    screen(mode, DrawBudget::Full);
+    while mode.unstaged.markdown.pending() || mode.unstaged.cache.pending() {
+        mode.background(true);
+        screen(mode, DrawBudget::Full);
+        assert!(Instant::now() < deadline, "render did not finish");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    diff_body(&screen(mode, DrawBudget::Full)).join("\n")
+}
+
+#[test]
+fn a_rendered_markdown_file_opens_at_its_first_change() {
+    let doc = |edit: bool| -> String {
+        let code: String = (1..=60)
+            .map(|n| match n {
+                55 if edit => format!("code {n} edited\n"),
+                _ => format!("code {n}\n"),
+            })
+            .collect();
+        format!("# Title\n\n```\n{code}```\n")
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let repo = init_repo(dir.path());
+    fs::write(dir.path().join("a.md"), doc(false)).unwrap();
+    stage_all(&repo);
+    commit_index(&repo, "initial");
+    write_and_store(dir.path(), "a.md", &doc(true));
+    let mut mode = live(dir.path());
+
+    let rendered = settle_markdown(&mut mode);
+    assert!(rendered.contains("code 55 edited"), "{rendered}");
+}

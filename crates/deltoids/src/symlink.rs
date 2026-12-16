@@ -10,11 +10,13 @@
 //! all of that: it reads the old/new targets straight out of the hunk
 //! lines and never touches the filesystem or the object database.
 //!
-//! The only public surface is [`SymlinkView`] plus
+//! The public surface is [`SymlinkView`] plus
 //! [`SymlinkView::from_file_diff`]. Mode interpretation, the action
 //! taxonomy, hunk-line extraction, and the per-case wording are private:
 //! callers ask `from_file_diff` and, on `Some`, hand the view to a
 //! painter (see `render::render_symlink` / `render_tui::render_symlink`).
+//! The TUI also builds a `SymlinkView` from its fields for a file type
+//! change (regular file ↔ symlink ↔ submodule).
 
 use crate::parse::{FileDiff, RawLineKind};
 
@@ -56,7 +58,7 @@ impl SymlinkAction {
 }
 
 impl SymlinkView {
-    /// The only public entry. Returns `Some` iff `file` is a symlink
+    /// Returns `Some` iff `file` is a symlink
     /// change (either side has file mode `120000`). Interprets the modes,
     /// picks the description, and extracts the old/new targets from the
     /// hunk lines.

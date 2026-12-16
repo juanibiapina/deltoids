@@ -11,7 +11,7 @@ use deltoids::{Diff, LineKind, SymlinkView, content, git};
 
 use crate::cli::browse::comments::{CommentAnchor, DiffSection, Numbering, numbered_lines};
 use crate::cli::browse::vcs::{Columns, WorkingTree};
-use crate::sidebar::{ChangeKind, StageStatus, display_path};
+use crate::sidebar::{ChangeKind, FileMode, ModeChange, StageStatus, display_path};
 
 /// The owned data the TUI renders: resolved files plus their per-file
 /// bodies. Rebuilt wholesale on each working-tree reload.
@@ -291,9 +291,7 @@ impl Model {
             .iter()
             .position(|resolved| display_path(&resolved.file) == anchor.path)?;
         self.views(index).into_iter().find_map(|view| {
-            let FileBody::Diff(diff) = view.body else {
-                return None;
-            };
+            let diff = view.body.text_diff()?;
             diff.hunks().iter().find_map(|hunk| {
                 numbered_lines(hunk, view.numbering)
                     .find(|line| line.side == anchor.side && line.number == anchor.line)
@@ -310,16 +308,14 @@ impl Model {
             .filter(|index| **index < self.files.len())
             .flat_map(|&index| {
                 let path = display_path(&self.files[index].file).to_string();
-                self.views(index)
-                    .into_iter()
-                    .filter_map(move |view| match view.body {
-                        FileBody::Diff(diff) => Some(DiffSection {
-                            path: path.clone(),
-                            hunks: diff.hunks(),
-                            numbering: view.numbering,
-                        }),
-                        _ => None,
+                self.views(index).into_iter().filter_map(move |view| {
+                    let diff = view.body.text_diff()?;
+                    Some(DiffSection {
+                        path: path.clone(),
+                        hunks: diff.hunks(),
+                        numbering: view.numbering,
                     })
+                })
             })
             .collect()
     }
@@ -333,6 +329,13 @@ impl Model {
 pub(super) enum FileBody {
     Diff(Arc<Diff>),
     Symlink(SymlinkView),
+    /// A file whose kind changed (regular/executable ↔ symlink ↔ submodule):
+    /// the note and `old → new` line of `view`, then the new regular file's
+    /// content as an all-added diff when the new side is a file.
+    TypeChange {
+        view: SymlinkView,
+        content: Option<Arc<Diff>>,
+    },
     /// A binary change: no textual diff. Decided from the parsed diff, so
     /// content resolution never touches the ODB or the working tree.
     Binary,
@@ -350,6 +353,18 @@ pub(super) enum FileBody {
     /// database lacks. Holds the reason the diff pane shows in place of
     /// a diff.
     Unreadable(String),
+}
+
+impl FileBody {
+    /// The text diff this body shows, if any: a `Diff`, or a type change's
+    /// new content.
+    pub(super) fn text_diff(&self) -> Option<&Arc<Diff>> {
+        match self {
+            FileBody::Diff(diff) => Some(diff),
+            FileBody::TypeChange { content, .. } => content.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 /// Parse `input`, resolve every file's before/after content against
@@ -627,6 +642,19 @@ fn resolve_bodies(
 /// be resolved. When both sides are missing, the before side's hash is
 /// named.
 fn contents(file: &mut FileDiff, repo: Option<&git::Repo>) -> Result<(String, String), String> {
+    // A type change shows only a symlink side's target and a new file
+    // side's content, so the other sides are never read.
+    if let Some(ModeChange::TypeChange { old, new }) =
+        crate::sidebar::file_metadata(file).mode_change
+    {
+        let shown = without_sides(file, old != FileMode::Symlink, new == FileMode::Submodule);
+        let resolved = content::retrieve(&shown, repo);
+        return Ok((
+            side_or_missing(resolved.before)?,
+            side_or_missing(resolved.after)?,
+        ));
+    }
+
     // Symlink changes are decided straight from the parsed diff and
     // never touch the ODB or the working tree (reading a link would
     // follow it to the target), so skip content resolution — they
@@ -661,6 +689,20 @@ fn contents(file: &mut FileDiff, repo: Option<&git::Repo>) -> Result<(String, St
         side_or_missing(resolved.before)?,
         side_or_missing(resolved.after)?,
     ))
+}
+
+/// A copy of `file` whose old and/or new side reads as absent. A null
+/// hash marks the side absent; `None` would rebuild it from the hunks.
+fn without_sides(file: &FileDiff, old: bool, new: bool) -> FileDiff {
+    const NULL_HASH: &str = "0000000000000000000000000000000000000000";
+    let mut shown = file.clone();
+    if old {
+        shown.old_hash = Some(NULL_HASH.to_string());
+    }
+    if new {
+        shown.new_hash = Some(NULL_HASH.to_string());
+    }
+    shown
 }
 
 /// The text of one side, empty when absent, or the hash of its missing
@@ -742,6 +784,9 @@ pub(super) fn precompute_bodies(files: &[ResolvedFile]) -> Vec<FileBody> {
 /// The [`FileBody`] of one file whose content resolved.
 fn precompute_body(f: &ResolvedFile) -> FileBody {
     let meta = crate::sidebar::file_metadata(&f.file);
+    if let Some(ModeChange::TypeChange { old, new }) = meta.mode_change {
+        return type_change_body(f, old, new);
+    }
     if meta.binary {
         return FileBody::Binary;
     }
@@ -761,10 +806,55 @@ fn precompute_body(f: &ResolvedFile) -> FileBody {
     }
 }
 
+/// The body of a file whose kind changed from `old` to `new`: the note,
+/// each side's link target or short submodule commit, and the new file's
+/// content when the new side is a file.
+fn type_change_body(f: &ResolvedFile, old: FileMode, new: FileMode) -> FileBody {
+    let side = |mode: FileMode, text: &str, hash: &Option<String>| match mode {
+        FileMode::Symlink => Some(text.strip_suffix('\n').unwrap_or(text).to_string()),
+        FileMode::Submodule => hash.as_deref().map(short_commit),
+        _ => None,
+    };
+    let view = SymlinkView {
+        description: format!(
+            "type change: {} \u{2192} {}",
+            typechange_label(old),
+            typechange_label(new)
+        ),
+        old_target: side(old, &f.before, &f.file.old_hash),
+        new_target: side(new, &f.after, &f.file.new_hash),
+    };
+    let content =
+        is_file(new).then(|| Arc::new(Diff::compute("", &f.after, display_path(&f.file))));
+    FileBody::TypeChange { view, content }
+}
+
+/// Whether a side of mode `mode` holds file content.
+fn is_file(mode: FileMode) -> bool {
+    !matches!(mode, FileMode::Symlink | FileMode::Submodule)
+}
+
+/// Human-readable file-kind label for the type-change note.
+fn typechange_label(mode: FileMode) -> &'static str {
+    match mode {
+        FileMode::Regular => "regular file",
+        FileMode::Executable => "executable",
+        FileMode::Symlink => "symlink",
+        FileMode::Submodule => "submodule",
+        FileMode::Other => "unknown",
+    }
+}
+
+/// A submodule commit cut to the 7 characters the diff pane shows.
+pub(super) fn short_commit(commit: &str) -> String {
+    commit.chars().take(7).collect()
+}
+
 /// Added/deleted line counts for one file body. A text diff sums its
 /// hunk lines; a symlink counts one changed line per present side (an
 /// added new target, a deleted old target), matching what the symlink
-/// view paints.
+/// view paints. A type change counts its `old → new` sides the same way,
+/// plus its new content's lines.
 pub(super) fn body_deltas(body: &FileBody) -> (usize, usize) {
     match body {
         FileBody::Diff(diff) => count_deltas(diff),
@@ -772,6 +862,13 @@ pub(super) fn body_deltas(body: &FileBody) -> (usize, usize) {
             view.new_target.is_some() as usize,
             view.old_target.is_some() as usize,
         ),
+        FileBody::TypeChange { view, content } => {
+            let (added, deleted) = content.as_deref().map_or((0, 0), count_deltas);
+            (
+                added + view.new_target.is_some() as usize,
+                deleted + view.old_target.is_some() as usize,
+            )
+        }
         // Binary changes have no line counts (lazygit shows none either).
         FileBody::Binary | FileBody::StatusOnly => (0, 0),
         // Submodule bumps and unreadable files have no textual line counts either.
@@ -1205,6 +1302,7 @@ mod tests {
         match &model.bodies[0] {
             FileBody::Diff(diff) => assert!(!diff.hunks().is_empty()),
             FileBody::Symlink(_)
+            | FileBody::TypeChange { .. }
             | FileBody::Binary
             | FileBody::StatusOnly
             | FileBody::Submodule { .. }
@@ -1279,12 +1377,7 @@ mod tests {
 
         assert_eq!(model.files.len(), 1, "type change must be a single row");
         assert_eq!(display_path(&model.files[0].file), "f.txt");
-        assert!(
-            matches!(model.bodies[0], FileBody::Diff(_)),
-            "type change renders as a content diff"
-        );
-        let (added, deleted) = body_deltas(&model.bodies[0]);
-        assert!(added > 0 && deleted > 0, "expected combined +/- counts");
+        assert_new_link_body(&model.bodies[0]);
 
         let stage = model.stages.get("f.txt").expect("f.txt staged entry");
         assert_eq!(stage.staged, Some(ChangeKind::TypeChanged));
@@ -1313,9 +1406,75 @@ mod tests {
 
         assert_eq!(model.files.len(), 1, "type change must be a single row");
         assert_eq!(display_path(&model.files[0].file), "f.txt");
+        assert_new_link_body(&model.bodies[0]);
 
         let stage = model.stages.get("f.txt").expect("f.txt staged entry");
         assert_eq!(stage.unstaged, Some(ChangeKind::TypeChanged));
+    }
+
+    /// A regular file turned into a link to `target.txt`: the note and
+    /// the new target, without the old file's lines.
+    fn assert_new_link_body(body: &FileBody) {
+        let FileBody::TypeChange { view, content } = body else {
+            panic!("expected a type-change body");
+        };
+        assert_eq!(
+            view.description,
+            "type change: regular file \u{2192} symlink"
+        );
+        assert_eq!(view.old_target, None);
+        assert_eq!(view.new_target.as_deref(), Some("target.txt"));
+        assert!(content.is_none(), "a link has no content to show");
+        assert_eq!(body_deltas(body), (1, 0));
+    }
+
+    #[test]
+    fn build_model_symlink_turned_into_a_file_shows_the_old_target_and_new_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo(dir.path());
+        std::fs::write(dir.path().join("target.txt"), "target content\n").unwrap();
+        std::os::unix::fs::symlink("target.txt", dir.path().join("f.txt")).unwrap();
+        stage_all(&repo);
+        commit_index(&repo, "init");
+
+        std::fs::remove_file(dir.path().join("f.txt")).unwrap();
+        std::fs::write(dir.path().join("f.txt"), "one\ntwo\nthree\n").unwrap();
+        repo.blob(b"one\ntwo\nthree\n");
+
+        let wrapper = git::Repo::discover_at(dir.path()).unwrap();
+        let input = wrapper.working_tree_diff().unwrap();
+        let model = build_model(
+            &input,
+            Some(&wrapper),
+            stage_map(wrapper.working_tree_snapshot().unwrap().stages),
+        );
+
+        let FileBody::TypeChange { view, content } = &model.bodies[0] else {
+            panic!("expected a type-change body");
+        };
+        assert_eq!(
+            view.description,
+            "type change: symlink \u{2192} regular file"
+        );
+        assert_eq!(view.old_target.as_deref(), Some("target.txt"));
+        assert_eq!(view.new_target, None);
+        let lines: Vec<_> = content
+            .as_ref()
+            .expect("the new file's content")
+            .hunks()
+            .iter()
+            .flat_map(|hunk| &hunk.lines)
+            .map(|line| (line.kind.clone(), line.content.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                (LineKind::Added, "one"),
+                (LineKind::Added, "two"),
+                (LineKind::Added, "three")
+            ]
+        );
+        assert_eq!(body_deltas(&model.bodies[0]), (3, 1));
     }
 
     #[test]

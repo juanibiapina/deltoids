@@ -35,11 +35,9 @@ use crate::cli::browse::mode::DrawBudget;
 use crate::cli::browse::pane;
 use crate::cli::browse::panel::{filter_flag, panel_title};
 use crate::cli::browse::text::{display_width, wrap_text};
-use crate::sidebar::{
-    FileMode, IconMode, ModeChange, RowNote, display_path, file_metadata, render_note, symlink_icon,
-};
+use crate::sidebar::{IconMode, RowNote, display_path, render_note, symlink_icon};
 
-use super::model::{Column, FileBody, Model};
+use super::model::{Column, FileBody, Model, short_commit};
 use super::overview;
 use super::pr_header;
 use super::render::{BlockKind, DiffCache};
@@ -190,35 +188,6 @@ pub(super) fn render_file_block(
     // The file's name lives on the pane's border, and on a divider row
     // when the window shows several files (see `file_divider`).
     let mut rows: Vec<DiffRow> = Vec::new();
-    // A type change renders as a content diff, but its note box stands in
-    // for the per-hunk line-number box: render the note box, then the hunk
-    // bodies without their own boxes (avoiding a second, redundant box).
-    if let Some(note) = typechange_note(file, theme) {
-        rows.push(DiffRow::plain(Line::from("")));
-        rows.extend(note.into_iter().map(DiffRow::plain));
-        match body {
-            FileBody::Diff(diff) => {
-                render.hunks(&mut rows, diff, path, false)?;
-            }
-            // A type change *into* a submodule (regular → submodule) has no
-            // textual body; render the placeholder below the note box so the
-            // pane is not empty.
-            FileBody::Submodule {
-                old_commit,
-                new_commit,
-            } => {
-                rows.push(DiffRow::plain(Line::from("")));
-                rows.push(DiffRow::plain(submodule_placeholder(
-                    old_commit.as_deref(),
-                    new_commit.as_deref(),
-                    theme,
-                )));
-            }
-            _ => {}
-        }
-        return Some(rows);
-    }
-
     match body {
         // Mirrors `render_hunk_list`: a blank separator before each hunk.
         FileBody::Diff(diff) => {
@@ -231,6 +200,19 @@ pub(super) fn render_file_block(
                     .into_iter()
                     .map(DiffRow::plain),
             );
+        }
+        // The note box stands in for the content's hunk box, so no row
+        // claims a hunk start.
+        FileBody::TypeChange { view, content } => {
+            rows.push(DiffRow::plain(Line::from("")));
+            rows.extend(
+                render_tui::render_symlink(view, symlink_icon(IconMode::from_env()), theme)
+                    .into_iter()
+                    .map(DiffRow::plain),
+            );
+            if let Some(diff) = content {
+                render.hunks(&mut rows, diff, path, false)?;
+            }
         }
         FileBody::Binary => {
             rows.push(DiffRow::plain(Line::from("")));
@@ -428,7 +410,7 @@ fn submodule_placeholder(
     new_commit: Option<&str>,
     theme: &Theme,
 ) -> Line<'static> {
-    let short = |c: &str| c.chars().take(7).collect::<String>();
+    let short = short_commit;
     let text = match (old_commit, new_commit) {
         (Some(o), Some(n)) => format!("Submodule {} \u{2192} {}", short(o), short(n)),
         (None, Some(n)) => format!("Submodule {}", short(n)),
@@ -439,40 +421,6 @@ fn submodule_placeholder(
         text,
         Style::default().fg(rgb_to_color(theme.muted)),
     ))
-}
-
-/// A breadcrumb-style box describing a type change (regular ↔ symlink ↔
-/// submodule), shown above the diff body. A type change renders as an
-/// ordinary content diff (old bytes removed, new bytes added), which alone
-/// does not convey that the file *became* a symlink (or a regular file);
-/// this box spells that out, e.g. `type change: regular file → symlink`,
-/// matching the symlink view's breadcrumb box. `None` for every
-/// non-type-change file (a plain edit, an exec-bit flip, etc.).
-fn typechange_note(file: &FileDiff, theme: &Theme) -> Option<Vec<Line<'static>>> {
-    let ModeChange::TypeChange { old, new } = file_metadata(file).mode_change? else {
-        return None;
-    };
-    let description = format!(
-        "type change: {} \u{2192} {}",
-        typechange_label(old),
-        typechange_label(new)
-    );
-    Some(render_tui::render_note_box(
-        symlink_icon(IconMode::from_env()),
-        &description,
-        theme,
-    ))
-}
-
-/// Human-readable file-kind label for the type-change note.
-fn typechange_label(mode: FileMode) -> &'static str {
-    match mode {
-        FileMode::Regular => "regular file",
-        FileMode::Executable => "executable",
-        FileMode::Symlink => "symlink",
-        FileMode::Submodule => "submodule",
-        FileMode::Other => "unknown",
-    }
 }
 
 fn label_hunks(
@@ -705,11 +653,15 @@ fn column_tabs(shown: Column, theme: &Theme) -> Vec<Span<'static>> {
 /// plus a muted "Rendering…" line. No syntect, so holding
 /// `j` across many files never blocks. Its height is fixed and known, so
 /// the assembled window has a definite length every frame.
-fn placeholder_file_block(file: &FileDiff, theme: &Theme) -> Vec<Line<'static>> {
+fn placeholder_file_block(body: &FileBody, theme: &Theme) -> Vec<Line<'static>> {
     let mut lines = vec![Line::from("")];
-    if let Some(note) = typechange_note(file, theme) {
+    if let FileBody::TypeChange { view, .. } = body {
         lines.push(Line::from(""));
-        lines.extend(note);
+        lines.extend(render_tui::render_note_box(
+            symlink_icon(IconMode::from_env()),
+            &view.description,
+            theme,
+        ));
     }
     lines.push(Line::from(Span::styled(
         "Rendering…".to_string(),
@@ -1470,7 +1422,7 @@ impl DiffPane {
             rows
         } else {
             let view = model.view(input_idx, self.column);
-            placeholder_file_block(view.file, theme)
+            placeholder_file_block(view.body, theme)
                 .into_iter()
                 .map(DiffRow::plain)
                 .collect()
@@ -2164,14 +2116,14 @@ mod tests {
 
     #[test]
     fn assemble_window_renders_typechange_note_for_type_change() {
-        // A regular file → symlink type change renders as a content diff
-        // plus a note clarifying the file became a symlink.
+        // A regular file → symlink type change shows the note and the new
+        // target, without the old file's lines.
         let mut file = file_diff("f.txt");
         file.preamble = vec!["old mode 100644".to_string(), "new mode 120000".to_string()];
         let resolved = vec![ResolvedFile {
             file,
             before: "hello\nworld\n".to_string(),
-            after: "target.txt\n".to_string(),
+            after: "target.txt".to_string(),
         }];
         let mut state = make_state(&resolved);
         let texts: Vec<String> = state
@@ -2185,13 +2137,15 @@ mod tests {
                 .any(|t| t.contains("type change: regular file \u{2192} symlink")),
             "expected the type-change note, got: {texts:#?}"
         );
-        // The content diff still renders alongside the note.
         assert!(
-            texts.iter().any(|t| t.contains("hello")),
-            "expected the removed content, got: {texts:#?}"
+            texts.iter().any(|t| t == "\u{2192} target.txt"),
+            "expected the new target, got: {texts:#?}"
         );
-        // Only the note box is drawn: no redundant per-hunk line-number
-        // box (which would add a second box-top line ending in `╮`).
+        assert!(
+            !texts.iter().any(|t| t.contains("hello")),
+            "the old file's lines must not render, got: {texts:#?}"
+        );
+        // Only the note box is drawn.
         let box_tops = texts.iter().filter(|t| t.ends_with('╮')).count();
         assert_eq!(box_tops, 1, "expected exactly one box, got: {texts:#?}");
     }
@@ -2246,10 +2200,12 @@ mod tests {
             "expected the type-change note, got: {texts:#?}"
         );
         assert!(
-            texts
-                .iter()
-                .any(|t| t.contains("Submodule") && t.contains("099e72c")),
-            "expected the submodule placeholder below the note, got: {texts:#?}"
+            texts.iter().any(|t| t == "\u{2192} 099e72c"),
+            "expected the short new commit, got: {texts:#?}"
+        );
+        assert!(
+            !texts.iter().any(|t| t.contains("Submodule")),
+            "no submodule placeholder, got: {texts:#?}"
         );
     }
 

@@ -535,10 +535,9 @@ fn neighbors(order: &[usize], position: usize, forward: bool) -> impl Iterator<I
 }
 
 fn body_lines(body: &FileBody) -> usize {
-    match body {
-        FileBody::Diff(diff) => diff.hunks().iter().map(|hunk| hunk.lines.len()).sum(),
-        _ => 0,
-    }
+    body.text_diff().map_or(0, |diff| {
+        diff.hunks().iter().map(|hunk| hunk.lines.len()).sum()
+    })
 }
 
 /// Patch hunks and resolved source strings are not render inputs. The computed

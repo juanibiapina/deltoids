@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TUI: `Tab` and `Shift+Tab` switch focus between the side panel and the main view, in `deltoids tui` and `deltoids pr`. They no longer jump between the changes and the branches, or switch the staged and unstaged diff; use `j`/`k` and `s`.
 - Use the dark diff colors of delta in dark mode.
 - Show the lines of a new file without the green added background in the pager, the TUI, and the reviewer.
+- TUI: a file type change shows the new symlink target or submodule commit under its note instead of a line diff of the old file against the link, and a symlink turned into a file shows the new file's content.
 
 ### Fixed
 

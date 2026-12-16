@@ -74,6 +74,11 @@ pub(super) fn render_block(
     match body {
         FileBody::Diff(diff) => block.diff(diff),
         FileBody::Symlink(_) => block.note("symlink"),
+        FileBody::TypeChange {
+            content: Some(content),
+            ..
+        } => block.diff(content),
+        FileBody::TypeChange { content: None, .. } => block.note("type change"),
         FileBody::Binary => block.note("binary"),
         FileBody::StatusOnly => block.note("staged and unstaged changes cancel out"),
         FileBody::Submodule { .. } => block.note("submodule"),

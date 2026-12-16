@@ -32,7 +32,7 @@ use deltoids::render_tui::{
 use deltoids::{Diff, Language, LineKind, LineMap, Symbols, Theme};
 
 use super::hover::{Hover, Spot};
-use super::model::{Column, FileBody, Model};
+use super::model::{Column, Model};
 use super::{FilesMode, Focus};
 use crate::cli::browse::comments::{CommentAnchor, LineSide};
 use crate::cli::browse::diff_scrollbar;
@@ -1095,10 +1095,8 @@ fn cursor_anchor(state: &FilesMode) -> Option<CommentAnchor> {
 /// numbered on.
 fn body(model: &Model, index: usize, column: Column) -> Option<(Arc<Diff>, LineSide)> {
     let view = model.view(index, column);
-    match view.body {
-        FileBody::Diff(diff) => Some((Arc::clone(diff), view.numbering.new)),
-        _ => None,
-    }
+    let diff = view.body.text_diff()?;
+    Some((Arc::clone(diff), view.numbering.new))
 }
 
 /// Where `anchor`'s line, as `column` shows it, is in the file on disk

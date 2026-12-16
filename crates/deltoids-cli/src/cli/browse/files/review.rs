@@ -12,7 +12,7 @@ use deltoids_jev::{
 use crate::jev;
 use crate::sidebar::{FileStatus, RowNote, display_path, file_status};
 
-use super::model::{Column, FileBody, Model};
+use super::model::{Column, Model};
 
 /// The POST that reaches Jev, with the key it sends.
 pub(super) type Sender = Arc<dyn Fn(Post<'_>) -> Result<Reply, String> + Send + Sync>;
@@ -97,9 +97,7 @@ impl Review {
             return None;
         }
         let view = model.view(file, column);
-        let FileBody::Diff(diff) = view.body else {
-            return None;
-        };
+        let diff = view.body.text_diff()?;
         let hunk = ChangedHunk::from_hunk(diff.hunks().get(hunk)?);
         let note = self.judgments.note(display_path(view.file), &hunk)?;
         Some(row_note(note))
@@ -146,9 +144,9 @@ fn change_set(model: &Model) -> Vec<ChangedFile> {
         .map(|(resolved, body)| {
             let path = display_path(&resolved.file);
             let status = change_status(file_status(&resolved.file));
-            match body {
-                FileBody::Diff(diff) => ChangedFile::from_diff(path, status, diff),
-                _ => ChangedFile {
+            match body.text_diff() {
+                Some(diff) => ChangedFile::from_diff(path, status, diff),
+                None => ChangedFile {
                     path: path.to_string(),
                     status,
                     hunks: Vec::new(),

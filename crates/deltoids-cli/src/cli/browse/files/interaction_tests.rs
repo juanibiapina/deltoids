@@ -1177,6 +1177,30 @@ fn a_visited_file_taller_than_the_screen_opens_at_its_first_hunk() {
 }
 
 #[test]
+fn a_long_symlink_turned_into_a_file_opens_with_its_note_on_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = init_repo(dir.path());
+    fs::write(dir.path().join("target.txt"), "target\n").unwrap();
+    std::os::unix::fs::symlink("target.txt", dir.path().join("f.txt")).unwrap();
+    stage_all(&repo);
+    commit_index(&repo, "initial");
+    fs::remove_file(dir.path().join("f.txt")).unwrap();
+    fs::write(dir.path().join("f.txt"), numbered(60)).unwrap();
+    let mut mode = live(dir.path());
+
+    let body = diff_body(&settle(&mut mode));
+    let row = |text: &str| body.iter().position(|row| row.contains(text));
+    let note = row("type change: symlink \u{2192} regular file");
+    let target = row("target.txt \u{2192}");
+    let content = row("line 1 ");
+    assert!(
+        note.is_some() && note < target && target < content,
+        "{}",
+        body.join("\n")
+    );
+}
+
+#[test]
 fn a_visited_file_that_fits_keeps_its_header() {
     let (dir, _repo) = txt_repo(&[10]);
     let mut mode = live(dir.path());

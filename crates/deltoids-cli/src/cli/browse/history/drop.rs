@@ -7,34 +7,24 @@
 //! [`Vcs::drop_file`], and `Esc` cancels. A failed drop keeps the popup
 //! open and shows the error until the next key.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::KeyEvent;
 use ratatui::Frame;
-use ratatui::layout::{Margin, Rect};
-use ratatui::style::Style;
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph};
+use ratatui::layout::Rect;
 
-use deltoids::render_tui::{pane_block_with_title_line, pane_border_color, rgb_to_color};
 use deltoids::{Theme, git};
 
-use super::super::comment_view::centered_columns;
-use super::super::panel::panel_title;
-use super::super::text::wrap_text;
+use super::super::confirm::{ConfirmKey, ConfirmPopup};
 use super::super::vcs::Vcs;
 
-/// The popup's keys, drawn in its bottom border.
-const KEYS: &str = "Enter drop · Esc cancel";
 const NOTE: &str = "Drops the commit and its changes. but undo brings it back.";
 const FILE_NOTE: &str = "Drops the file's changes from the commit. but undo brings them back.";
-const WIDTH: u16 = 80;
 
 pub(super) struct DropPopup {
     /// The commit selected when `d` was pressed.
     commit: git::Commit,
     /// The file to drop from the commit, or `None` for the whole commit.
     path: Option<String>,
-    /// Why the last drop failed, until the next key.
-    error: Option<String>,
+    popup: ConfirmPopup,
 }
 
 /// What a key did to the popup.
@@ -50,15 +40,21 @@ impl DropPopup {
         Self {
             commit: commit.clone(),
             path: None,
-            error: None,
+            popup: ConfirmPopup::new(format!("Drop {}", commit.short_id), "drop")
+                .intro(commit.summary.clone())
+                .note(NOTE),
         }
     }
 
     /// The popup that drops `path`'s changes from `commit`.
     pub(super) fn file(commit: &git::Commit, path: &str) -> Self {
         Self {
+            commit: commit.clone(),
             path: Some(path.to_string()),
-            ..Self::open(commit)
+            popup: ConfirmPopup::new(format!("Drop file from {}", commit.short_id), "drop")
+                .intro(path)
+                .muted(commit.summary.clone())
+                .note(FILE_NOTE),
         }
     }
 
@@ -74,63 +70,21 @@ impl DropPopup {
     }
 
     pub(super) fn handle_key(&mut self, key: KeyEvent, vcs: &Vcs) -> DropKey {
-        self.error = None;
-        match key.code {
-            KeyCode::Esc => DropKey::Close { dropped: false },
-            KeyCode::Enter => match self.run(vcs) {
+        match self.popup.handle_key(key.code) {
+            ConfirmKey::Stay => DropKey::Stay,
+            ConfirmKey::Close => DropKey::Close { dropped: false },
+            ConfirmKey::Choose(_) => match self.run(vcs) {
                 Ok(()) => DropKey::Close { dropped: true },
                 Err(err) => {
-                    self.error = Some(err);
+                    self.popup.fail(err);
                     DropKey::Stay
                 }
             },
-            _ => DropKey::Stay,
         }
     }
 
-    /// Draw the popup centered over `area`, as tall as its wrapped rows.
+    /// Draw the popup centered over `area`.
     pub(super) fn draw(&self, frame: &mut Frame<'_>, area: Rect, theme: &Theme) {
-        let width = usize::from(WIDTH.min(area.width).saturating_sub(4));
-        let muted = Style::default().fg(rgb_to_color(theme.muted));
-        let error = Style::default().fg(rgb_to_color(theme.status_deleted));
-        let wrapped = |text: &str, style: Style| {
-            wrap_text(text, width)
-                .into_iter()
-                .map(move |row| Line::from(Span::styled(row, style)))
-        };
-        let (title, body, note) = match &self.path {
-            Some(path) => (
-                format!("Drop file from {}", self.commit.short_id),
-                wrapped(path, Style::default())
-                    .chain(wrapped(&self.commit.summary, muted))
-                    .collect(),
-                FILE_NOTE,
-            ),
-            None => (
-                format!("Drop {}", self.commit.short_id),
-                wrapped(&self.commit.summary, Style::default()).collect(),
-                NOTE,
-            ),
-        };
-        let mut lines: Vec<Line<'static>> = body;
-        lines.push(Line::default());
-        lines.extend(wrapped(note, muted));
-        if let Some(err) = &self.error {
-            lines.push(Line::default());
-            lines.extend(wrapped(err, error));
-        }
-        let rows = u16::try_from(lines.len()).unwrap_or(u16::MAX);
-        let height = rows.saturating_add(2);
-        let popup = centered_columns(area, WIDTH, height);
-        let title = panel_title(&title);
-        let footer = Line::from(Span::styled(format!(" {KEYS} "), muted));
-        let block = pane_block_with_title_line(title, pane_border_color(true, theme), Some(footer));
-        let inner = block.inner(popup).inner(Margin {
-            vertical: 0,
-            horizontal: 1,
-        });
-        frame.render_widget(Clear, popup);
-        frame.render_widget(block, popup);
-        frame.render_widget(Paragraph::new(lines), inner);
+        self.popup.draw(frame, area, theme);
     }
 }

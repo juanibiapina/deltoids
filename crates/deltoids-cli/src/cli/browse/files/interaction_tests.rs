@@ -251,6 +251,51 @@ fn unstaged_d_requires_confirmation_and_selects_the_next_surviving_file() {
 }
 
 #[test]
+fn a_check_that_answers_after_the_menu_reopened_leaves_it_unavailable() {
+    let (dir, _) = fixture(&["a.txt"]);
+    fs::write(dir.path().join("a.txt"), "edited\n").unwrap();
+    let mut mode = live(dir.path());
+    Mode::handle_key(&mut mode, KeyCode::Char('d'), 20);
+    Mode::handle_key(&mut mode, KeyCode::Esc, 20);
+    Mode::handle_key(&mut mode, KeyCode::Char('d'), 20);
+    finish(&mut mode);
+
+    let mut terminal = Terminal::new(TestBackend::new(110, 25)).unwrap();
+    terminal
+        .draw(|frame| {
+            mode.draw(
+                frame,
+                Rect::new(0, 0, 30, 25),
+                Rect::new(30, 0, 80, 25),
+                &theme(),
+                DrawBudget::Full,
+            )
+        })
+        .unwrap();
+    let text: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(text.contains("A Git action is already running"));
+
+    for _ in 0..5 {
+        Mode::handle_key(&mut mode, KeyCode::Char('k'), 20);
+    }
+    for _ in 0..5 {
+        Mode::handle_key(&mut mode, KeyCode::Enter, 20);
+        Mode::handle_key(&mut mode, KeyCode::Char('j'), 20);
+    }
+    assert!(mode.action_job.is_none());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("a.txt")).unwrap(),
+        "edited\n"
+    );
+}
+
+#[test]
 fn staged_d_opens_a_cancellable_menu_and_enter_discards_the_last_file() {
     let (dir, repo) = fixture(&["a.txt"]);
     fs::write(dir.path().join("a.txt"), "staged\n").unwrap();

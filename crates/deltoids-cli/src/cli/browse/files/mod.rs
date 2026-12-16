@@ -51,6 +51,7 @@ use crate::sidebar::{Root, Sidebar, display_path};
 
 use super::comment_view::render_comment_editor;
 use super::comments::{CommentAnchor, CommentStore, reanchor, review_text};
+use super::confirm::{ConfirmKey, ConfirmPopup};
 use super::diff_cursor::Opens;
 use super::double_click::DoubleClick;
 use super::mode::{AppCommand, BackgroundWork, CommandTarget, DrawBudget, Mode, Viewport};
@@ -137,8 +138,8 @@ enum Shown {
 enum InputState {
     Normal,
     Discarding {
-        menu: action_menu::DiscardMenu,
-        selected: usize,
+        popup: ConfirmPopup,
+        step: action_menu::DiscardStep,
     },
     /// The comment editor is open on `anchor`, holding the text so far
     /// plus the line it annotates. The snapshot is taken when the editor
@@ -364,8 +365,8 @@ impl FilesMode {
             let label = format!("{}:{}", anchor.path, anchor.line);
             render_comment_editor(frame, right, &label, buffer, theme);
         }
-        if let InputState::Discarding { menu, selected } = &self.input {
-            action_menu::draw(frame, menu, *selected, theme);
+        if let InputState::Discarding { popup, .. } = &self.input {
+            popup.draw(frame, right, theme);
         }
     }
 
@@ -1110,15 +1111,15 @@ fn start_action(state: &mut FilesMode, stage: bool) {
     let placeholders = Vcs::discard_placeholders(state.vcs.as_ref());
     if !stage {
         state.input = InputState::Discarding {
-            selected: placeholders.len(),
-            menu: action_menu::DiscardMenu::Checking(placeholders.clone()),
+            popup: action_menu::checking(&placeholders),
+            step: action_menu::DiscardStep::Checking,
         };
     }
     let unavailable = |state: &mut FilesMode, reason: &str| {
         if !stage {
             state.input = InputState::Discarding {
-                selected: placeholders.len(),
-                menu: action_menu::DiscardMenu::Unavailable(placeholders.clone(), reason.into()),
+                popup: action_menu::unavailable(&placeholders, reason),
+                step: action_menu::DiscardStep::Unavailable,
             };
         }
     };
@@ -1196,16 +1197,12 @@ fn collect_action(state: &mut FilesMode) -> bool {
     match result {
         Ok(ActionOutcome::Choose(pending)) => {
             if let InputState::Discarding {
-                menu: menu @ action_menu::DiscardMenu::Checking(_),
-                selected,
+                popup,
+                step: step @ action_menu::DiscardStep::Checking,
             } = &mut state.input
             {
-                let choices = pending.choices();
-                *selected = choices
-                    .iter()
-                    .position(|choice| choice.available)
-                    .unwrap_or(choices.len());
-                *menu = action_menu::DiscardMenu::Ready(pending);
+                *popup = action_menu::ready(&pending);
+                *step = action_menu::DiscardStep::Ready(pending);
             }
         }
         Ok(ActionOutcome::Applied(message)) => {
@@ -1213,13 +1210,14 @@ fn collect_action(state: &mut FilesMode) -> bool {
             state.refresh_requested = true;
         }
         Err(message) => {
-            if let InputState::Discarding { menu, .. } = &mut state.input
-                && let action_menu::DiscardMenu::Checking(placeholders) = menu
+            if let InputState::Discarding {
+                popup,
+                step: step @ action_menu::DiscardStep::Checking,
+            } = &mut state.input
             {
-                *menu = action_menu::DiscardMenu::Unavailable(
-                    std::mem::take(placeholders),
-                    message.clone(),
-                );
+                let placeholders = Vcs::discard_placeholders(state.vcs.as_ref());
+                *popup = action_menu::unavailable(&placeholders, &message);
+                *step = action_menu::DiscardStep::Unavailable;
             }
             state.status = Some(format!("Git action failed: {message}"));
             state.refresh_requested = true;
@@ -1229,37 +1227,29 @@ fn collect_action(state: &mut FilesMode) -> bool {
 }
 
 fn handle_discard_key(state: &mut FilesMode, key: KeyCode) -> AppCommand {
-    let InputState::Discarding { menu, selected } = &mut state.input else {
+    let InputState::Discarding { popup, .. } = &mut state.input else {
         return AppCommand::Continue;
     };
-    let cancel = menu.choices().len();
-    match key {
-        KeyCode::Char('j') | KeyCode::Down => *selected = (*selected + 1).min(cancel),
-        KeyCode::Char('k') | KeyCode::Up => *selected = selected.saturating_sub(1),
-        KeyCode::Esc => state.input = InputState::Normal,
-        KeyCode::Enter => {
-            let choice = menu.choices().get(*selected);
-            if choice.is_some_and(|choice| !choice.available) {
-                return AppCommand::Continue;
-            }
-            let kind = choice.map(|choice| choice.kind);
-            let writer = state.vcs.as_ref().and_then(Vcs::writer);
-            if let InputState::Discarding {
-                menu: action_menu::DiscardMenu::Ready(pending),
-                ..
-            } = std::mem::replace(&mut state.input, InputState::Normal)
-                && let Some(kind) = kind
-                && let Some(writer) = writer
-            {
-                state.status = Some("Discarding changes…".into());
-                spawn_action(state, move || {
-                    writer
-                        .complete_discard(pending, kind)
-                        .map(ActionOutcome::Applied)
-                });
-            }
-        }
-        _ => {}
+    let index = match popup.handle_key(key) {
+        ConfirmKey::Stay => return AppCommand::Continue,
+        ConfirmKey::Close => None,
+        ConfirmKey::Choose(index) => Some(index),
+    };
+    let writer = state.vcs.as_ref().and_then(Vcs::writer);
+    if let InputState::Discarding {
+        step: action_menu::DiscardStep::Ready(pending),
+        ..
+    } = std::mem::replace(&mut state.input, InputState::Normal)
+        && let Some(kind) =
+            index.and_then(|index| pending.choices().get(index).map(|choice| choice.kind))
+        && let Some(writer) = writer
+    {
+        state.status = Some("Discarding changes…".into());
+        spawn_action(state, move || {
+            writer
+                .complete_discard(pending, kind)
+                .map(ActionOutcome::Applied)
+        });
     }
     AppCommand::Continue
 }

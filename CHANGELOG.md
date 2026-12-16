@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- TUI: the discard menu opens over the diff panel and shows its keys in its bottom border, like the drop popup.
+
 ## [0.22.0] - 2026-12-16
 
 ### Added

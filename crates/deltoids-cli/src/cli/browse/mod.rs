@@ -58,6 +58,7 @@ mod color_scheme;
 mod command;
 mod comment_view;
 mod comments;
+mod confirm;
 mod diff_cursor;
 mod diff_scrollbar;
 mod double_click;

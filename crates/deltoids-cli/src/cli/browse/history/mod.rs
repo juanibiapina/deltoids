@@ -171,7 +171,7 @@ pub(super) struct History {
 /// A popup over the main view.
 enum Popup {
     Reword(Box<RewordPopup>),
-    Drop(DropPopup),
+    Drop(Box<DropPopup>),
 }
 
 impl History {
@@ -568,7 +568,7 @@ impl History {
     fn open_drop(&mut self) {
         self.popup = self
             .droppable_commit()
-            .map(|commit| Popup::Drop(DropPopup::open(commit)));
+            .map(|commit| Popup::Drop(Box::new(DropPopup::open(commit))));
     }
 
     /// Whether `d` can drop a file from `commit`: it is the droppable
@@ -583,7 +583,7 @@ impl History {
         if !self.can_drop_from(commit) {
             return false;
         }
-        self.popup = Some(Popup::Drop(DropPopup::file(commit, path)));
+        self.popup = Some(Popup::Drop(Box::new(DropPopup::file(commit, path))));
         true
     }
 

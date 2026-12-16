@@ -1130,8 +1130,6 @@ impl DiffPane {
         if self.window_key.as_ref() == Some(&key) {
             return;
         }
-        let complete =
-            !summary && matches!(selection.files, [file] if cache.complete(epoch, *file));
         let blocks: Vec<Option<&[DiffRow]>> = selection
             .files
             .iter()
@@ -1150,7 +1148,8 @@ impl DiffPane {
                 None => vec![overview::placeholder(theme)],
             }
         };
-        self.window_complete = complete;
+        self.window_complete =
+            !summary && matches!(selection.files, [file] if cache.complete(epoch, *file));
         self.file_starts.clear();
         self.set_window(rows, true);
         self.window_key = Some(key);
@@ -1714,13 +1713,10 @@ fn land(rows: &[DiffRow], viewport: usize) -> Option<(usize, usize)> {
         .iter()
         .position(|row| matches!(row.kind, Some(LineKind::Added | LineKind::Removed)))?;
     let cursor = rows[..=change].iter().rposition(DiffRow::is_selectable)?;
-    let boxed = rows.iter().any(|row| row.hunk_start);
-    let unit = |row: &DiffRow| {
-        if boxed {
-            row.hunk_start
-        } else {
-            row.is_selectable()
-        }
+    let unit: fn(&DiffRow) -> bool = if rows.iter().any(|row| row.hunk_start) {
+        |row| row.hunk_start
+    } else {
+        DiffRow::is_selectable
     };
     let top = rows[..=change].iter().rposition(unit)?;
     let end = rows[top + 1..]

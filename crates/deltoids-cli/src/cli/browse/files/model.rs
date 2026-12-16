@@ -642,11 +642,10 @@ fn resolve_bodies(
 /// be resolved. When both sides are missing, the before side's hash is
 /// named.
 fn contents(file: &mut FileDiff, repo: Option<&git::Repo>) -> Result<(String, String), String> {
+    let meta = crate::sidebar::file_metadata(file);
     // A type change shows only a symlink side's target and a new file
     // side's content, so the other sides are never read.
-    if let Some(ModeChange::TypeChange { old, new }) =
-        crate::sidebar::file_metadata(file).mode_change
-    {
+    if let Some(ModeChange::TypeChange { old, new }) = meta.mode_change {
         let shown = without_sides(file, old != FileMode::Symlink, new == FileMode::Submodule);
         let resolved = content::retrieve(&shown, repo);
         return Ok((
@@ -667,7 +666,7 @@ fn contents(file: &mut FileDiff, repo: Option<&git::Repo>) -> Result<(String, St
     // they have no text diff to show. Skip content resolution entirely,
     // unless a content filter (git-crypt) hides text behind the
     // binary-looking stored blob.
-    if crate::sidebar::file_metadata(file).binary {
+    if meta.binary {
         let Some(text) = repo.and_then(|repo| filtered_text(file, repo)) else {
             return Ok(Default::default());
         };
@@ -680,7 +679,7 @@ fn contents(file: &mut FileDiff, repo: Option<&git::Repo>) -> Result<(String, St
     // content resolution would fail (not a blob, and the path is a
     // directory in the working tree) and blank the whole panel. Decide
     // straight from the parsed diff, exactly like symlinks/binaries.
-    if crate::sidebar::file_metadata(file).is_submodule {
+    if meta.is_submodule {
         return Ok(Default::default());
     }
 

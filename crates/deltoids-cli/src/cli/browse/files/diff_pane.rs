@@ -410,11 +410,10 @@ fn submodule_placeholder(
     new_commit: Option<&str>,
     theme: &Theme,
 ) -> Line<'static> {
-    let short = short_commit;
     let text = match (old_commit, new_commit) {
-        (Some(o), Some(n)) => format!("Submodule {} \u{2192} {}", short(o), short(n)),
-        (None, Some(n)) => format!("Submodule {}", short(n)),
-        (Some(o), None) => format!("Submodule {}", short(o)),
+        (Some(o), Some(n)) => format!("Submodule {} \u{2192} {}", short_commit(o), short_commit(n)),
+        (None, Some(n)) => format!("Submodule {}", short_commit(n)),
+        (Some(o), None) => format!("Submodule {}", short_commit(o)),
         (None, None) => "Submodule (no textual diff)".to_string(),
     };
     Line::from(Span::styled(

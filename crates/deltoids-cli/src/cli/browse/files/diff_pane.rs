@@ -1703,22 +1703,27 @@ impl DiffPane {
 /// viewport when it fits, or when the change shows in the top two thirds
 /// that way. Otherwise the change sits a third of the way down, so a
 /// hunk expanded to a long scope or a tall rendered block still opens on
-/// its change. The cursor goes on the last cursor stop at or before the
-/// change. `None` when the window has no changed row (binary, symlink,
-/// submodule, a new file in the rendered view, the outline view), which
-/// keeps the view at the top. The caller clamps the scroll, so a file
+/// its change. Rows above the first unit, such as a note box, form a unit
+/// that starts at the top of the window. The cursor goes on the last
+/// cursor stop at or before the change, or the first one after it when
+/// there is none. `None` when the window has no changed row or no cursor
+/// stop (binary, symlink, submodule, a new file in the rendered view, the
+/// outline view), which keeps the view at the top. The caller clamps the scroll, so a file
 /// that fits on screen keeps its header in view.
 fn land(rows: &[DiffRow], viewport: usize) -> Option<(usize, usize)> {
     let change = rows
         .iter()
         .position(|row| matches!(row.kind, Some(LineKind::Added | LineKind::Removed)))?;
-    let cursor = rows[..=change].iter().rposition(DiffRow::is_selectable)?;
+    let cursor = rows[..=change]
+        .iter()
+        .rposition(DiffRow::is_selectable)
+        .or_else(|| Some(change + rows[change..].iter().position(DiffRow::is_selectable)?))?;
     let unit: fn(&DiffRow) -> bool = if rows.iter().any(|row| row.hunk_start) {
         |row| row.hunk_start
     } else {
         DiffRow::is_selectable
     };
-    let top = rows[..=change].iter().rposition(unit)?;
+    let top = rows[..=change].iter().rposition(unit).unwrap_or(0);
     let end = rows[top + 1..]
         .iter()
         .position(unit)
@@ -2527,5 +2532,22 @@ mod tests {
             state.unstaged.cursor.scroll, diff_before,
             "ctrl+scroll should not scroll the diff"
         );
+    }
+
+    #[test]
+    fn a_change_above_every_cursor_stop_lands_on_the_top_unit() {
+        let row = |kind: Option<LineKind>, stop: Option<usize>| DiffRow {
+            kind,
+            place: stop.map(|index| LinePlace::summary("f", index)),
+            ..DiffRow::plain(Line::from(""))
+        };
+        let rows = [
+            row(None, None),
+            row(None, None),
+            row(Some(LineKind::Removed), None),
+            row(Some(LineKind::Added), Some(0)),
+            row(Some(LineKind::Added), Some(1)),
+        ];
+        assert_eq!(land(&rows, 20), Some((0, 3)));
     }
 }

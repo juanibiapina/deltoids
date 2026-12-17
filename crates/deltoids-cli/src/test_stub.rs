@@ -12,7 +12,6 @@ const LAUNCHER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/test_stub.sh");
 /// The executable is a symlink to the checked-in launcher, so no test
 /// executes a file it wrote (writing then executing races with forked
 /// children on Linux: rust-lang/rust#114554).
-#[cfg(unix)]
 pub(crate) fn stub_program(path: &Path, body: &str) -> PathBuf {
     let mut body_path = OsString::from(path.as_os_str());
     body_path.push(".sh");

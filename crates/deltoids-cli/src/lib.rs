@@ -7,5 +7,5 @@ mod pull_request;
 mod sidebar;
 #[cfg(test)]
 mod test_git;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod test_stub;

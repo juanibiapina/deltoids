@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Opener, PrRef};
 use crate::test_git::TestRepo;
+use crate::test_stub::stub_program;
 
 /// An upstream repository standing in for GitHub, with pull request 7:
 /// two commits on top of `main`'s first commit, while `main` moved on.
@@ -117,7 +118,7 @@ impl Upstream {
         } else {
             "echo 'HTTP 502' >&2; exit 1".to_string()
         };
-        write_script(
+        stub_program(
             &self.root.join(if compare.starts_with("cat") {
                 "gh"
             } else {
@@ -133,6 +134,7 @@ impl Upstream {
                 head = self.head,
             ),
         )
+        .into()
     }
 
     /// Merge the pull request into `main` with a merge commit, and
@@ -168,10 +170,6 @@ enum State {
     Open,
     /// Merged as this commit.
     Merged(String),
-}
-
-fn write_script(path: &Path, body: &str) -> OsString {
-    crate::test_stub::stub_program(path, body).into_os_string()
 }
 
 fn widgets() -> PrRef {
@@ -336,11 +334,11 @@ fn a_clone_of_another_repository_is_not_used() {
 #[test]
 fn reports_what_gh_says_when_it_fails() {
     let upstream = Upstream::new();
-    let gh = write_script(
+    let gh = stub_program(
         &upstream.root.join("failing-gh"),
         "echo 'HTTP 404: Not Found' >&2; exit 1\n",
     );
-    let opener = Opener::new(gh, upstream.root.join("cache"));
+    let opener = Opener::new(gh.into(), upstream.root.join("cache"));
 
     let err = opener
         .open(&widgets(), &upstream.root, &|_| {})

@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::Branch;
+#[cfg(unix)]
+use crate::test_stub::stub_program;
 
 pub(in crate::cli::browse) const FIXTURES: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/src/cli/browse/vcs/fixtures");
@@ -51,24 +53,21 @@ pub(in crate::cli::browse) fn fixture(name: &str) -> PathBuf {
 /// discard changes what `but status` shows.
 #[cfg(unix)]
 pub(in crate::cli::browse) fn stub_but(dir: &Path, status: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let script = dir.join("but");
-    let log = dir.join("but.log");
-    fs::write(
-        &script,
-        format!(
-            "#!/bin/sh\nworkdir=\"$2\"\nshift 3\necho \"$*\" >> '{log}'\ncase \"$1\" in\n  status) cat '{status}' ;;\n  branch)\n    if [ \"$2\" = delete ]; then git -C \"$workdir\" update-ref -d \"refs/heads/$3\" 2>/dev/null; exit 0; fi\n    cat '{branches}' ;;\n  reword)\n    cat > '{message}'\n    case \"$(cat '{message}')\" in\n      fail*) echo '{{\"message\":\"cannot reword this commit\"}}'; exit 1 ;;\n    esac ;;\n  discard)\n    if [ -f '{discard_error}' ]; then cat '{discard_error}' >&2; exit 1; fi\n    if [ -f '{after}' ]; then cp '{after}' '{status}'; fi ;;\nesac\n",
-            log = log.display(),
-            message = dir.join("reword-message").display(),
-            discard_error = dir.join("discard-error").display(),
-            after = dir.join("status-after-discard").display(),
-            status = status.display(),
-            branches = fixture("but-branch-list.json").display(),
-        ),
+    stub_program(&dir.join("but"), &but_body(dir, status))
+}
+
+/// The shell body of [`stub_but`]'s stand-in.
+#[cfg(unix)]
+fn but_body(dir: &Path, status: &Path) -> String {
+    format!(
+        "workdir=\"$2\"\nshift 3\necho \"$*\" >> '{log}'\ncase \"$1\" in\n  status) cat '{status}' ;;\n  branch)\n    if [ \"$2\" = delete ]; then git -C \"$workdir\" update-ref -d \"refs/heads/$3\" 2>/dev/null; exit 0; fi\n    cat '{branches}' ;;\n  reword)\n    cat > '{message}'\n    case \"$(cat '{message}')\" in\n      fail*) echo '{{\"message\":\"cannot reword this commit\"}}'; exit 1 ;;\n    esac ;;\n  discard)\n    if [ -f '{discard_error}' ]; then cat '{discard_error}' >&2; exit 1; fi\n    if [ -f '{after}' ]; then cp '{after}' '{status}'; fi ;;\nesac\n",
+        log = dir.join("but.log").display(),
+        message = dir.join("reword-message").display(),
+        discard_error = dir.join("discard-error").display(),
+        after = dir.join("status-after-discard").display(),
+        status = status.display(),
+        branches = fixture("but-branch-list.json").display(),
     )
-    .unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-    script
 }
 
 /// [`stub_but`], with `branch show <lane> --review` answered from the
@@ -80,24 +79,18 @@ pub(in crate::cli::browse) fn stub_but_reviewing(
     status: &Path,
     reviews: &[(&str, &Path)],
 ) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let script = stub_but(dir, status);
-    let inner = dir.join("but-inner");
-    fs::rename(&script, &inner).unwrap();
+    let inner = stub_program(&dir.join("but-inner"), &but_body(dir, status));
     let lanes: String = reviews
         .iter()
         .map(|(lane, json)| format!("    {lane}) cat '{}' ;;\n", json.display()))
         .collect();
-    fs::write(
-        &script,
-        format!(
-            "#!/bin/sh\nif [ \"$4 $5\" = 'branch show' ]; then\n  '{inner}' \"$@\" > /dev/null\n  case \"$6\" in\n{lanes}    *) echo '{{\"message\":\"no review\"}}'; exit 1 ;;\n  esac\n  exit\nfi\nexec '{inner}' \"$@\"\n",
+    stub_program(
+        &dir.join("but"),
+        &format!(
+            "if [ \"$4 $5\" = 'branch show' ]; then\n  '{inner}' \"$@\" > /dev/null\n  case \"$6\" in\n{lanes}    *) echo '{{\"message\":\"no review\"}}'; exit 1 ;;\n  esac\n  exit\nfi\nexec '{inner}' \"$@\"\n",
             inner = inner.display(),
         ),
     )
-    .unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-    script
 }
 
 /// The command lines the stand-in in `dir` ran, in order.

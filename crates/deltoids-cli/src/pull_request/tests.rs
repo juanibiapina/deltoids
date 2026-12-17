@@ -1,5 +1,4 @@
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use super::{Opener, PrRef};
@@ -172,9 +171,7 @@ enum State {
 }
 
 fn write_script(path: &Path, body: &str) -> OsString {
-    std::fs::write(path, format!("#!/bin/sh\n{body}")).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path.as_os_str().to_owned()
+    crate::test_stub::stub_program(path, body).into_os_string()
 }
 
 fn widgets() -> PrRef {

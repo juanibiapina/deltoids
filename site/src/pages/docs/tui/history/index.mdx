@@ -95,6 +95,13 @@ page). In a repository that GitButler does not know yet, deltoids runs
 - In a commit's review, press `d` on a file to drop that file's changes
   from the commit with `but discard`. The review then shows the rewritten
   commit. `but undo` brings the changes back.
+- Press `o` on a lane whose pull request has a URL to open it in the
+  browser, with `open` on macOS and `xdg-open` on other systems. The
+  TUI does not stop while the opener runs. If the opener cannot start
+  or fails, a popup shows the URL and the error lines, or the exit
+  status when it printed nothing. Press any key to close it. On a
+  commit, on the common base, on a lane with no PR, or while the URL is
+  not loaded, `o` does nothing.
 - A lane with a pull request ends with its number and a CI mark, for
   example `[fix-tui-terminal-query] #31 ✓`. The digits of the number
   are bold. A lane with no PR shows no number or mark.

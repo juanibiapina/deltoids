@@ -86,12 +86,28 @@ page). In a repository that GitButler does not know yet, deltoids runs
   goes through `but`, so `but undo` brings the changes back.
 - Press `r` on a commit to reword it with `but reword`. `but undo`
   brings the old message back.
-- Press `d` on a commit to drop it and its changes with `but discard`.
-  Press `Enter` to confirm or `Esc` to cancel. `but undo` brings the
-  commit back.
-- Press `d` on a branch, applied or unapplied, to delete it and its
-  commits with `but branch delete`. Press `Enter` to confirm or `Esc`
-  to cancel. `but undo` brings the branch back.
+- Press `d` on a commit to open a popup with the rows `Drop`,
+  `Uncommit`, and `Cancel`. Press `j` or `k` to move, `Enter` to run the
+  selected row, and `Esc` to cancel. `Drop` starts selected. It drops
+  the commit and its changes with `but discard`. `Uncommit` runs
+  `but uncommit` and moves the changes of the commit to the uncommitted
+  changes.
+- Press `d` on an applied branch to open a popup with the rows
+  `Delete`, `Uncommit`, `Unapply`, and `Cancel`. The keys are the same
+  as for a commit, and `Delete` starts selected. `Delete` runs
+  `but branch delete` and deletes the branch and its commits.
+  `Uncommit` runs `but uncommit`, deletes the branch, and keeps its
+  changes as uncommitted changes. `Unapply` runs `but unapply` and takes
+  the branch and its stack out of the workspace, and `but apply` brings
+  them back. On an unapplied branch, press `Enter` to delete it with
+  `but branch delete`, or `Esc` to cancel.
+- Before it runs a row on a commit or an applied branch, deltoids reads
+  `but status` again. Nothing runs if it no longer lists the commit or
+  the branch. Nothing runs if an applied branch has a new newest commit.
+  The popup says so. If `but` succeeds with `warning:` lines, such as
+  a conflict, the popup shows them until you press `Enter` or `Esc`.
+  Run `but undo` before you edit files, because it restores the whole
+  snapshot and brings back what a run changed.
 - In a commit's review, press `d` on a file to drop that file's changes
   from the commit with `but discard`. The review then shows the rewritten
   commit. `but undo` brings the changes back.

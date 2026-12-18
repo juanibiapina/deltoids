@@ -473,6 +473,141 @@ pub(super) fn reword(
     .map(drop)
 }
 
+/// The arguments of the `but merge` that lands `branch` on the target,
+/// with the lanes under it when `whole_stack`. `--yes` because the user
+/// confirmed it: without a terminal, `but` refuses a land that pushes.
+pub(super) fn merge_args(branch: &str, whole_stack: bool) -> Vec<&str> {
+    let mut args = vec!["merge", branch, "--yes"];
+    if whole_stack {
+        args.push("--whole-stack");
+    }
+    args
+}
+
+/// The arguments of the `but move` that puts `commit` on top of `lane`.
+pub(super) fn move_args<'a>(commit: &'a str, lane: &'a str) -> Vec<&'a str> {
+    vec!["move", commit, "-b", lane]
+}
+
+/// The arguments of the `but move` that stacks the lane `branch` above
+/// the lane `base`, or with no `base` takes it out of its stack.
+pub(super) fn move_lane_args<'a>(branch: &'a str, base: Option<&'a str>) -> Vec<&'a str> {
+    match base {
+        Some(base) => vec!["move", branch, "--above", base],
+        None => vec!["move", branch, "--unstack"],
+    }
+}
+
+/// Move `commit` (a full commit id) to the top of `lane` with
+/// [`move_args`], once `but status` lists both. Else it runs nothing,
+/// because `but` would make a new lane for a `lane` that is gone.
+pub(super) fn move_commit(
+    program: &OsStr,
+    workdir: &Path,
+    commit: &str,
+    lane: &str,
+) -> Result<(), String> {
+    let status: Status = parse(&run(program, workdir, &["status"])?)?;
+    listed_commit(&status, commit)?;
+    listed_lane(&status, lane)?;
+    run(program, workdir, &move_args(commit, lane)).map(drop)
+}
+
+/// Move the lane `branch` with [`move_lane_args`], once `but status`
+/// shows that its newest commit is still `tip`, or that it still has no
+/// commit. Else it runs nothing. A move that leaves a conflict still
+/// succeeds, and gives the `warning:` lines of `but`.
+pub(super) fn move_lane(
+    program: &OsStr,
+    workdir: &Path,
+    branch: &str,
+    tip: Option<&str>,
+    base: Option<&str>,
+) -> Result<Option<String>, String> {
+    let status: Status = parse(&run(program, workdir, &["status"])?)?;
+    unchanged_lane(&status, branch, tip, 'm')?;
+    run_with_warnings(program, workdir, &move_lane_args(branch, base))
+}
+
+/// Land `branch` on the target with [`merge_args`], once `but status`
+/// shows that its newest commit is still `tip`, or that it still has no
+/// commit. Else it runs nothing. `but` refuses what cannot land, and its
+/// whole message is the error.
+pub(super) fn land(
+    program: &OsStr,
+    workdir: &Path,
+    branch: &str,
+    tip: Option<&str>,
+    whole_stack: bool,
+) -> Result<(), String> {
+    let status: Status = parse(&run(program, workdir, &["status"])?)?;
+    unchanged_lane(&status, branch, tip, 'm')?;
+    run_telling_all(program, workdir, &merge_args(branch, whole_stack), None).map(drop)
+}
+
+/// Check that `status` lists the lane `branch` with `tip` as its newest
+/// commit, or with no commit when `tip` is `None`. Else the error says
+/// that nothing ran, and to press `key` again for a lane that changed.
+fn unchanged_lane(
+    status: &Status,
+    branch: &str,
+    tip: Option<&str>,
+    key: char,
+) -> Result<(), String> {
+    let lane = listed_lane(status, branch)?;
+    if lane.commits.first().map(|commit| commit.commit_id.as_str()) != tip {
+        return Err(format!(
+            "The lane {branch} changed since the popup opened. Nothing ran. Press {key} again."
+        ));
+    }
+    Ok(())
+}
+
+/// The lane `branch` as `status` lists it. Else the error says that
+/// nothing ran.
+fn listed_lane<'a>(status: &'a Status, branch: &str) -> Result<&'a StatusBranch, String> {
+    status
+        .stacks
+        .iter()
+        .flat_map(|stack| &stack.branches)
+        .find(|lane| lane.name == branch)
+        .ok_or_else(|| format!("but status no longer lists the lane {branch}. Nothing ran."))
+}
+
+/// Check that `status` lists `commit`, a full commit id, in a lane.
+/// Else the error says that nothing ran.
+fn listed_commit(status: &Status, commit: &str) -> Result<(), String> {
+    let listed = status
+        .stacks
+        .iter()
+        .flat_map(|stack| &stack.branches)
+        .flat_map(|lane| &lane.commits)
+        .any(|listed| listed.commit_id == commit);
+    if !listed {
+        let short = short_id(commit);
+        return Err(format!(
+            "but status no longer lists the commit {short}. Nothing ran."
+        ));
+    }
+    Ok(())
+}
+
+/// The target branch from `but config target`, and the URL of its
+/// remote. A target with no remote lands locally.
+pub(super) fn target(program: &OsStr, workdir: &Path) -> Result<super::LandTarget, String> {
+    #[derive(Deserialize)]
+    struct Target {
+        branch: String,
+        #[serde(default)]
+        remote_url: Option<String>,
+    }
+    let target: Target = parse(&run(program, workdir, &["config", "target"])?)?;
+    Ok(super::LandTarget {
+        branch: target.branch,
+        remote: target.remote_url,
+    })
+}
+
 /// Run `but -C <workdir> --json <args>` and return its stdout.
 fn run(program: &OsStr, workdir: &Path, args: &[&str]) -> Result<String, String> {
     run_with_input(program, workdir, args, None)
@@ -485,17 +620,90 @@ fn run_with_input(
     args: &[&str],
     input: Option<&str>,
 ) -> Result<String, String> {
-    let mut command = Command::new(program);
-    command.arg("-C").arg(workdir).arg("--json").args(args);
-    let output = super::output_with_input(&mut command, input).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => "GitButler CLI (but) not found".to_string(),
-        _ => format!("Could not run but: {e}"),
-    })?;
+    let output = run_to_end(program, workdir, args, input)?;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     if output.status.success() {
         return Ok(stdout);
     }
     Err(failure(&stdout, &String::from_utf8_lossy(&output.stderr)))
+}
+
+/// [`run`], but a success gives the `warning:` lines of stderr, as
+/// [`warnings`] reads them. `but` can exit 0 and warn, for example of a
+/// conflict that it left.
+fn run_with_warnings(
+    program: &OsStr,
+    workdir: &Path,
+    args: &[&str],
+) -> Result<Option<String>, String> {
+    let output = run_to_end(program, workdir, args, None)?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        return Err(failure(&String::from_utf8_lossy(&output.stdout), &stderr));
+    }
+    Ok(warnings(&stderr))
+}
+
+/// The `warning:` lines of `stderr`, one line each, or `None` when it
+/// has none.
+fn warnings(stderr: &str) -> Option<String> {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("warning:"))
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// [`run_with_input`], with every line of `but`'s error on a failure.
+fn run_telling_all(
+    program: &OsStr,
+    workdir: &Path,
+    args: &[&str],
+    input: Option<&str>,
+) -> Result<String, String> {
+    let output = run_to_end(program, workdir, args, input)?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    if output.status.success() {
+        return Ok(stdout);
+    }
+    Err(whole_failure(
+        &stdout,
+        &String::from_utf8_lossy(&output.stderr),
+    ))
+}
+
+/// The whole message of a failed `but` run: each non-empty line of
+/// stderr, one line each. `but` writes the error, a hint and details on
+/// lines of their own. With nothing on stderr, [`failure`] gives it.
+fn whole_failure(stdout: &str, stderr: &str) -> String {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return failure(stdout, stderr);
+    }
+    lines.join("\n")
+}
+
+/// Run `but -C <workdir> --json <args>` to its end, with `input` on
+/// stdin when given. It fails when `but` cannot start, or when
+/// [`super::output_with_input`] fails to feed it or read it. A failed
+/// exit status is not an error here.
+fn run_to_end(
+    program: &OsStr,
+    workdir: &Path,
+    args: &[&str],
+    input: Option<&str>,
+) -> Result<std::process::Output, String> {
+    let mut command = Command::new(program);
+    command.arg("-C").arg(workdir).arg("--json").args(args);
+    super::output_with_input(&mut command, input).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "GitButler CLI (but) not found".to_string(),
+        _ => format!("Could not run but: {e}"),
+    })
 }
 
 /// The message of a failed `but` run: its JSON error, or else its

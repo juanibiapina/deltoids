@@ -82,6 +82,7 @@ pub(super) const KEY_SECTIONS: &[HelpSection] = &[
         title: "Branches",
         rows: &[
             ("r", "edit the selected commit's message"),
+            ("m", "land or move the lane / move the commit (GitButler)"),
             ("d", "delete the selected branch (GitButler)"),
             ("d", "drop the selected commit (GitButler)"),
             (

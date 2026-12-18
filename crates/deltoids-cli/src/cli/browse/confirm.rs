@@ -115,6 +115,14 @@ impl ConfirmPopup {
         self
     }
 
+    /// Select "Cancel" in place of the first available row, for an
+    /// action that `Enter` should not run by accident. Call it after
+    /// [`Self::choices`], which selects a row again.
+    pub(in crate::cli::browse) fn select_cancel(mut self) -> Self {
+        self.selected = self.choices.len();
+        self
+    }
+
     /// `j`/`k` move between the rows, `Enter` chooses the selected row,
     /// and `Esc` closes. Every key clears the error.
     pub(in crate::cli::browse) fn handle_key(&mut self, key: KeyCode) -> ConfirmKey {
@@ -322,6 +330,14 @@ mod tests {
     #[test]
     fn cancel_starts_selected_when_no_row_is_available() {
         let mut popup = menu(vec![choice("All", false)]);
+
+        assert!(selected_row(&popup).contains("› Cancel"));
+        assert_eq!(popup.handle_key(KeyCode::Enter), ConfirmKey::Close);
+    }
+
+    #[test]
+    fn cancel_can_start_selected_while_a_row_is_available() {
+        let mut popup = menu(vec![choice("All", true)]).select_cancel();
 
         assert!(selected_row(&popup).contains("› Cancel"));
         assert_eq!(popup.handle_key(KeyCode::Enter), ConfirmKey::Close);

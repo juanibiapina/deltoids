@@ -35,7 +35,8 @@ pub(super) enum MergeKey {
 }
 
 impl MergePopup {
-    /// The popup for `branch`. A lane that shares its stack can also
+    /// The popup for `branch`, with "Cancel" selected, because a land
+    /// can push. A lane that shares its stack can also
     /// land the whole stack. `target` is where the land goes, read when
     /// the popup opens.
     pub(super) fn open(branch: &str, stacked: bool, target: &Result<LandTarget, String>) -> Self {
@@ -58,7 +59,7 @@ impl MergePopup {
         Self {
             branch: branch.to_string(),
             actions,
-            popup: popup.choices(choices),
+            popup: popup.choices(choices).select_cancel(),
         }
     }
 

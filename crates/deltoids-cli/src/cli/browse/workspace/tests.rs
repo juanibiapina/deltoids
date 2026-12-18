@@ -2868,3 +2868,19 @@ fn the_merge_popup_takes_no_key_while_a_land_runs() {
     right_text(&mut workspace);
     assert_eq!(merges(stubs.path()), ["merge feature --yes"]);
 }
+
+#[cfg(unix)]
+#[test]
+fn the_merge_popup_starts_on_cancel_because_a_land_can_push() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+
+    press_m_on(&mut workspace, "[feature]");
+    press(&mut workspace, &[KeyCode::Enter]);
+    right_text(&mut workspace);
+
+    assert!(!workspace.captures_text_input());
+    assert_eq!(merges(stubs.path()), Vec::<String>::new());
+}

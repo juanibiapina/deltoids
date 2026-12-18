@@ -91,6 +91,12 @@ page). In a repository that GitButler does not know yet, deltoids runs
   popup shows its error. If you already pushed the lane, the remote
   branch keeps the old name.
 - Press `o` on a lane with a pull request to open it in the browser.
+- Press `m` on an applied branch to stack it on another applied branch,
+  or to take it out of its stack. On a commit, `m` moves it to the top of
+  another applied branch. Both run `but move`.
+- Press `L` on an applied branch to land it on the target with
+  `but merge`, along with the branches below it in its stack. Landing
+  can push, and `but undo` does not take back a push.
 - Press `d` on a commit to open a popup with the rows `Drop`,
   `Uncommit`, and `Cancel`. Press `j` or `k` to move, `Enter` to run the
   selected row, and `Esc` to cancel. `Drop` starts selected. It drops
@@ -106,8 +112,8 @@ page). In a repository that GitButler does not know yet, deltoids runs
   the branch and its stack out of the workspace, and `but apply` brings
   them back. On an unapplied branch, press `Enter` to delete it with
   `but branch delete`, or `Esc` to cancel.
-- If a branch changed after you pressed `d` on it, nothing runs, and the
-  popup says so.
+- If a branch changed after you pressed `d`, `m` or `L` on it, nothing
+  runs, and the popup says so.
 - When `but` refuses a run, the popup shows its error and its hint, such
   as which commit to uncommit first. When a run leaves conflicts, in a
   commit or in a file you edited, the popup names them. To go back, run

@@ -1611,6 +1611,24 @@ fn reviewing_workspace_with_a_long_pr(dir: &Path) -> (Workspace, tempfile::TempD
 
 #[cfg(unix)]
 #[test]
+fn o_is_reserved_only_on_a_lane_with_a_pull_request() {
+    let dir = fixture();
+    let (mut workspace, _but) = reviewing_workspace(dir.path());
+    main_view_on_the_reviewed_lane(&mut workspace);
+    assert!(workspace.reserves_key(KeyCode::Char('o')));
+
+    for row in [
+        "Note the TUI color query fix",
+        "[feat-tui-repo-config]",
+        "(common base",
+    ] {
+        select_row(&mut workspace, row);
+        assert!(!workspace.reserves_key(KeyCode::Char('o')), "{row}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn the_cursor_skips_rows_that_are_not_branches_or_commits() {
     let dir = fixture();
     let stubs = tempfile::tempdir().unwrap();

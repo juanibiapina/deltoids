@@ -485,22 +485,17 @@ fn parse<T: for<'de> Deserialize<'de>>(json: &str) -> Result<T, String> {
     serde_json::from_str(json).map_err(|e| format!("Unexpected output from but: {e}"))
 }
 
-/// Replace `commit`'s message with `message`, read by `but` from stdin.
+/// Replace the message of the commit `target`, or the name of the branch
+/// `target`, with `text`, read by `but` from stdin.
 /// `-F -` over `-m`, which clap may reject when the message starts
 /// with `-`.
 pub(super) fn reword(
     program: &OsStr,
     workdir: &Path,
-    commit: &str,
-    message: &str,
+    target: &str,
+    text: &str,
 ) -> Result<(), String> {
-    execute(
-        program,
-        workdir,
-        &["reword", commit, "-F", "-"],
-        Some(message),
-    )
-    .map(drop)
+    execute(program, workdir, &["reword", target, "-F", "-"], Some(text)).map(drop)
 }
 
 /// Run `but` with `args` and return its stdout.

@@ -527,6 +527,14 @@ impl Vcs {
         }
     }
 
+    /// Rename the applied branch `name` to `new`: `but reword` in a
+    /// GitButler workspace, which refuses a bad or a taken name. Git mode
+    /// renames no branches.
+    pub(in crate::cli::browse) fn rename_lane(&self, name: &str, new: &str) -> Result<(), String> {
+        let workdir = self.gitbutler_workdir("Only GitButler renames branches", "rename")?;
+        gitbutler::reword(&self.but, workdir, name, new)
+    }
+
     /// Drop `commit` (a full commit id) and its changes from its branch,
     /// rebasing the commits above it: `but discard` in a GitButler
     /// workspace, where `but undo` brings the commit back. Git mode drops

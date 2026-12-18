@@ -1824,6 +1824,172 @@ fn an_unchanged_or_empty_message_writes_nothing() {
     );
 }
 
+/// The fixture in a GitButler workspace with the branches of
+/// [`feature_status`], and the cursor in the branches.
+#[cfg(unix)]
+fn rename_workspace(dir: &Path, stubs: &Path) -> Workspace {
+    let status = feature_status(dir);
+    let mut workspace = gitbutler_workspace(dir, stubs, &status);
+    show(&mut workspace, '2');
+    workspace
+}
+
+/// Select the row that holds `text`, and press `r`.
+#[cfg(unix)]
+fn press_r_on(workspace: &mut Workspace, text: &str) {
+    select_row(workspace, text);
+    press(workspace, &[KeyCode::Char('r')]);
+}
+
+#[cfg(unix)]
+#[test]
+fn r_on_a_lane_opens_a_rename_popup_with_its_name() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = rename_workspace(dir.path(), stubs.path());
+
+    press_r_on(&mut workspace, "[feature]");
+    type_text(&mut workspace, "-two");
+
+    assert!(workspace.captures_text_input());
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("Rename feature"), "{popup}");
+    assert!(popup.contains("feature-two"), "{popup}");
+}
+
+/// The `reword` command lines that the stand-in in `stubs` ran.
+#[cfg(unix)]
+fn rewords(stubs: &Path) -> Vec<String> {
+    crate::cli::browse::vcs::test_support::but_log(stubs)
+        .into_iter()
+        .filter(|line| line.starts_with("reword"))
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_renames_the_lane_through_but_with_the_new_name_on_stdin() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = rename_workspace(dir.path(), stubs.path());
+    press_r_on(&mut workspace, "[feature]");
+    clear_line(&mut workspace);
+    type_text(&mut workspace, "renamed");
+    // What `but status` shows after the rename.
+    let repo = TestRepo::open(dir.path());
+    let feature = repo.rev("feature");
+    let renamed = status_branch("fe", "renamed", &[("abcd", &feature, "add feature")]);
+    write_status(dir.path(), &[&[renamed]]);
+    // The TUI reads `but status` again only when a ref moves. The stand-in
+    // moves none, so the test makes a branch.
+    repo.git(&["branch", "other"]);
+
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    assert_eq!(rewords(stubs.path()), ["reword feature -F -"]);
+    let name = fs::read_to_string(stubs.path().join("reword-message")).unwrap();
+    assert_eq!(name, "renamed");
+    assert!(!workspace.captures_text_input());
+    let branches = left_text(&mut workspace);
+    assert!(branches.contains("[renamed]"), "{branches}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_refused_rename_keeps_the_popup_open_with_each_line_of_the_error() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = rename_workspace(dir.path(), stubs.path());
+    // The error that `but reword` prints for a name with a space.
+    let error =
+        "Error: Bad input 'has space'\n\nInvalid branch name\n\nHint: Try 'has-space' instead\n";
+    fs::write(stubs.path().join("reword-error"), error).unwrap();
+    press_r_on(&mut workspace, "[feature]");
+    clear_line(&mut workspace);
+    type_text(&mut workspace, "has space");
+
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    assert_eq!(rewords(stubs.path()), ["reword feature -F -"]);
+    assert!(workspace.captures_text_input());
+    let popup = right_text(&mut workspace);
+    let rows: Vec<&str> = popup
+        .lines()
+        .flat_map(|line| line.split('│'))
+        .map(str::trim)
+        .collect();
+    for line in [
+        "Bad input 'has space'",
+        "Invalid branch name",
+        "Hint: Try 'has-space' instead",
+    ] {
+        assert!(rows.contains(&line), "{line}\n{popup}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_rename_popup_keeps_the_name_on_one_line_with_no_editor() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = rename_workspace(dir.path(), stubs.path());
+    press_r_on(&mut workspace, "[feature]");
+
+    chord(&mut workspace, KeyCode::Enter, KeyModifiers::SHIFT);
+    type_text(&mut workspace, "x");
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("featurex"), "{popup}");
+    assert!(popup.contains("Enter rename · Esc cancel"), "{popup}");
+    assert!(!popup.contains("$EDITOR"), "{popup}");
+
+    let edit = chord(&mut workspace, KeyCode::Char('g'), KeyModifiers::CONTROL);
+
+    assert_eq!(edit, AppCommand::Continue);
+    assert!(workspace.captures_text_input());
+}
+
+#[cfg(unix)]
+#[test]
+fn r_is_reserved_on_an_applied_lane_or_a_commit_in_the_side_list() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = rename_workspace(dir.path(), stubs.path());
+    for (text, reserved) in [
+        ("[feature]", true),
+        ("abcd add feature", true),
+        ("parked", false),
+        ("(common base)", false),
+    ] {
+        select_row(&mut workspace, text);
+        assert_eq!(
+            workspace.reserves_key(KeyCode::Char('r')),
+            reserved,
+            "{text}"
+        );
+    }
+
+    select_row(&mut workspace, "[feature]");
+    focus_main(&mut workspace);
+    assert!(!workspace.reserves_key(KeyCode::Char('r')));
+}
+
+#[cfg(unix)]
+#[test]
+fn r_renames_nothing_in_git_mode_or_outside_the_applied_lanes() {
+    let dir = fixture();
+    let mut git = workspace(dir.path());
+    show(&mut git, '2');
+    press_r_on(&mut git, "feature");
+    assert!(!git.captures_text_input());
+
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = rename_workspace(dir.path(), stubs.path());
+    for text in ["(common base)", "parked"] {
+        press_r_on(&mut workspace, text);
+        assert!(!workspace.captures_text_input(), "{text}");
+    }
+}
+
 /// Fails when the `but` stand-in in `stubs` logged a `discard`.
 #[cfg(unix)]
 fn assert_nothing_discarded(stubs: &Path) {

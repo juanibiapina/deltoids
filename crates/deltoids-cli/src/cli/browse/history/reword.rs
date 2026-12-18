@@ -6,6 +6,10 @@
 //! `$EDITOR` and brings the result back. Every other key goes to the
 //! textarea. A failed save keeps the text and shows the error.
 //!
+//! `r` on an applied GitButler lane opens it on the lane's name instead,
+//! which stays on one line and has no `$EDITOR`. `Enter` renames the lane
+//! through [`Vcs::rename_lane`].
+//!
 //! A terminal reports `Shift+Enter` apart from `Enter` only with the
 //! kitty keyboard protocol, which [`super::super::terminal`] asks for.
 
@@ -30,16 +34,23 @@ use super::super::vcs::Vcs;
 
 /// The popup's keys, drawn in its bottom border.
 const KEYS: &str = "Enter save · Shift+Enter newline · Ctrl+g $EDITOR · Esc cancel";
+const NAME_KEYS: &str = "Enter rename · Esc cancel";
 /// Room for 72-column lines, borders, and padding.
 const WIDTH: u16 = 80;
 const MIN_HEIGHT: u16 = 8;
 
 pub(super) struct RewordPopup {
-    /// The commit selected when `r` was pressed.
-    commit: git::Commit,
+    subject: Subject,
     editor: TextArea<'static>,
     /// Why the last save or `$EDITOR` run failed, until the next key.
     error: Option<String>,
+}
+
+/// What the popup edits, selected when `r` was pressed.
+enum Subject {
+    Commit(git::Commit),
+    /// An applied GitButler lane, by name.
+    Lane(String),
 }
 
 /// What a key did to the popup.
@@ -54,12 +65,21 @@ pub(super) enum RewordKey {
 
 impl RewordPopup {
     pub(super) fn open(commit: &git::Commit) -> Self {
+        Self::new(Subject::Commit(commit.clone()), commit.message.trim_end())
+    }
+
+    /// The popup that renames the lane `name`.
+    pub(super) fn rename(name: &str) -> Self {
+        Self::new(Subject::Lane(name.to_string()), name)
+    }
+
+    fn new(subject: Subject, text: &str) -> Self {
         let mut popup = Self {
-            commit: commit.clone(),
+            subject,
             editor: TextArea::default(),
             error: None,
         };
-        popup.set_text(commit.message.trim_end());
+        popup.set_text(text);
         popup
     }
 
@@ -78,15 +98,22 @@ impl RewordPopup {
     pub(super) fn handle_key(&mut self, key: KeyEvent, vcs: &Vcs) -> RewordKey {
         self.error = None;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let message = matches!(self.subject, Subject::Commit(_));
         match key.code {
             KeyCode::Esc => return RewordKey::Close { saved: false },
-            KeyCode::Enter if key.modifiers == KeyModifiers::SHIFT => self.editor.insert_newline(),
+            KeyCode::Enter if key.modifiers == KeyModifiers::SHIFT && message => {
+                self.editor.insert_newline();
+            }
             KeyCode::Enter if key.modifiers.is_empty() => return self.save(vcs),
             // The textarea adds a line on any `Enter` and on `Ctrl+m`;
             // `Shift+Enter` is the only key that does here.
             KeyCode::Enter => {}
             KeyCode::Char('m') if ctrl => {}
-            KeyCode::Char('g') if ctrl => return self.edit(),
+            KeyCode::Char('g') if ctrl => {
+                if message {
+                    return self.edit();
+                }
+            }
             _ => {
                 self.editor.input(key);
             }
@@ -95,18 +122,25 @@ impl RewordPopup {
     }
 
     /// Write the message, unless it is empty or unchanged: a reword with
-    /// the same message still rewrites the commits above it.
+    /// the same message still rewrites the commits above it. A lane name
+    /// goes to `but` as typed, which checks it.
     fn save(&mut self, vcs: &Vcs) -> RewordKey {
         let text = self.text();
-        let message = text.trim_end();
-        if message.trim().is_empty() {
-            self.error = Some("The message is empty".to_string());
-            return RewordKey::Stay;
-        }
-        if message == self.commit.message.trim_end() {
-            return RewordKey::Close { saved: false };
-        }
-        match vcs.reword(&self.commit.id, message) {
+        let result = match &self.subject {
+            Subject::Commit(commit) => {
+                let message = text.trim_end();
+                if message.trim().is_empty() {
+                    self.error = Some("The message is empty".to_string());
+                    return RewordKey::Stay;
+                }
+                if message == commit.message.trim_end() {
+                    return RewordKey::Close { saved: false };
+                }
+                vcs.reword(&commit.id, message)
+            }
+            Subject::Lane(name) => vcs.rename_lane(name, &text),
+        };
+        match result {
             Ok(()) => RewordKey::Close { saved: true },
             Err(err) => {
                 self.error = Some(err);
@@ -119,7 +153,11 @@ impl RewordPopup {
     /// the name `COMMIT_EDITMSG` as a commit message. The pid and the
     /// short id keep two deltoids apart.
     fn message_file(&self) -> PathBuf {
-        let dir = format!("deltoids-{}-{}", std::process::id(), self.commit.short_id);
+        let id = match &self.subject {
+            Subject::Commit(commit) => &commit.short_id,
+            Subject::Lane(_) => unreachable!("a lane name never goes to $EDITOR"),
+        };
+        let dir = format!("deltoids-{}-{id}", std::process::id());
         std::env::temp_dir().join(dir).join("COMMIT_EDITMSG")
     }
 
@@ -162,9 +200,13 @@ impl RewordPopup {
         let lines = u16::try_from(self.editor.lines().len()).unwrap_or(u16::MAX);
         let height = lines.saturating_add(3).max(MIN_HEIGHT);
         let popup = centered_columns(area, WIDTH, height);
-        let title = panel_title(&format!("Reword {}", self.commit.short_id));
+        let (title, keys) = match &self.subject {
+            Subject::Commit(commit) => (format!("Reword {}", commit.short_id), KEYS),
+            Subject::Lane(name) => (format!("Rename {name}"), NAME_KEYS),
+        };
+        let title = panel_title(&title);
         let footer = Line::from(Span::styled(
-            format!(" {KEYS} "),
+            format!(" {keys} "),
             Style::default().fg(rgb_to_color(theme.muted)),
         ));
         let block = pane_block_with_title_line(title, pane_border_color(true, theme), Some(footer));
@@ -174,10 +216,12 @@ impl RewordPopup {
         });
         frame.render_widget(Clear, popup);
         frame.render_widget(block, popup);
-        let error = self
+        let error: Vec<String> = self
             .error
-            .as_deref()
-            .map_or_else(Vec::new, |err| wrap_text(err, inner.width as usize));
+            .iter()
+            .flat_map(|err| err.lines())
+            .flat_map(|line| wrap_text(line, inner.width as usize))
+            .collect();
         // The message keeps at least one row; the error takes the rest.
         let error_rows = u16::try_from(error.len()).unwrap_or(u16::MAX).max(1);
         let [text_area, error_area] =

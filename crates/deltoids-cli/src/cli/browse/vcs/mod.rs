@@ -158,6 +158,17 @@ impl Base {
     }
 }
 
+/// A GitButler lane or commit as a popup saw it when it opened, which
+/// [`Vcs::unchanged`] checks before a write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::cli::browse) enum Seen {
+    /// An applied lane, by name, with the full id of its newest commit,
+    /// or `None` for a lane with no commit.
+    Lane { name: String, tip: Option<String> },
+    /// A commit of an applied lane, by full id.
+    Commit(String),
+}
+
 /// One branch of the branches panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::cli::browse) struct Branch {
@@ -524,8 +535,11 @@ impl Vcs {
     /// Drop `commit` (a full commit id) and its changes from its branch,
     /// rebasing the commits above it: `but discard` in a GitButler
     /// workspace, where `but undo` brings the commit back. Git mode drops
-    /// no commits.
-    pub(in crate::cli::browse) fn drop_commit(&self, commit: &str) -> Result<(), String> {
+    /// no commits. A drop that ran can give a warning of `but`.
+    pub(in crate::cli::browse) fn drop_commit(
+        &self,
+        commit: &str,
+    ) -> Result<Option<String>, String> {
         let workdir = self.gitbutler_workdir("Only GitButler drops commits", "drop a commit")?;
         gitbutler::discard_commit(&self.but, workdir, commit)
     }
@@ -541,11 +555,42 @@ impl Vcs {
 
     /// Delete the branch `name` and its commits: `but branch delete` in
     /// a GitButler workspace, applied or not, where `but undo` brings it
-    /// back. Git mode deletes no branches.
-    pub(in crate::cli::browse) fn delete_branch(&self, name: &str) -> Result<(), String> {
+    /// back. Git mode deletes no branches. A delete that ran can give a
+    /// warning of `but`.
+    pub(in crate::cli::browse) fn delete_branch(
+        &self,
+        name: &str,
+    ) -> Result<Option<String>, String> {
         let workdir =
             self.gitbutler_workdir("Only GitButler deletes branches", "delete a branch")?;
         gitbutler::delete_branch(&self.but, workdir, name)
+    }
+
+    /// Uncommit `target`, a full commit id or a branch name, and keep
+    /// its changes as uncommitted changes: `but uncommit` in a GitButler
+    /// workspace, where `but undo` brings it back. An uncommitted branch
+    /// is gone. Git mode uncommits nothing. An uncommit that ran can give
+    /// a warning of `but`.
+    pub(in crate::cli::browse) fn uncommit(&self, target: &str) -> Result<Option<String>, String> {
+        let workdir = self.gitbutler_workdir("Only GitButler uncommits", "uncommit")?;
+        gitbutler::uncommit(&self.but, workdir, target)
+    }
+
+    /// Take the applied branch `name` and its stack out of the
+    /// workspace: `but unapply` in a GitButler workspace, where
+    /// `but apply` brings it back. Git mode unapplies nothing. An unapply
+    /// that ran can give a warning of `but`.
+    pub(in crate::cli::browse) fn unapply(&self, name: &str) -> Result<Option<String>, String> {
+        let workdir = self.gitbutler_workdir("Only GitButler unapplies branches", "unapply")?;
+        gitbutler::unapply(&self.but, workdir, name)
+    }
+
+    /// Check that `but status` still shows `seen` as it was when a
+    /// popup opened. Else the error says that nothing ran. Git mode
+    /// refuses.
+    pub(in crate::cli::browse) fn unchanged(&self, seen: &Seen) -> Result<(), String> {
+        let workdir = self.gitbutler_workdir("Only GitButler has lanes", "read a lane")?;
+        gitbutler::unchanged(&self.but, workdir, seen)
     }
 
     /// The working tree a GitButler-only write runs `but` in. In git

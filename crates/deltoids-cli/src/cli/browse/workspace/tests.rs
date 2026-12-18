@@ -2191,16 +2191,18 @@ fn a_run_that_leaves_a_conflict_shows_the_warning_of_but_after_the_refresh() {
                    Resolve with `but resolve`, or back out with `but undo`.";
     fs::write(stubs.path().join("warning"), format!("{warning}\n")).unwrap();
 
-    for (row, keys, run) in [
+    for (row, keys, run, title) in [
         (
             "u1 draft upper",
             vec![KeyCode::Down, KeyCode::Enter],
             format!("uncommit {}", repo.rev("upper~1")),
+            "Uncommit ran with a warning",
         ),
         (
             "[feature]",
             vec![KeyCode::Enter],
             "branch delete feature".to_string(),
+            "Delete ran with a warning",
         ),
     ] {
         select_row(&mut workspace, row);
@@ -2215,6 +2217,8 @@ fn a_run_that_leaves_a_conflict_shows_the_warning_of_but_after_the_refresh() {
         assert!(after.iter().any(|line| *line == "status"), "{log:#?}");
         assert!(workspace.captures_text_input(), "{row}");
         assert!(popup.contains(warning), "{popup}");
+        let right = right_text(&mut workspace);
+        assert!(right.contains(title), "{title}\n{right}");
         assert_eq!(drop_rows(&mut workspace), Vec::<String>::new());
         press(&mut workspace, &[KeyCode::Enter]);
         assert!(!workspace.captures_text_input(), "{row}");

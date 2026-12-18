@@ -224,6 +224,14 @@ impl Tree {
         }
     }
 
+    /// The git ID of each commit the rows list, top to bottom.
+    pub(super) fn commit_ids(&self) -> impl Iterator<Item = &str> {
+        self.branches
+            .iter()
+            .flat_map(|branch| &branch.commits)
+            .map(|status| status.commit.id.as_str())
+    }
+
     pub(super) fn key(&self, row: usize) -> Option<Key> {
         match self.rows.get(row)? {
             Row::Base => Some(Key::Base),
@@ -237,6 +245,11 @@ impl Tree {
             }
             _ => self.commit(row).map(|c| Key::Commit(c.id.clone())),
         }
+    }
+
+    /// The commit that changes the file on `row`.
+    pub(super) fn file_commit(&self, row: usize) -> Option<&git::Commit> {
+        self.file(row).map(|(commit, _)| commit)
     }
 
     /// The file on `row`, with the commit that changes it.
@@ -292,10 +305,13 @@ impl Tree {
                     file,
                 } => {
                     let commit = &self.branches[branch].commits[commit].commit;
-                    Line::raw(self.path(commit, file).unwrap_or_default().to_string())
+                    let path = self.path(commit, file).unwrap_or_default();
+                    file_line(Span::raw(path.to_string()))
                 }
-                Row::FilesLoading => Line::raw("Loading…"),
-                Row::MoreFiles(rest) => Line::raw(format!("… {rest} more files")),
+                Row::FilesLoading => file_line(Span::styled("Loading…", style.muted)),
+                Row::MoreFiles(rest) => {
+                    file_line(Span::styled(format!("… {rest} more files"), style.muted))
+                }
                 Row::More => Line::from(vec![Span::raw("┊ "), Span::styled("…", style.muted)]),
                 Row::Upstream => {
                     let (target, behind) = self.base.as_ref().map_or(("upstream", 0), |base| {
@@ -411,6 +427,12 @@ fn base_line(base: &Base, style: &Styles) -> Line<'static> {
         Span::raw(format!(" {} ", base.date)),
         Span::raw(base.summary.clone()),
     ])
+}
+
+/// `┊│     src/main.rs`: a row under a commit, indented as `but status
+/// -f` indents a file.
+fn file_line(text: Span<'static>) -> Line<'static> {
+    Line::from(vec![Span::raw("┊│     "), text])
 }
 
 /// `┊●   swuu top`, the ID padded to the branch's widest.

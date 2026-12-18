@@ -3237,3 +3237,26 @@ fn a_target_that_cannot_be_read_says_why_and_the_popup_still_starts_on_cancel() 
     assert!(!workspace.captures_text_input());
     assert_eq!(merges(stubs.path()), Vec::<String>::new());
 }
+
+#[cfg(unix)]
+#[test]
+fn the_warning_of_a_lane_move_stays_in_its_own_popup_when_the_selection_moves_to_another_lane() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let warning = "warning: this operation left 1 commit(s) conflicted: 1c3cfab.";
+    fs::write(stubs.path().join("warning"), warning).unwrap();
+    press_m_on(&mut workspace, "[upper]");
+    // What `but status` shows after the move: only `empty`.
+    let empty = status_branch("em", "empty", &[]);
+    after_the_run(dir.path(), stubs.path(), &[&[empty]]);
+    TestRepo::open(dir.path()).git(&["branch", "moved"]);
+
+    choose(&mut workspace, "--unstack");
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let popup = words(&right_text(&mut workspace));
+    assert!(popup.contains(warning), "{popup}");
+    assert!(popup.contains("Land or move upper"), "{popup}");
+}

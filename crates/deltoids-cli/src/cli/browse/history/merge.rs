@@ -105,6 +105,11 @@ impl MergePopup {
         }
     }
 
+    /// The lane of the popup, by name.
+    pub(super) fn branch(&self) -> &str {
+        &self.branch
+    }
+
     /// Show why the land failed. The popup stays open.
     pub(super) fn fail(&mut self, error: String) {
         self.popup.fail(error);

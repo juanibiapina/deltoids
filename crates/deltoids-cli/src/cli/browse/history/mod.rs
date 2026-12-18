@@ -692,12 +692,18 @@ impl History {
         true
     }
 
-    /// Show `warning` of a lane move. The merge popup of the selected
-    /// lane opens again, on the branches as read now, and shows it. When
-    /// the selection is no longer a lane, `ran`, the popup that ran the
-    /// move, shows it.
+    /// Show `warning` of a lane move. When the selection is still the
+    /// lane that moved, its merge popup opens again, on the branches as
+    /// read now, and shows it. Else `ran`, the popup that ran the move,
+    /// shows it.
     fn show_warning(&mut self, warning: String, ran: Option<Popup>) {
-        if self.tree_commit().is_none() {
+        let same_lane = match &ran {
+            Some(Popup::Merge(popup)) => self
+                .selected_lane()
+                .is_some_and(|(lane, _)| lane.name == popup.branch()),
+            _ => false,
+        };
+        if same_lane && self.tree_commit().is_none() {
             self.open_merge();
         }
         if self.popup.is_none() {

@@ -86,6 +86,20 @@ page). In a repository that GitButler does not know yet, deltoids runs
   goes through `but`, so `but undo` brings the changes back.
 - Press `r` on a commit to reword it with `but reword`. `but undo`
   brings the old message back.
+- Press `r` on an applied lane to rename it with `but reword`. A popup
+  opens with the lane name filled in. The name stays on one line. Press
+  `Enter` to rename or `Esc` to cancel. `Shift+Enter` and `Ctrl+g` do
+  nothing there. On an unapplied branch or on the common base, `r` does
+  nothing.
+- deltoids refuses a lane name that a local branch has. It also refuses
+  a name that a branch on the push remote has (`but config push-remote`),
+  because a plain `but push` would overwrite that remote branch. When
+  `but` refuses the name, the popup stays open and shows every line of
+  its error.
+- When you pushed the lane or it has a pull request, the rename popup
+  warns you. The remote branch keeps the old name, and the next push
+  creates a branch with the new name. Delete the old remote branch
+  yourself. The pull request likely stays on the old name.
 - Press `d` on a commit to drop it and its changes with `but discard`.
   Press `Enter` to confirm or `Esc` to cancel. `but undo` brings the
   commit back.

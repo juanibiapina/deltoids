@@ -3218,3 +3218,22 @@ fn a_commit_move_runs_nothing_when_the_commit_or_the_lane_is_gone_since_m() {
 
     assert_eq!(moves(stubs.path()), Vec::<String>::new());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_target_that_cannot_be_read_says_why_and_the_popup_still_starts_on_cancel() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = gitbutler_workspace(dir.path(), stubs.path(), &status);
+    show(&mut workspace, '2');
+
+    press_m_on(&mut workspace, "[feature]");
+
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("Cannot read the target:"), "{popup}");
+    press(&mut workspace, &[KeyCode::Enter]);
+    right_text(&mut workspace);
+    assert!(!workspace.captures_text_input());
+    assert_eq!(merges(stubs.path()), Vec::<String>::new());
+}

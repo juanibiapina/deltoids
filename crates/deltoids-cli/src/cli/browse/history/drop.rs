@@ -28,6 +28,8 @@ pub(super) struct DropPopup {
     /// The lane or commit as `d` saw it, which a run checks first.
     /// `None` runs with no check.
     seen: Option<Seen>,
+    /// The title of the popup, which a warning keeps.
+    title: String,
     popup: ConfirmPopup,
 }
 
@@ -53,17 +55,21 @@ pub(super) enum DropKey {
     /// Close it. `dropped` when the commit, the file or the branch was
     /// dropped.
     Close { dropped: bool },
+    /// A run changed the branches and `but` warned. The popup stays open
+    /// and shows the warning until `Enter` or `Esc` closes it.
+    Warned,
 }
 
 impl DropPopup {
     pub(super) fn open(commit: &git::Commit) -> Self {
+        let title = format!("Drop {}", commit.short_id);
         Self {
             runs: vec![
                 Run::DropCommit(commit.id.clone()),
                 Run::Uncommit(commit.id.clone()),
             ],
             seen: Some(Seen::Commit(commit.id.clone())),
-            popup: ConfirmPopup::new(format!("Drop {}", commit.short_id), "choose")
+            popup: ConfirmPopup::new(title.clone(), "choose")
                 .intro(commit.summary.clone())
                 .choices(vec![
                     choice("Drop", "Drops the commit and its changes."),
@@ -73,21 +79,24 @@ impl DropPopup {
                     ),
                 ])
                 .note(UNDO),
+            title,
         }
     }
 
     /// The popup that drops `path`'s changes from `commit`.
     pub(super) fn file(commit: &git::Commit, path: &str) -> Self {
+        let title = format!("Drop file from {}", commit.short_id);
         Self {
             runs: vec![Run::DropFile {
                 commit: commit.id.clone(),
                 path: path.to_string(),
             }],
             seen: None,
-            popup: ConfirmPopup::new(format!("Drop file from {}", commit.short_id), "drop")
+            popup: ConfirmPopup::new(title.clone(), "drop")
                 .intro(path)
                 .muted(commit.summary.clone())
                 .note(FILE_NOTE),
+            title,
         }
     }
 
@@ -96,8 +105,8 @@ impl DropPopup {
     pub(super) fn branch(branch: &Branch) -> Self {
         let applied = branch.id.is_some();
         let verb = if applied { "choose" } else { "delete" };
-        let mut popup = ConfirmPopup::new(format!("Delete branch {}", branch.name), verb)
-            .intro(branch.name.clone());
+        let title = format!("Delete branch {}", branch.name);
+        let mut popup = ConfirmPopup::new(title.clone(), verb).intro(branch.name.clone());
         if !branch.summary.is_empty() {
             popup = popup.muted(branch.summary.clone());
         }
@@ -107,6 +116,7 @@ impl DropPopup {
                 runs: vec![Run::DeleteBranch(name)],
                 seen: None,
                 popup: popup.note(BRANCH_NOTE),
+                title,
             };
         }
         Self {
@@ -132,6 +142,7 @@ impl DropPopup {
                     ),
                 ])
                 .note(UNDO),
+            title,
         }
     }
 
@@ -139,14 +150,15 @@ impl DropPopup {
         matches!(self.runs.first(), Some(Run::DropFile { .. }))
     }
 
-    /// Run the row at `index`.
-    fn run(&self, index: usize, vcs: &Vcs) -> Result<(), String> {
+    /// Run the row at `index`. A run that changed the branches can give
+    /// a warning of `but`.
+    fn run(&self, index: usize, vcs: &Vcs) -> Result<Option<String>, String> {
         if let Some(seen) = &self.seen {
             vcs.unchanged(seen)?;
         }
         match &self.runs[index] {
             Run::DropCommit(commit) => vcs.drop_commit(commit),
-            Run::DropFile { commit, path } => vcs.drop_file(commit, path),
+            Run::DropFile { commit, path } => vcs.drop_file(commit, path).map(|()| None),
             Run::DeleteBranch(name) => vcs.delete_branch(name),
             Run::Uncommit(target) => vcs.uncommit(target),
             Run::Unapply(name) => vcs.unapply(name),
@@ -157,14 +169,28 @@ impl DropPopup {
         match self.popup.handle_key(key.code) {
             ConfirmKey::Stay => DropKey::Stay,
             ConfirmKey::Close => DropKey::Close { dropped: false },
+            ConfirmKey::Choose(_) if self.runs.is_empty() => DropKey::Close { dropped: false },
             ConfirmKey::Choose(index) => match self.run(index, vcs) {
-                Ok(()) => DropKey::Close { dropped: true },
+                Ok(None) => DropKey::Close { dropped: true },
+                Ok(Some(warning)) => {
+                    self.warn(&warning);
+                    DropKey::Warned
+                }
                 Err(err) => {
                     self.popup.fail(err);
                     DropKey::Stay
                 }
             },
         }
+    }
+
+    /// Show `warning`, with no rows, so that nothing runs again: `Enter`
+    /// or `Esc` closes the popup.
+    fn warn(&mut self, warning: &str) {
+        self.runs.clear();
+        self.seen = None;
+        let popup = ConfirmPopup::new(self.title.clone(), "close");
+        self.popup = warning.lines().fold(popup, ConfirmPopup::intro).note(UNDO);
     }
 
     /// Draw the popup centered over `area`.

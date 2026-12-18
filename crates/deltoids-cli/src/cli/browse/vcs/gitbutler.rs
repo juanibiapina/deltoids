@@ -108,6 +108,11 @@ struct StatusBranch {
     name: String,
     #[serde(default)]
     commits: Vec<StatusCommitJson>,
+    /// Such as `completelyUnpushed`. When `but` leaves the field out it
+    /// is empty, and [`lane_push`] then counts the lane as pushed, so the
+    /// rename popup warns.
+    #[serde(default)]
+    branch_status: String,
     /// The pull request as `but` shows it: `(#31)`. This and `ci` take
     /// any JSON value. Another shape of `reviewId` loses the pull request,
     /// and another shape of `ci` loses only the CI state.
@@ -473,6 +478,51 @@ pub(super) fn reword(
     .map(drop)
 }
 
+/// Rename the lane `branch` to `name`, read by `but` from stdin, as
+/// [`reword`] does for a message. A failure gives the whole message of
+/// `but`.
+pub(super) fn rename(
+    program: &OsStr,
+    workdir: &Path,
+    branch: &str,
+    name: &str,
+) -> Result<(), String> {
+    let args = ["reword", branch, "-F", "-"];
+    run_telling_all(program, workdir, &args, Some(name)).map(drop)
+}
+
+/// The remote that `but push` pushes the lanes to, from
+/// `but config push-remote`.
+pub(super) fn push_remote(program: &OsStr, workdir: &Path) -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct PushRemote {
+        push_remote: String,
+    }
+    let remote: PushRemote = parse(&run(program, workdir, &["config", "push-remote"])?)?;
+    Ok(remote.push_remote)
+}
+
+/// Whether `but status` reports the lane `branch` as pushed, and its
+/// pull request, with the push remote.
+pub(super) fn lane_push(
+    program: &OsStr,
+    workdir: &Path,
+    branch: &str,
+) -> Result<super::LanePush, String> {
+    let status: Status = parse(&run(program, workdir, &["status"])?)?;
+    let lane = status
+        .stacks
+        .into_iter()
+        .flat_map(|stack| stack.branches)
+        .find(|lane| lane.name == branch)
+        .ok_or_else(|| format!("but status does not list {branch}"))?;
+    Ok(super::LanePush {
+        remote: push_remote(program, workdir)?,
+        pushed: lane.branch_status != "completelyUnpushed",
+        pr: lane.review_id.as_str().and_then(pr_number),
+    })
+}
+
 /// Run `but -C <workdir> --json <args>` and return its stdout.
 fn run(program: &OsStr, workdir: &Path, args: &[&str]) -> Result<String, String> {
     run_with_input(program, workdir, args, None)
@@ -491,6 +541,39 @@ fn run_with_input(
         return Ok(stdout);
     }
     Err(failure(&stdout, &String::from_utf8_lossy(&output.stderr)))
+}
+
+/// [`run_with_input`], with every line of `but`'s error on a failure.
+fn run_telling_all(
+    program: &OsStr,
+    workdir: &Path,
+    args: &[&str],
+    input: Option<&str>,
+) -> Result<String, String> {
+    let output = run_to_end(program, workdir, args, input)?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    if output.status.success() {
+        return Ok(stdout);
+    }
+    Err(whole_failure(
+        &stdout,
+        &String::from_utf8_lossy(&output.stderr),
+    ))
+}
+
+/// The whole message of a failed `but` run: each non-empty line of
+/// stderr, one line each. `but` writes the error, a hint and details on
+/// lines of their own. With nothing on stderr, [`failure`] gives it.
+fn whole_failure(stdout: &str, stderr: &str) -> String {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return failure(stdout, stderr);
+    }
+    lines.join("\n")
 }
 
 /// Run `but -C <workdir> --json <args>` to its end, with `input` on

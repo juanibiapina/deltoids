@@ -195,6 +195,18 @@ pub(in crate::cli::browse) struct PullRequest {
     pub(in crate::cli::browse) body: Option<String>,
 }
 
+/// What a rename of a GitButler lane leaves on its push remote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::cli::browse) struct LanePush {
+    /// The remote that `but push` pushes the lane to, such as `origin`.
+    pub(in crate::cli::browse) remote: String,
+    /// Whether the lane was pushed. Its remote branch then keeps the old
+    /// name.
+    pub(in crate::cli::browse) pushed: bool,
+    /// The number of the pull request of the lane.
+    pub(in crate::cli::browse) pr: Option<u64>,
+}
+
 /// The state of a pull request's CI checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::cli::browse) enum Checks {
@@ -519,6 +531,51 @@ impl Vcs {
                 gitbutler::reword(&self.but, workdir, commit, message)
             }
         }
+    }
+
+    /// Rename the GitButler lane `branch` to `name` with `but reword`.
+    /// It refuses two kinds of name. A local branch with that name
+    /// exists, and two branches cannot share a name. The push remote has
+    /// a branch with that name: `but` accepts it. A plain `but push` of
+    /// the lane then overwrites that remote branch. Git mode has no
+    /// lanes.
+    pub(in crate::cli::browse) fn rename_lane(
+        &self,
+        branch: &str,
+        name: &str,
+    ) -> Result<(), String> {
+        let workdir = match self.backend() {
+            Backend::Git => return Err("Only GitButler renames lanes".into()),
+            Backend::GitButler => self
+                .repo
+                .workdir()
+                .ok_or("GitButler needs a working tree to rename")?,
+        };
+        if self.has_ref(&format!("refs/heads/{name}")) {
+            return Err(format!("The branch {name} exists. Pick another name."));
+        }
+        let remote = gitbutler::push_remote(&self.but, workdir)?;
+        if self.has_ref(&format!("refs/remotes/{remote}/{name}")) {
+            return Err(format!(
+                "The remote branch {remote}/{name} exists. A push of this lane would overwrite it. Pick another name."
+            ));
+        }
+        gitbutler::rename(&self.but, workdir, branch, name)
+    }
+
+    /// Whether the GitButler lane `branch` was pushed, its pull request,
+    /// and the push remote: what a rename leaves on the remote.
+    pub(in crate::cli::browse) fn lane_push(&self, branch: &str) -> Result<LanePush, String> {
+        let workdir = self
+            .repo
+            .workdir()
+            .ok_or("GitButler needs a working tree to rename")?;
+        gitbutler::lane_push(&self.but, workdir, branch)
+    }
+
+    /// Whether the full ref `name` points to a commit.
+    fn has_ref(&self, name: &str) -> bool {
+        self.repo.commits(name, 1).is_ok()
     }
 
     /// Drop `commit` (a full commit id) and its changes from its branch,

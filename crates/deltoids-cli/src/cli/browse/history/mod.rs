@@ -17,7 +17,8 @@
 //! branches, keeping the selection. A double click on a branch or commit
 //! does what `Enter` does on it. `r` on a commit opens
 //! [`reword::RewordPopup`] over the main view to edit its message. In a
-//! GitButler workspace, `d` on a commit of the branches screen opens
+//! GitButler workspace, `r` on an applied lane opens the same popup to
+//! rename the lane. `d` on a commit of the branches screen opens
 //! [`drop::DropPopup`] to drop it and its changes, and `d` on a branch
 //! opens it to delete the branch and its commits. In that commit's
 //! review, the workspace opens the same popup through
@@ -548,12 +549,23 @@ impl History {
         }
     }
 
-    /// `r`: open the reword popup on the selected commit. Nothing on a
-    /// branch row.
+    /// `r`: open the reword popup on the selected commit. On an applied
+    /// lane, open it to rename the lane. Nothing on another branch row.
     fn open_reword(&mut self) {
-        self.popup = self
-            .selected_commit()
-            .map(|commit| Popup::Reword(Box::new(RewordPopup::open(commit))));
+        let popup = match self.selected_commit() {
+            Some(commit) => Some(RewordPopup::open(commit)),
+            None => self.renamable_lane().map(|branch| {
+                let push = self.vcs.lane_push(&branch.name);
+                RewordPopup::rename(&branch.name, push)
+            }),
+        };
+        self.popup = popup.map(|popup| Popup::Reword(Box::new(popup)));
+    }
+
+    /// The lane `r` renames: an applied GitButler lane on the branches
+    /// screen. An unapplied branch and the common base are no lanes.
+    fn renamable_lane(&self) -> Option<&Branch> {
+        self.deletable_branch().filter(|branch| branch.id.is_some())
     }
 
     /// The commit `d` drops: a commit of an applied GitButler stack,
@@ -858,7 +870,9 @@ impl Panel for History {
     fn reserves_key(&self, key: KeyCode) -> bool {
         if !self.main_focused {
             let selection_key = match key {
-                KeyCode::Char('r') => self.selected_commit().is_some(),
+                KeyCode::Char('r') => {
+                    self.selected_commit().is_some() || self.renamable_lane().is_some()
+                }
                 KeyCode::Char('d') => {
                     self.droppable_commit().is_some() || self.deletable_branch().is_some()
                 }

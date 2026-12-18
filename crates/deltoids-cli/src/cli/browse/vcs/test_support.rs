@@ -45,7 +45,9 @@ pub(in crate::cli::browse) fn fixture(name: &str) -> PathBuf {
 /// answers `status` with the JSON at `status`, and `branch list` with
 /// the recorded branch list. `reword` saves its stdin to
 /// `reword-message`, and fails with a JSON error when the message
-/// starts with `fail`. `discard` fails when `dir` holds a file
+/// starts with `fail`. A `reword` fails when `dir` holds a file
+/// `reword-error`, printing it to stderr. `config push-remote` answers with the remote in
+/// `dir`'s file `push-remote`, or `origin` when there is none. `discard` fails when `dir` holds a file
 /// `discard-error`, printing it to stderr. `branch delete <name>`
 /// deletes `refs/heads/<name>` when it exists, as the real command
 /// does. A `discard` that succeeds copies `dir`'s file
@@ -60,11 +62,13 @@ pub(in crate::cli::browse) fn stub_but(dir: &Path, status: &Path) -> PathBuf {
 #[cfg(unix)]
 fn but_body(dir: &Path, status: &Path) -> String {
     format!(
-        "workdir=\"$2\"\nshift 3\necho \"$*\" >> '{log}'\ncase \"$1\" in\n  status) cat '{status}' ;;\n  branch)\n    if [ \"$2\" = delete ]; then git -C \"$workdir\" update-ref -d \"refs/heads/$3\" 2>/dev/null; exit 0; fi\n    cat '{branches}' ;;\n  reword)\n    cat > '{message}'\n    case \"$(cat '{message}')\" in\n      fail*) echo '{{\"message\":\"cannot reword this commit\"}}'; exit 1 ;;\n    esac ;;\n  discard)\n    if [ -f '{discard_error}' ]; then cat '{discard_error}' >&2; exit 1; fi\n    if [ -f '{after}' ]; then cp '{after}' '{status}'; fi ;;\nesac\n",
+        "workdir=\"$2\"\nshift 3\necho \"$*\" >> '{log}'\ncase \"$1\" in\n  status) cat '{status}' ;;\n  config) printf '{{\"push_remote\":\"%s\",\"explicit\":false}}\\n' \"$(cat '{push_remote}' 2>/dev/null || echo origin)\" ;;\n  branch)\n    if [ \"$2\" = delete ]; then git -C \"$workdir\" update-ref -d \"refs/heads/$3\" 2>/dev/null; exit 0; fi\n    cat '{branches}' ;;\n  reword)\n    if [ -f '{reword_error}' ]; then cat '{reword_error}' >&2; exit 1; fi\n    cat > '{message}'\n    case \"$(cat '{message}')\" in\n      fail*) echo '{{\"message\":\"cannot reword this commit\"}}'; exit 1 ;;\n    esac ;;\n  discard)\n    if [ -f '{discard_error}' ]; then cat '{discard_error}' >&2; exit 1; fi\n    if [ -f '{after}' ]; then cp '{after}' '{status}'; fi ;;\nesac\n",
         log = dir.join("but.log").display(),
         message = dir.join("reword-message").display(),
+        reword_error = dir.join("reword-error").display(),
         discard_error = dir.join("discard-error").display(),
         after = dir.join("status-after-discard").display(),
+        push_remote = dir.join("push-remote").display(),
         status = status.display(),
         branches = fixture("but-branch-list.json").display(),
     )

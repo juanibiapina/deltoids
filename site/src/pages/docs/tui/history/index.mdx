@@ -86,6 +86,29 @@ page). In a repository that GitButler does not know yet, deltoids runs
   goes through `but`, so `but undo` brings the changes back.
 - Press `r` on a commit to reword it with `but reword`. `but undo`
   brings the old message back.
+- Press `m` on an applied lane to open a popup with the exact commands
+  it can run: `but merge <lane> --yes`, and `but merge <lane> --yes
+  --whole-stack` when the lane shares a stack. It also lists
+  `but move <lane> --above <other>` for each other applied lane, and
+  `but move <lane> --unstack` for a stacked lane.
+- The popup names the target branch. It says whether the land pushes to
+  a remote or stays local, as `but config target` says. It starts on
+  Cancel, because a land can push. Press `k` or `j` to pick a row,
+  `Enter` to run it, or `Esc` to close.
+- Press `m` on a commit of an applied lane to list the other applied
+  lanes. `Enter` runs `but move <commit> -b <lane>`, which puts the
+  commit on top of that lane. With no other lane, the popup says so.
+- The command runs in the background, so the screen keeps drawing. First
+  deltoids reads `but status` again. It runs nothing when the lane or
+  the commit is gone. It also stops when the newest commit of the lane
+  changed since the popup opened. The popup says so, and you press `m`
+  again.
+- When `but` refuses, the popup stays open and shows the error. A failed
+  land shows every line of it, such as a push that the remote rejected.
+  A lane move that leaves a conflict shows the `warning:` line of `but`
+  after the lanes reload.
+- `m` does nothing in git mode, on an unapplied branch, and on the
+  common base.
 - Press `d` on a commit to drop it and its changes with `but discard`.
   Press `Enter` to confirm or `Esc` to cancel. `but undo` brings the
   commit back.

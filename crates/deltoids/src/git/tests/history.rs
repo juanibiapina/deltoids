@@ -312,6 +312,37 @@ fn tree_patch_takes_any_revision() {
     assert!(repo.tree_patch("nope", &tip).is_err());
 }
 
+#[test]
+fn commit_files_list_each_path_a_commit_adds_edits_or_deletes() {
+    let dir = tempfile::tempdir().unwrap();
+    let raw = init_repo(dir.path());
+    let first = [("a.txt", "one\n"), ("c.txt", "gone\n"), ("d.txt", "same\n")];
+    commit_at(dir.path(), &raw, &first, "first", 100);
+    fs::remove_file(dir.path().join("c.txt")).unwrap();
+    let second = [("a.txt", "two\n"), ("b.txt", "new\n")];
+    commit_at(dir.path(), &raw, &second, "second", 200);
+    let id = raw.rev("HEAD");
+    fs::write(dir.path().join("d.txt"), "dirty\n").unwrap();
+
+    let repo = Repo::discover_at(dir.path()).unwrap();
+
+    assert_eq!(repo.commit_files(&id).unwrap(), ["a.txt", "b.txt", "c.txt"]);
+}
+
+#[test]
+fn commit_files_list_a_renamed_file_once_by_its_new_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let raw = init_repo(dir.path());
+    commit_at(dir.path(), &raw, &[("old.txt", "one\ntwo\n")], "first", 100);
+    fs::remove_file(dir.path().join("old.txt")).unwrap();
+    commit_at(dir.path(), &raw, &[("new.txt", "one\ntwo\n")], "move", 200);
+    let id = raw.rev("HEAD");
+
+    let repo = Repo::discover_at(dir.path()).unwrap();
+
+    assert_eq!(repo.commit_files(&id).unwrap(), ["new.txt"]);
+}
+
 fn commit_id(repo: &Fixture) -> String {
     repo.rev("HEAD")
 }
@@ -463,6 +494,23 @@ fn commit_patch_on_a_gitbutler_conflicted_parent_diffs_against_its_auto_resoluti
     assert!(!patch.contains("a.txt"), "{patch}");
     assert!(!patch.contains(".auto-resolution"), "{patch}");
     assert!(!patch.contains(".conflict-"), "{patch}");
+}
+
+#[test]
+fn commit_files_of_and_on_a_gitbutler_conflicted_commit_follow_its_auto_resolution() {
+    let dir = tempfile::tempdir().unwrap();
+    let raw = init_repo(dir.path());
+    let base = tree_of(&raw, &[("a.txt", "one\n")]);
+    let base = commit_tree(&raw, base, None, "base", None);
+    let tree = conflicted_tree(&raw, &[("a.txt", "one\n")], &[("a.txt", "two\n")]);
+    let conflicted = commit_tree(&raw, tree, Some(base.as_str()), CONFLICTED, None);
+    let child = tree_of(&raw, &[("a.txt", "two\n"), ("b.txt", "new\n")]);
+    let child = commit_tree(&raw, child, Some(conflicted.as_str()), "child", None);
+
+    let repo = Repo::discover_at(dir.path()).unwrap();
+
+    assert_eq!(repo.commit_files(&conflicted).unwrap(), ["a.txt"]);
+    assert_eq!(repo.commit_files(&child).unwrap(), ["b.txt"]);
 }
 
 #[test]

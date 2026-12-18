@@ -15,7 +15,7 @@ use ratatui::layout::Rect;
 use deltoids::{Theme, git};
 
 use super::super::confirm::{Choice, ConfirmKey, ConfirmPopup};
-use super::super::vcs::{Branch, Vcs};
+use super::super::vcs::{Branch, Seen, Vcs};
 
 const UNDO: &str = "Run but undo before you edit files to bring it back.";
 const FILE_NOTE: &str = "Drops the file's changes from the commit. but undo brings them back.";
@@ -25,6 +25,9 @@ pub(super) struct DropPopup {
     /// What each row runs, in the order of the rows. A popup without
     /// rows runs the first on `Enter`.
     runs: Vec<Run>,
+    /// The lane or commit as `d` saw it, which a run checks first.
+    /// `None` runs with no check.
+    seen: Option<Seen>,
     popup: ConfirmPopup,
 }
 
@@ -59,6 +62,7 @@ impl DropPopup {
                 Run::DropCommit(commit.id.clone()),
                 Run::Uncommit(commit.id.clone()),
             ],
+            seen: Some(Seen::Commit(commit.id.clone())),
             popup: ConfirmPopup::new(format!("Drop {}", commit.short_id), "choose")
                 .intro(commit.summary.clone())
                 .choices(vec![
@@ -79,6 +83,7 @@ impl DropPopup {
                 commit: commit.id.clone(),
                 path: path.to_string(),
             }],
+            seen: None,
             popup: ConfirmPopup::new(format!("Drop file from {}", commit.short_id), "drop")
                 .intro(path)
                 .muted(commit.summary.clone())
@@ -100,6 +105,7 @@ impl DropPopup {
         if !applied {
             return Self {
                 runs: vec![Run::DeleteBranch(name)],
+                seen: None,
                 popup: popup.note(BRANCH_NOTE),
             };
         }
@@ -107,8 +113,12 @@ impl DropPopup {
             runs: vec![
                 Run::DeleteBranch(name.clone()),
                 Run::Uncommit(name.clone()),
-                Run::Unapply(name),
+                Run::Unapply(name.clone()),
             ],
+            seen: Some(Seen::Lane {
+                name,
+                tip: branch.commits.first().map(|tip| tip.commit.id.clone()),
+            }),
             popup: popup
                 .choices(vec![
                     choice("Delete", "Deletes the branch and its commits."),
@@ -131,6 +141,9 @@ impl DropPopup {
 
     /// Run the row at `index`.
     fn run(&self, index: usize, vcs: &Vcs) -> Result<(), String> {
+        if let Some(seen) = &self.seen {
+            vcs.unchanged(seen)?;
+        }
         match &self.runs[index] {
             Run::DropCommit(commit) => vcs.drop_commit(commit),
             Run::DropFile { commit, path } => vcs.drop_file(commit, path),

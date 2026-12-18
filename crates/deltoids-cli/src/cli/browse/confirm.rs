@@ -114,6 +114,11 @@ impl ConfirmPopup {
         self
     }
 
+    /// Show `text` while the action runs, and nothing on `None`.
+    pub(in crate::cli::browse) fn set_status(&mut self, text: Option<&str>) {
+        self.status = text.map(str::to_string);
+    }
+
     /// Set the rows above "Cancel", and select the first available one,
     /// or "Cancel" when none is.
     pub(in crate::cli::browse) fn choices(mut self, choices: Vec<Choice>) -> Self {

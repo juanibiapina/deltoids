@@ -875,6 +875,19 @@ impl Writer {
             }
         }
     }
+
+    /// Land the applied branch `name` on the target with `but merge`, with
+    /// the branches below it when `whole_stack`. Git mode lands nothing.
+    pub(in crate::cli::browse) fn land(
+        &self,
+        name: &str,
+        whole_stack: bool,
+    ) -> Result<Option<String>, String> {
+        match self.backend {
+            Backend::Git => Err("Only GitButler lands branches".into()),
+            Backend::GitButler => gitbutler::land(&self.but, &self.workdir, name, whole_stack),
+        }
+    }
 }
 
 const NO_STAGING: &str = "GitButler has no staging; changes stay uncommitted";

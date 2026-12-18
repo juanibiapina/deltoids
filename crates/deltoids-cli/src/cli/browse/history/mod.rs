@@ -24,13 +24,14 @@
 //! review, the workspace opens the same popup through
 //! [`History::open_file_drop`] to drop one file's changes from it, then
 //! asks to review the rewritten commit. `m` opens it to move an applied
-//! branch or a commit of one.
+//! branch or a commit of one, and `L` to land an applied branch.
 //!
 //! The lists are a snapshot; [`History::refresh`] re-reads them and keeps
 //! each selection on the same branch or commit.
 
 use std::collections::HashMap;
 use std::process::{Command, Stdio};
+use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -170,6 +171,8 @@ pub(super) struct History {
     review_marks: ReviewMarks,
     /// The open popup, which owns every key.
     popup: Option<Popup>,
+    /// The landing that runs, whose action popup stays open until it ends.
+    landing: Option<JoinHandle<Result<Option<String>, String>>>,
 }
 
 /// A popup over the main view.
@@ -220,6 +223,7 @@ impl History {
             servers: None,
             review_marks: ReviewMarks::default(),
             popup: None,
+            landing: None,
         }
     }
 
@@ -641,6 +645,42 @@ impl History {
         self.popup = Some(Popup::Action(Box::new(popup)));
     }
 
+    /// `L`: open the popup that lands the selected applied branch and the
+    /// branches below it.
+    fn open_land(&mut self) {
+        if let Some(stack) = self.landable_stack() {
+            self.popup = ActionPopup::land(stack).map(|popup| Popup::Action(Box::new(popup)));
+        }
+    }
+
+    /// The selected applied branch and the branches below it. `None` on a
+    /// commit.
+    fn landable_stack(&self) -> Option<&[Branch]> {
+        if self.tree_commit().is_some() {
+            return None;
+        }
+        let (stack, at) = self.selected_stack()?;
+        Some(&stack[at..])
+    }
+
+    /// Take the result of the landing once it ended. Returns whether it did.
+    fn collect_landing(&mut self) -> bool {
+        let Some(landing) = self.landing.take_if(|landing| landing.is_finished()) else {
+            return false;
+        };
+        let result = landing
+            .join()
+            .unwrap_or_else(|_| Err("The landing stopped with no result".into()));
+        if let Some(Popup::Action(popup)) = self.popup.as_mut() {
+            let key = popup.landed(result);
+            if matches!(key, ActionKey::Close { .. }) {
+                self.popup = None;
+            }
+            self.refresh();
+        }
+        true
+    }
+
     /// Whether `d` can drop a file from `commit`: it is the droppable
     /// commit, selected while its review is open.
     pub(super) fn can_drop_from(&self, commit: &git::Commit) -> bool {
@@ -702,6 +742,9 @@ impl History {
     /// watcher. A file drop then asks to review the rewritten commit,
     /// which the refresh selects in place of the old one.
     fn popup_key(&mut self, key: KeyEvent) -> AppCommand {
+        if self.landing.is_some() {
+            return AppCommand::Continue;
+        }
         let file = matches!(&self.popup, Some(Popup::Action(popup)) if popup.drops_file());
         let (close, changed) = match self.popup.as_mut() {
             None => return AppCommand::Continue,
@@ -714,6 +757,13 @@ impl History {
                 ActionKey::Stay => return AppCommand::Continue,
                 ActionKey::Close { ran } => (true, ran),
                 ActionKey::Warned => (false, true),
+                ActionKey::Land { lane, whole_stack } => {
+                    self.landing = self
+                        .vcs
+                        .writer()
+                        .map(|writer| std::thread::spawn(move || writer.land(&lane, whole_stack)));
+                    return AppCommand::Continue;
+                }
             },
         };
         if close {
@@ -897,6 +947,7 @@ impl Panel for History {
             KeyCode::Char('r') => self.open_reword(),
             KeyCode::Char('d') => self.open_drop(),
             KeyCode::Char('m') => self.open_move(),
+            KeyCode::Char('L') => self.open_land(),
             KeyCode::Char('o') => self.open_pull_request(),
             // Shift+J/K scroll the preview, as they scroll the diff from
             // the Files panel.
@@ -943,10 +994,15 @@ impl Panel for History {
     }
 
     fn background(&mut self, active: bool) -> BackgroundWork {
-        self.preview()
+        let landed = self.collect_landing();
+        let mut work = self
+            .preview()
             .map_or_else(BackgroundWork::default, |preview| {
                 preview.background(active)
-            })
+            });
+        work.changed |= landed;
+        work.pending |= self.landing.is_some();
+        work
     }
 
     fn command_target(&self) -> Option<CommandTarget> {
@@ -966,6 +1022,7 @@ impl Panel for History {
                 }
                 KeyCode::Char('o') => self.pull_request_url().is_some(),
                 KeyCode::Char('m') => self.selected_stack().is_some(),
+                KeyCode::Char('L') => self.landable_stack().is_some(),
                 _ => false,
             };
             if selection_key {

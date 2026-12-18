@@ -2710,8 +2710,13 @@ fn a_lane_in_a_stack_offers_to_land_the_whole_stack() {
     let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
 
     press_m_on(&mut workspace, "[upper]");
+    let commands = popup_commands(&mut workspace);
+    let lands: Vec<&String> = commands
+        .iter()
+        .filter(|command| command.starts_with("but merge"))
+        .collect();
     assert_eq!(
-        popup_commands(&mut workspace),
+        lands,
         [
             "but merge upper --yes",
             "but merge upper --yes --whole-stack"
@@ -2973,4 +2978,160 @@ fn a_refused_move_keeps_the_popup_open_with_the_error_of_but() {
     assert_eq!(moves(stubs.path()).len(), 1);
     assert!(workspace.captures_text_input());
     assert!(popup.contains("Cannot move this commit"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn m_on_a_lane_offers_to_stack_it_on_each_other_lane_and_to_unstack_it_when_stacked() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+
+    press_m_on(&mut workspace, "[upper]");
+    assert_eq!(
+        popup_commands(&mut workspace),
+        [
+            "but merge upper --yes",
+            "but merge upper --yes --whole-stack",
+            "but move upper --above feature",
+            "but move upper --above empty",
+            "but move upper --unstack",
+        ]
+    );
+
+    press(&mut workspace, &[KeyCode::Esc]);
+    press_m_on(&mut workspace, "[empty]");
+    assert_eq!(
+        popup_commands(&mut workspace),
+        [
+            "but merge empty --yes",
+            "but move empty --above upper",
+            "but move empty --above feature",
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_on_a_stack_row_moves_the_lane_above_the_other_and_reads_the_workspace_again() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    press_m_on(&mut workspace, "[upper]");
+    // What `but status` shows after the move.
+    after_the_run(dir.path(), stubs.path(), &[]);
+    TestRepo::open(dir.path()).git(&["branch", "moved"]);
+
+    choose(&mut workspace, "--above feature");
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let branches = left_text(&mut workspace);
+    assert_eq!(moves(stubs.path()), ["move upper --above feature"]);
+    assert!(!workspace.captures_text_input());
+    assert!(!branches.contains("[upper]"), "{branches}");
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_on_the_unstack_row_takes_the_lane_out_of_its_stack() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    press_m_on(&mut workspace, "[upper]");
+
+    choose(&mut workspace, "--unstack");
+    press(&mut workspace, &[KeyCode::Enter]);
+    right_text(&mut workspace);
+
+    assert_eq!(moves(stubs.path()), ["move upper --unstack"]);
+    assert!(!workspace.captures_text_input());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lane_move_that_leaves_a_conflict_shows_the_warning_of_but_after_the_refresh() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let warning = "warning: this operation left 1 commit(s) conflicted: 1c3cfab.";
+    let stderr = format!("Moved upper\n{warning}\n");
+    fs::write(stubs.path().join("warning"), stderr).unwrap();
+    press_m_on(&mut workspace, "[upper]");
+    // What `but status` shows after the move: `upper` on its own.
+    let repo = TestRepo::open(dir.path());
+    let upper = status_branch(
+        "up",
+        "upper",
+        &[
+            ("u2", &repo.rev("upper"), "finish upper"),
+            ("u1", &repo.rev("upper~1"), "draft upper"),
+        ],
+    );
+    let lower = status_branch(
+        "fe",
+        "feature",
+        &[("f1", &repo.rev("feature"), "add feature")],
+    );
+    after_the_run(dir.path(), stubs.path(), &[&[upper], &[lower]]);
+    repo.git(&["branch", "moved"]);
+
+    choose(&mut workspace, "--unstack");
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let popup = words(&right_text(&mut workspace));
+    assert_eq!(moves(stubs.path()), ["move upper --unstack"]);
+    assert!(workspace.captures_text_input());
+    assert!(popup.contains(warning), "{popup}");
+    assert!(!popup.contains("Moved upper"), "{popup}");
+    assert_eq!(
+        popup_commands(&mut workspace),
+        ["but merge upper --yes", "but move upper --above feature"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_warning_of_a_lane_move_shows_even_when_the_lane_is_gone_after_the_refresh() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let warning = "warning: this operation left 1 commit(s) conflicted: 1c3cfab.";
+    fs::write(stubs.path().join("warning"), warning).unwrap();
+    press_m_on(&mut workspace, "[upper]");
+    // What `but status` shows after the move: no lane.
+    after_the_run(dir.path(), stubs.path(), &[]);
+    TestRepo::open(dir.path()).git(&["branch", "moved"]);
+
+    choose(&mut workspace, "--unstack");
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let popup = words(&right_text(&mut workspace));
+    assert_eq!(moves(stubs.path()), ["move upper --unstack"]);
+    assert!(workspace.captures_text_input());
+    assert!(popup.contains(warning), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_refused_lane_move_keeps_the_popup_open_with_the_error_of_but() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let error = "Error: Cannot stack upper on empty\n\nHint: Unstack it first\n";
+    fs::write(stubs.path().join("move-error"), error).unwrap();
+    press_m_on(&mut workspace, "[upper]");
+
+    choose(&mut workspace, "--above empty");
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let popup = right_text(&mut workspace);
+    assert_eq!(moves(stubs.path()), ["move upper --above empty"]);
+    assert!(workspace.captures_text_input());
+    assert!(popup.contains("Cannot stack upper on empty"), "{popup}");
 }

@@ -56,7 +56,9 @@ pub(in crate::cli::browse) fn fixture(name: &str) -> PathBuf {
 /// holds a file `merge-hold`, for five seconds at most, and then copies
 /// `dir`'s file `status-after-run`, when there is one, over `status`. A
 /// `move` fails when `dir` holds a file `move-error`, printing it to
-/// stderr. Else it copies `status-after-run` as a `merge` does.
+/// stderr. Else it copies `status-after-run` as a `merge` does, and
+/// prints `dir`'s file `warning`, when there is one, to stderr, as `but`
+/// warns of a conflict that it left.
 #[cfg(unix)]
 pub(in crate::cli::browse) fn stub_but(dir: &Path, status: &Path) -> PathBuf {
     stub_program(&dir.join("but"), &but_body(dir, status))
@@ -66,12 +68,13 @@ pub(in crate::cli::browse) fn stub_but(dir: &Path, status: &Path) -> PathBuf {
 #[cfg(unix)]
 fn but_body(dir: &Path, status: &Path) -> String {
     format!(
-        "workdir=\"$2\"\nshift 3\necho \"$*\" >> '{log}'\ncase \"$1\" in\n  status) cat '{status}' ;;\n  branch)\n    if [ \"$2\" = delete ]; then git -C \"$workdir\" update-ref -d \"refs/heads/$3\" 2>/dev/null; exit 0; fi\n    cat '{branches}' ;;\n  reword)\n    cat > '{message}'\n    case \"$(cat '{message}')\" in\n      fail*) echo '{{\"message\":\"cannot reword this commit\"}}'; exit 1 ;;\n    esac ;;\n  discard)\n    if [ -f '{discard_error}' ]; then cat '{discard_error}' >&2; exit 1; fi\n    if [ -f '{after}' ]; then cp '{after}' '{status}'; fi ;;\n  config) if [ \"$2\" = target ]; then cat '{target}'; fi ;;\n  merge)\n    if [ -f '{merge_error}' ]; then cat '{merge_error}' >&2; exit 1; fi\n    n=0; while [ -f '{merge_hold}' ] && [ $n -lt 100 ]; do sleep 0.05; n=$((n + 1)); done\n    if [ -f '{after_run}' ]; then cp '{after_run}' '{status}'; fi ;;\n  move)\n    if [ -f '{move_error}' ]; then cat '{move_error}' >&2; exit 1; fi\n    if [ -f '{after_run}' ]; then cp '{after_run}' '{status}'; fi ;;\nesac\n",
+        "workdir=\"$2\"\nshift 3\necho \"$*\" >> '{log}'\nwarn() {{ if [ -f '{warning}' ]; then cat '{warning}' >&2; fi; }}\ncase \"$1\" in\n  status) cat '{status}' ;;\n  branch)\n    if [ \"$2\" = delete ]; then git -C \"$workdir\" update-ref -d \"refs/heads/$3\" 2>/dev/null; exit 0; fi\n    cat '{branches}' ;;\n  reword)\n    cat > '{message}'\n    case \"$(cat '{message}')\" in\n      fail*) echo '{{\"message\":\"cannot reword this commit\"}}'; exit 1 ;;\n    esac ;;\n  discard)\n    if [ -f '{discard_error}' ]; then cat '{discard_error}' >&2; exit 1; fi\n    if [ -f '{after}' ]; then cp '{after}' '{status}'; fi ;;\n  config) if [ \"$2\" = target ]; then cat '{target}'; fi ;;\n  merge)\n    if [ -f '{merge_error}' ]; then cat '{merge_error}' >&2; exit 1; fi\n    n=0; while [ -f '{merge_hold}' ] && [ $n -lt 100 ]; do sleep 0.05; n=$((n + 1)); done\n    if [ -f '{after_run}' ]; then cp '{after_run}' '{status}'; fi ;;\n  move)\n    if [ -f '{move_error}' ]; then cat '{move_error}' >&2; exit 1; fi\n    if [ -f '{after_run}' ]; then cp '{after_run}' '{status}'; fi\n    warn ;;\nesac\n",
         log = dir.join("but.log").display(),
         target = dir.join("target.json").display(),
         merge_error = dir.join("merge-error").display(),
         merge_hold = dir.join("merge-hold").display(),
         move_error = dir.join("move-error").display(),
+        warning = dir.join("warning").display(),
         after_run = dir.join("status-after-run").display(),
         message = dir.join("reword-message").display(),
         discard_error = dir.join("discard-error").display(),

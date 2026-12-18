@@ -489,6 +489,15 @@ pub(super) fn move_args<'a>(commit: &'a str, lane: &'a str) -> Vec<&'a str> {
     vec!["move", commit, "-b", lane]
 }
 
+/// The arguments of the `but move` that stacks the lane `branch` above
+/// the lane `base`, or with no `base` takes it out of its stack.
+pub(super) fn move_lane_args<'a>(branch: &'a str, base: Option<&'a str>) -> Vec<&'a str> {
+    match base {
+        Some(base) => vec!["move", branch, "--above", base],
+        None => vec!["move", branch, "--unstack"],
+    }
+}
+
 /// Move `commit` (a full commit id) to the top of `lane` with
 /// [`move_args`].
 pub(super) fn move_commit(
@@ -498,6 +507,17 @@ pub(super) fn move_commit(
     lane: &str,
 ) -> Result<(), String> {
     run(program, workdir, &move_args(commit, lane)).map(drop)
+}
+
+/// Move the lane `branch` with [`move_lane_args`]. A move that leaves a
+/// conflict still succeeds, and gives the `warning:` lines of `but`.
+pub(super) fn move_lane(
+    program: &OsStr,
+    workdir: &Path,
+    branch: &str,
+    base: Option<&str>,
+) -> Result<Option<String>, String> {
+    run_with_warnings(program, workdir, &move_lane_args(branch, base))
 }
 
 /// Land `branch` on the target with [`merge_args`]. `but` refuses what
@@ -545,6 +565,33 @@ fn run_with_input(
         return Ok(stdout);
     }
     Err(failure(&stdout, &String::from_utf8_lossy(&output.stderr)))
+}
+
+/// [`run`], but a success gives the `warning:` lines of stderr, as
+/// [`warnings`] reads them. `but` can exit 0 and warn, for example of a
+/// conflict that it left.
+fn run_with_warnings(
+    program: &OsStr,
+    workdir: &Path,
+    args: &[&str],
+) -> Result<Option<String>, String> {
+    let output = run_to_end(program, workdir, args, None)?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        return Err(failure(&String::from_utf8_lossy(&output.stdout), &stderr));
+    }
+    Ok(warnings(&stderr))
+}
+
+/// The `warning:` lines of `stderr`, one line each, or `None` when it
+/// has none.
+fn warnings(stderr: &str) -> Option<String> {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("warning:"))
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// [`run_with_input`], with every line of `but`'s error on a failure.

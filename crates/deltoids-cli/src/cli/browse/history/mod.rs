@@ -23,8 +23,9 @@
 //! review, the workspace opens the same popup through
 //! [`History::open_file_drop`] to drop one file's changes from it, then
 //! asks to review the rewritten commit. In a GitButler workspace, `m` on
-//! an applied lane opens [`merge::MergePopup`], which runs `but merge` on
-//! a worker thread once the user confirms. `m` on a commit of an applied
+//! an applied lane opens [`merge::MergePopup`], which runs `but merge`,
+//! or the `but move` that stacks the lane above another lane or unstacks
+//! it, on a worker thread once the user confirms. `m` on a commit of an applied
 //! lane opens [`move_commit::MovePopup`], which lists the other applied
 //! lanes and runs `but move <commit> -b <lane>`.
 //!
@@ -630,28 +631,29 @@ impl History {
             .filter(|(branch, _)| branch.id.is_some())
     }
 
-    /// `m`: open the merge popup on the selected applied lane. On a
-    /// commit of an applied lane, open the move popup, which lists the
-    /// other applied lanes.
+    /// `m`: open the merge popup on the selected applied lane, which also
+    /// offers to stack it above each other applied lane. On a commit of
+    /// an applied lane, open the move popup, which lists the other
+    /// applied lanes.
     fn open_merge(&mut self) {
         let Some((branch, stack_size)) = self.selected_lane() else {
             return;
         };
+        let lanes = self.tree.as_ref().map_or_else(
+            |_| Vec::new(),
+            |tree| {
+                tree.applied_lanes()
+                    .filter(|lane| *lane != branch.name)
+                    .map(str::to_string)
+                    .collect()
+            },
+        );
         if let Some(commit) = self.tree_commit() {
-            let lanes = self.tree.as_ref().map_or_else(
-                |_| Vec::new(),
-                |tree| {
-                    tree.applied_lanes()
-                        .filter(|lane| *lane != branch.name)
-                        .map(str::to_string)
-                        .collect()
-                },
-            );
             self.popup = Some(Popup::Move(Box::new(MovePopup::open(commit, lanes))));
             return;
         }
         let target = self.vcs.land_target();
-        let popup = MergePopup::open(&branch.name, stack_size > 1, &target);
+        let popup = MergePopup::open(&branch.name, stack_size > 1, lanes, &target);
         self.popup = Some(Popup::Merge(Box::new(popup)));
     }
 
@@ -664,17 +666,21 @@ impl History {
     }
 
     /// Take the result of the command, when it came. Success closes the
-    /// popup and reads the branches again. A failure shows in the popup.
-    /// Returns whether a result came.
+    /// popup and reads the branches again. A warning then shows as
+    /// [`Self::show_warning`] says. A failure shows in the popup. Returns
+    /// whether a result came.
     fn collect_job(&mut self) -> bool {
         let Some(result) = self.job.as_ref().and_then(Job::poll) else {
             return false;
         };
         self.job = None;
         match result {
-            Ok(()) => {
-                self.popup = None;
+            Ok(warning) => {
+                let ran = self.popup.take();
                 self.refresh();
+                if let Some(warning) = warning {
+                    self.show_warning(warning, ran);
+                }
             }
             Err(error) => match self.popup.as_mut() {
                 Some(Popup::Merge(popup)) => popup.fail(error),
@@ -683,6 +689,22 @@ impl History {
             },
         }
         true
+    }
+
+    /// Show `warning` of a lane move. The merge popup of the selected
+    /// lane opens again, on the branches as read now, and shows it. When
+    /// the selection is no longer a lane, `ran`, the popup that ran the
+    /// move, shows it.
+    fn show_warning(&mut self, warning: String, ran: Option<Popup>) {
+        if self.tree_commit().is_none() {
+            self.open_merge();
+        }
+        if self.popup.is_none() {
+            self.popup = ran;
+        }
+        if let Some(Popup::Merge(popup)) = self.popup.as_mut() {
+            popup.fail(warning);
+        }
     }
 
     pub(super) fn has_popup(&self) -> bool {
@@ -724,8 +746,13 @@ impl History {
                 MergeKey::Stay => return AppCommand::Continue,
                 MergeKey::Close => false,
                 MergeKey::Run { branch, action } => {
-                    let LaneAction::Land { whole_stack } = action;
-                    self.start_job(move |writer| writer.land(&branch, whole_stack));
+                    self.start_job(move |writer| match action {
+                        LaneAction::Land { whole_stack } => {
+                            writer.land(&branch, whole_stack).map(|()| None)
+                        }
+                        LaneAction::StackAbove(base) => writer.move_lane(&branch, Some(&base)),
+                        LaneAction::Unstack => writer.move_lane(&branch, None),
+                    });
                     return AppCommand::Continue;
                 }
             },
@@ -733,7 +760,7 @@ impl History {
                 MoveKey::Stay => return AppCommand::Continue,
                 MoveKey::Close => false,
                 MoveKey::Run { commit, lane } => {
-                    self.start_job(move |writer| writer.move_commit(&commit, &lane));
+                    self.start_job(move |writer| writer.move_commit(&commit, &lane).map(|()| None));
                     return AppCommand::Continue;
                 }
             },

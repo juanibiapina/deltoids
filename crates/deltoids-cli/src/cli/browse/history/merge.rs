@@ -1,5 +1,7 @@
 //! The merge popup: `m` on an applied GitButler lane shows the
-//! `but merge` commands that land it, and where the land goes.
+//! `but merge` commands that land it, and where the land goes. It also
+//! shows the `but move` commands that stack the lane above another lane,
+//! or take it out of its stack.
 
 use crossterm::event::KeyCode;
 use ratatui::Frame;
@@ -22,6 +24,10 @@ pub(super) struct MergePopup {
 pub(super) enum LaneAction {
     /// Land it, alone or with its whole stack.
     Land { whole_stack: bool },
+    /// Stack it above this other lane.
+    StackAbove(String),
+    /// Take it out of its stack.
+    Unstack,
 }
 
 /// What a key did to the popup.
@@ -36,13 +42,23 @@ pub(super) enum MergeKey {
 
 impl MergePopup {
     /// The popup for `branch`, with "Cancel" selected, because a land
-    /// can push. A lane that shares its stack can also
-    /// land the whole stack. `target` is where the land goes, read when
-    /// the popup opens.
-    pub(super) fn open(branch: &str, stacked: bool, target: &Result<LandTarget, String>) -> Self {
+    /// can push. A lane that shares its stack can also land the whole
+    /// stack, or leave the stack. Each lane of `others` gives a row that
+    /// stacks `branch` above it. `target` is where the land goes, read
+    /// when the popup opens.
+    pub(super) fn open(
+        branch: &str,
+        stacked: bool,
+        others: Vec<String>,
+        target: &Result<LandTarget, String>,
+    ) -> Self {
         let mut actions = vec![LaneAction::Land { whole_stack: false }];
         if stacked {
             actions.push(LaneAction::Land { whole_stack: true });
+        }
+        actions.extend(others.into_iter().map(LaneAction::StackAbove));
+        if stacked {
+            actions.push(LaneAction::Unstack);
         }
         let choices = actions
             .iter()
@@ -92,6 +108,8 @@ impl LaneAction {
     fn command(&self, branch: &str) -> String {
         match self {
             Self::Land { whole_stack } => Vcs::land_command(branch, *whole_stack),
+            Self::StackAbove(base) => Vcs::move_lane_command(branch, Some(base)),
+            Self::Unstack => Vcs::move_lane_command(branch, None),
         }
     }
 }

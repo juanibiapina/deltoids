@@ -2,8 +2,9 @@
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-/// What the work gave: success, or why it failed.
-pub(super) type Outcome = Result<(), String>;
+/// What the work gave: on success, a warning to show when it has one,
+/// or else why it failed.
+pub(super) type Outcome = Result<Option<String>, String>;
 
 /// Work that runs on a worker thread, and its result once it comes.
 pub(super) struct Job {

@@ -2182,6 +2182,47 @@ fn uncommit_and_unapply_on_a_lane_run_on_it_by_its_name() {
 
 #[cfg(unix)]
 #[test]
+fn a_run_that_leaves_a_conflict_shows_the_warning_of_but_after_the_refresh() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    let repo = TestRepo::open(dir.path());
+    let warning = "warning: this operation left 1 commit(s) conflicted: 1c3cfab. \
+                   Resolve with `but resolve`, or back out with `but undo`.";
+    fs::write(stubs.path().join("warning"), format!("{warning}\n")).unwrap();
+
+    for (row, keys, run) in [
+        (
+            "u1 draft upper",
+            vec![KeyCode::Down, KeyCode::Enter],
+            format!("uncommit {}", repo.rev("upper~1")),
+        ),
+        (
+            "[feature]",
+            vec![KeyCode::Enter],
+            "branch delete feature".to_string(),
+        ),
+    ] {
+        select_row(&mut workspace, row);
+        press(&mut workspace, &[KeyCode::Char('d')]);
+        // A ref moves, so the refresh reads `but status` again.
+        repo.git(&["branch", &format!("moved-{}", run.len())]);
+        press(&mut workspace, &keys);
+
+        let popup = popup_words(&mut workspace);
+        let log = crate::cli::browse::vcs::test_support::but_log(stubs.path());
+        let after: Vec<&String> = log.iter().skip_while(|line| **line != run).collect();
+        assert!(after.iter().any(|line| *line == "status"), "{log:#?}");
+        assert!(workspace.captures_text_input(), "{row}");
+        assert!(popup.contains(warning), "{popup}");
+        assert_eq!(drop_rows(&mut workspace), Vec::<String>::new());
+        press(&mut workspace, &[KeyCode::Enter]);
+        assert!(!workspace.captures_text_input(), "{row}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn the_drop_popup_runs_nothing_when_the_lane_or_the_commit_changed_since_d() {
     let dir = fixture();
     let stubs = tempfile::tempdir().unwrap();

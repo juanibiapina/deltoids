@@ -412,28 +412,45 @@ pub(super) fn discard(
 }
 
 /// Drop `commit` and its changes from its branch with `but discard`,
-/// rebasing the commits above it.
-pub(super) fn discard_commit(program: &OsStr, workdir: &Path, commit: &str) -> Result<(), String> {
-    run(program, workdir, &["discard", commit]).map(drop)
+/// rebasing the commits above it. Gives the `warning:` lines of `but`.
+pub(super) fn discard_commit(
+    program: &OsStr,
+    workdir: &Path,
+    commit: &str,
+) -> Result<Option<String>, String> {
+    run_with_warnings(program, workdir, &["discard", commit])
 }
 
 /// Delete the branch `name` and its commits with `but branch delete`:
 /// an applied branch leaves the workspace, an unapplied one loses its
-/// ref. `but undo` brings either back.
-pub(super) fn delete_branch(program: &OsStr, workdir: &Path, name: &str) -> Result<(), String> {
-    run(program, workdir, &["branch", "delete", name]).map(drop)
+/// ref. `but undo` brings either back. Gives the `warning:` lines of
+/// `but`.
+pub(super) fn delete_branch(
+    program: &OsStr,
+    workdir: &Path,
+    name: &str,
+) -> Result<Option<String>, String> {
+    run_with_warnings(program, workdir, &["branch", "delete", name])
 }
 
 /// Uncommit `target` with `but uncommit`, and keep its changes as
-/// uncommitted changes.
-pub(super) fn uncommit(program: &OsStr, workdir: &Path, target: &str) -> Result<(), String> {
-    run(program, workdir, &["uncommit", target]).map(drop)
+/// uncommitted changes. Gives the `warning:` lines of `but`.
+pub(super) fn uncommit(
+    program: &OsStr,
+    workdir: &Path,
+    target: &str,
+) -> Result<Option<String>, String> {
+    run_with_warnings(program, workdir, &["uncommit", target])
 }
 
 /// Take the branch `name` and its stack out of the workspace with
-/// `but unapply`.
-pub(super) fn unapply(program: &OsStr, workdir: &Path, name: &str) -> Result<(), String> {
-    run(program, workdir, &["unapply", name]).map(drop)
+/// `but unapply`. Gives the `warning:` lines of `but`.
+pub(super) fn unapply(
+    program: &OsStr,
+    workdir: &Path,
+    name: &str,
+) -> Result<Option<String>, String> {
+    run_with_warnings(program, workdir, &["unapply", name])
 }
 
 /// Check that `but status` still lists `seen` as it was. Else the
@@ -555,6 +572,33 @@ fn run_with_input(
         return Ok(stdout);
     }
     Err(failure(&stdout, &String::from_utf8_lossy(&output.stderr)))
+}
+
+/// [`run`], but a success gives the `warning:` lines of stderr, as
+/// [`warnings`] reads them. `but` can exit 0 and warn, for example of a
+/// conflict that it left.
+fn run_with_warnings(
+    program: &OsStr,
+    workdir: &Path,
+    args: &[&str],
+) -> Result<Option<String>, String> {
+    let output = run_to_end(program, workdir, args, None)?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        return Err(failure(&String::from_utf8_lossy(&output.stdout), &stderr));
+    }
+    Ok(warnings(&stderr))
+}
+
+/// The `warning:` lines of `stderr`, one line each, or `None` when it
+/// has none.
+fn warnings(stderr: &str) -> Option<String> {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("warning:"))
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// Run `but -C <workdir> --json <args>` to its end, with `input` on

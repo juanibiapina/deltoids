@@ -632,6 +632,10 @@ impl History {
             Some(Popup::Drop(popup)) => match popup.handle_key(key, &self.vcs) {
                 DropKey::Stay => return AppCommand::Continue,
                 DropKey::Close { dropped } => dropped,
+                DropKey::Warned => {
+                    self.refresh();
+                    return AppCommand::Continue;
+                }
             },
         };
         self.popup = None;

@@ -535,8 +535,11 @@ impl Vcs {
     /// Drop `commit` (a full commit id) and its changes from its branch,
     /// rebasing the commits above it: `but discard` in a GitButler
     /// workspace, where `but undo` brings the commit back. Git mode drops
-    /// no commits.
-    pub(in crate::cli::browse) fn drop_commit(&self, commit: &str) -> Result<(), String> {
+    /// no commits. A drop that ran can give a warning of `but`.
+    pub(in crate::cli::browse) fn drop_commit(
+        &self,
+        commit: &str,
+    ) -> Result<Option<String>, String> {
         let workdir = self.gitbutler_workdir("Only GitButler drops commits", "drop a commit")?;
         gitbutler::discard_commit(&self.but, workdir, commit)
     }
@@ -552,8 +555,12 @@ impl Vcs {
 
     /// Delete the branch `name` and its commits: `but branch delete` in
     /// a GitButler workspace, applied or not, where `but undo` brings it
-    /// back. Git mode deletes no branches.
-    pub(in crate::cli::browse) fn delete_branch(&self, name: &str) -> Result<(), String> {
+    /// back. Git mode deletes no branches. A delete that ran can give a
+    /// warning of `but`.
+    pub(in crate::cli::browse) fn delete_branch(
+        &self,
+        name: &str,
+    ) -> Result<Option<String>, String> {
         let workdir =
             self.gitbutler_workdir("Only GitButler deletes branches", "delete a branch")?;
         gitbutler::delete_branch(&self.but, workdir, name)
@@ -562,16 +569,18 @@ impl Vcs {
     /// Uncommit `target`, a full commit id or a branch name, and keep
     /// its changes as uncommitted changes: `but uncommit` in a GitButler
     /// workspace, where `but undo` brings it back. An uncommitted branch
-    /// is gone. Git mode uncommits nothing.
-    pub(in crate::cli::browse) fn uncommit(&self, target: &str) -> Result<(), String> {
+    /// is gone. Git mode uncommits nothing. An uncommit that ran can give
+    /// a warning of `but`.
+    pub(in crate::cli::browse) fn uncommit(&self, target: &str) -> Result<Option<String>, String> {
         let workdir = self.gitbutler_workdir("Only GitButler uncommits", "uncommit")?;
         gitbutler::uncommit(&self.but, workdir, target)
     }
 
     /// Take the applied branch `name` and its stack out of the
     /// workspace: `but unapply` in a GitButler workspace, where
-    /// `but apply` brings it back. Git mode unapplies nothing.
-    pub(in crate::cli::browse) fn unapply(&self, name: &str) -> Result<(), String> {
+    /// `but apply` brings it back. Git mode unapplies nothing. An unapply
+    /// that ran can give a warning of `but`.
+    pub(in crate::cli::browse) fn unapply(&self, name: &str) -> Result<Option<String>, String> {
         let workdir = self.gitbutler_workdir("Only GitButler unapplies branches", "unapply")?;
         gitbutler::unapply(&self.but, workdir, name)
     }

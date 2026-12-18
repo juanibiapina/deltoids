@@ -1526,6 +1526,167 @@ fn reviewing_workspace_with_a_long_pr(dir: &Path) -> (Workspace, tempfile::TempD
     reviewing_workspace_with(dir, stubs, &path)
 }
 
+/// The URL of PR #31 in `but-branch-show-review.json`.
+#[cfg(unix)]
+const PR_URL: &str = "https://github.com/juanibiapina/deltoids/pull/31";
+
+/// [`reviewing_workspace`] once the review of PR #31 is in, with URLs
+/// that open with `opener`. The returned directory holds the stubbed
+/// `but`; keep it alive.
+#[cfg(unix)]
+fn pull_request_workspace(dir: &Path, opener: &Path) -> (Workspace, tempfile::TempDir) {
+    let (mut workspace, but) = reviewing_workspace(dir);
+    open_urls_with(&mut workspace, opener);
+    main_view_on_the_reviewed_lane(&mut workspace);
+    (workspace, but)
+}
+
+/// Open URLs in `workspace` with `opener`.
+#[cfg(unix)]
+fn open_urls_with(workspace: &mut Workspace, opener: &Path) {
+    let branches = workspace.status.branches_mut().unwrap();
+    branches.open_urls_with(opener.as_os_str().to_os_string());
+}
+
+/// Select the row that holds `text`, and press `o`.
+#[cfg(unix)]
+fn press_o_on(workspace: &mut Workspace, text: &str) {
+    select_row(workspace, text);
+    press(workspace, &[KeyCode::Char('o')]);
+}
+
+/// A stand-in for `open` or `xdg-open` in `dir`. Each run adds a line
+/// to `opened.log` with each argument in brackets, such as `[url]`.
+#[cfg(unix)]
+fn stub_opener(dir: &Path) -> std::path::PathBuf {
+    let log = dir.join("opened.log");
+    crate::test_stub::stub_program(
+        &dir.join("opener"),
+        &format!("{{ printf '[%s]' \"$@\"; echo; }} >> '{}'\n", log.display()),
+    )
+}
+
+/// The lines of the opener stand-in in `dir`, once `count` lines are
+/// there or 5 seconds passed.
+#[cfg(unix)]
+fn opened(dir: &Path, count: usize) -> Vec<String> {
+    let start = std::time::Instant::now();
+    loop {
+        let lines: Vec<String> = fs::read_to_string(dir.join("opened.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        if lines.len() >= count || start.elapsed() > std::time::Duration::from_secs(5) {
+            return lines;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn o_on_a_lane_opens_its_pull_request_in_the_browser() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let opener = stub_opener(stubs.path());
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+
+    press_o_on(&mut workspace, "[fix-tui-terminal-query]");
+
+    assert_eq!(opened(stubs.path(), 1), [format!("[{PR_URL}]")]);
+    assert!(!workspace.captures_text_input());
+}
+
+/// The words of `text`, one space apart, without the borders of a
+/// popup, so a test can find a message that wraps.
+#[cfg(unix)]
+fn words(text: &str) -> String {
+    text.split(|c: char| c.is_whitespace() || c == '│')
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(unix)]
+#[test]
+fn an_opener_that_cannot_start_shows_why_in_a_popup() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let missing = missing_opener(stubs.path());
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &missing);
+
+    press_o_on(&mut workspace, "[fix-tui-terminal-query]");
+
+    assert!(workspace.captures_text_input());
+    let popup = words(&right_text(&mut workspace));
+    assert!(
+        popup.contains("Open the PR of fix-tui-terminal-query"),
+        "{popup}"
+    );
+    assert!(popup.contains("Cannot start "), "{popup}");
+    assert!(popup.contains("No such file or directory"), "{popup}");
+    press(&mut workspace, &[KeyCode::Char('x')]);
+    assert!(!workspace.captures_text_input());
+}
+
+/// An opener that cannot start, in `stubs`: an `o` that acts shows a
+/// popup at once.
+#[cfg(unix)]
+fn missing_opener(stubs: &Path) -> std::path::PathBuf {
+    stubs.join("no-opener")
+}
+
+#[cfg(unix)]
+#[test]
+fn o_does_nothing_on_a_commit_of_a_lane_with_a_pull_request_or_on_the_base() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let opener = missing_opener(stubs.path());
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+
+    for row in ["Note the TUI color query fix", "(common base"] {
+        press_o_on(&mut workspace, row);
+        let right = right_text(&mut workspace);
+        assert!(!workspace.captures_text_input(), "{row}: {right}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn o_beats_a_custom_command_only_on_a_lane_with_the_url_of_a_pull_request() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let opener = missing_opener(stubs.path());
+    let (mut workspace, _but) = pull_request_workspace(dir.path(), &opener);
+    let reserved = |workspace: &mut Workspace, text: &str| {
+        select_row(workspace, text);
+        workspace.reserves_key(KeyCode::Char('o'))
+    };
+
+    assert!(reserved(&mut workspace, "[fix-tui-terminal-query]"));
+    assert!(!reserved(&mut workspace, "Note the TUI color query fix"));
+    assert!(!reserved(&mut workspace, "[feat-tui-repo-config]"));
+    assert!(!reserved(&mut workspace, "(common base"));
+}
+
+#[cfg(unix)]
+#[test]
+fn o_does_nothing_on_a_lane_without_the_url_of_a_pull_request() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    // `but status` gives the number of the PR, and no URL.
+    let status = but_fixture("but-status-review.json");
+    let mut workspace = gitbutler_workspace(dir.path(), stubs.path(), &status);
+    open_urls_with(&mut workspace, &missing_opener(stubs.path()));
+    show(&mut workspace, '2');
+
+    for lane in ["[feat-tui-repo-config]", "[fix-tui-terminal-query] #31"] {
+        press_o_on(&mut workspace, lane);
+        assert!(!workspace.captures_text_input(), "{lane}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn the_cursor_skips_rows_that_are_not_branches_or_commits() {

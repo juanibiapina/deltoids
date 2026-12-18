@@ -88,6 +88,10 @@ pub(super) const KEY_SECTIONS: &[HelpSection] = &[
                 "d",
                 "in a commit review, drop the selected file (GitButler)",
             ),
+            (
+                "o",
+                "open the lane's pull request in the browser (GitButler)",
+            ),
         ],
     },
     HelpSection {

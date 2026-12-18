@@ -40,6 +40,7 @@ use ratatui::widgets::Paragraph;
 use deltoids::render_tui::rgb_to_color;
 use deltoids::{Theme, git};
 
+use super::confirm::ConfirmPopup;
 use super::double_click::DoubleClick;
 use super::files::{ReviewMarks, Snapshot, SnapshotPanel, pull_request_header};
 use super::mode::{AppCommand, BackgroundWork, CommandTarget, DrawBudget};
@@ -49,12 +50,14 @@ use super::status::{self, Section};
 use super::vcs::{Backend, Branch, PullRequest, Vcs};
 use crate::pull_request::PullRequestInfo;
 
+mod browser;
 mod cursor;
 mod drop;
 mod log_view;
 mod reword;
 mod tree;
 
+use browser::Browser;
 use cursor::Cursor;
 use drop::{DropKey, DropPopup};
 use log_view::LogView;
@@ -167,12 +170,17 @@ pub(super) struct History {
     review_marks: ReviewMarks,
     /// The open popup, which owns every key.
     popup: Option<Popup>,
+    /// Opens the pull request of a lane.
+    browser: Browser,
 }
 
 /// A popup over the main view.
 enum Popup {
     Reword(Box<RewordPopup>),
     Drop(Box<DropPopup>),
+    /// A message with no action. Its footer names only Enter and Esc,
+    /// but any key closes it.
+    Notice(Box<ConfirmPopup>),
 }
 
 impl History {
@@ -190,6 +198,12 @@ impl History {
     ) -> Self {
         self.servers = servers;
         self
+    }
+
+    /// Open URLs with `program` in place of the opener of the platform.
+    #[cfg(all(test, unix))]
+    pub(in crate::cli::browse) fn open_urls_with(&mut self, program: std::ffi::OsString) {
+        self.browser = Browser::with_program(program);
     }
 
     /// The branches panel.
@@ -217,6 +231,7 @@ impl History {
             servers: None,
             review_marks: ReviewMarks::default(),
             popup: None,
+            browser: Browser::default(),
         }
     }
 
@@ -603,6 +618,28 @@ impl History {
         true
     }
 
+    /// `o`: open the pull request of the selected lane in the browser.
+    /// A failure to start the browser shows in a popup.
+    fn open_pull_request(&mut self) {
+        let Some((branch, url)) = self.selected_pull_request() else {
+            return;
+        };
+        if let Err(error) = self.browser.open(url) {
+            let mut popup =
+                ConfirmPopup::new(format!("Open the PR of {}", branch.name), "close").intro(url);
+            popup.fail(error);
+            self.popup = Some(Popup::Notice(Box::new(popup)));
+        }
+    }
+
+    /// The selected lane and the URL of its pull request. `None` on a
+    /// row with no such URL.
+    fn selected_pull_request(&self) -> Option<(&Branch, &str)> {
+        let branch = self.selected_branch()?;
+        let url = branch.pr.as_ref()?.url.as_deref()?;
+        Some((branch, url))
+    }
+
     pub(super) fn has_popup(&self) -> bool {
         self.popup.is_some()
     }
@@ -612,6 +649,7 @@ impl History {
         match self.popup.as_mut() {
             Some(Popup::Reword(popup)) => popup.draw(frame, area, theme),
             Some(Popup::Drop(popup)) => popup.draw(frame, area, theme),
+            Some(Popup::Notice(popup)) => popup.draw(frame, area, theme),
             None => {}
         }
     }
@@ -633,6 +671,7 @@ impl History {
                 DropKey::Stay => return AppCommand::Continue,
                 DropKey::Close { dropped } => dropped,
             },
+            Some(Popup::Notice(_)) => false,
         };
         self.popup = None;
         if changed {
@@ -798,6 +837,7 @@ impl Panel for History {
             KeyCode::Enter => self.open_selected(),
             KeyCode::Char('r') => self.open_reword(),
             KeyCode::Char('d') => self.open_drop(),
+            KeyCode::Char('o') => self.open_pull_request(),
             // Shift+J/K scroll the preview, as they scroll the diff from
             // the Files panel.
             KeyCode::Char('J' | 'K') => return self.forward_key(key, height),
@@ -862,6 +902,7 @@ impl Panel for History {
                 KeyCode::Char('d') => {
                     self.droppable_commit().is_some() || self.deletable_branch().is_some()
                 }
+                KeyCode::Char('o') => self.selected_pull_request().is_some(),
                 _ => false,
             };
             if selection_key {

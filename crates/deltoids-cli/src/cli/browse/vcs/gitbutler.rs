@@ -484,6 +484,22 @@ pub(super) fn merge_args(branch: &str, whole_stack: bool) -> Vec<&str> {
     args
 }
 
+/// The arguments of the `but move` that puts `commit` on top of `lane`.
+pub(super) fn move_args<'a>(commit: &'a str, lane: &'a str) -> Vec<&'a str> {
+    vec!["move", commit, "-b", lane]
+}
+
+/// Move `commit` (a full commit id) to the top of `lane` with
+/// [`move_args`].
+pub(super) fn move_commit(
+    program: &OsStr,
+    workdir: &Path,
+    commit: &str,
+    lane: &str,
+) -> Result<(), String> {
+    run(program, workdir, &move_args(commit, lane)).map(drop)
+}
+
 /// Land `branch` on the target with [`merge_args`]. `but` refuses what
 /// cannot land, and its whole message is the error.
 pub(super) fn land(

@@ -24,7 +24,9 @@
 //! [`History::open_file_drop`] to drop one file's changes from it, then
 //! asks to review the rewritten commit. In a GitButler workspace, `m` on
 //! an applied lane opens [`merge::MergePopup`], which runs `but merge` on
-//! a worker thread once the user confirms.
+//! a worker thread once the user confirms. `m` on a commit of an applied
+//! lane opens [`move_commit::MovePopup`], which lists the other applied
+//! lanes and runs `but move <commit> -b <lane>`.
 //!
 //! The lists are a snapshot; [`History::refresh`] re-reads them and keeps
 //! each selection on the same branch or commit.
@@ -56,6 +58,7 @@ mod drop;
 mod job;
 mod log_view;
 mod merge;
+mod move_commit;
 mod reword;
 mod tree;
 
@@ -64,6 +67,7 @@ use drop::{DropKey, DropPopup};
 use job::Job;
 use log_view::LogView;
 use merge::{LaneAction, MergeKey, MergePopup};
+use move_commit::{MoveKey, MovePopup};
 use reword::{RewordKey, RewordPopup};
 use tree::{Key, Tree};
 
@@ -173,8 +177,8 @@ pub(super) struct History {
     review_marks: ReviewMarks,
     /// The open popup, which owns every key.
     popup: Option<Popup>,
-    /// The command of the merge popup that runs on a worker thread,
-    /// until its result comes.
+    /// The command of the merge or the move popup that runs on a worker
+    /// thread, until its result comes.
     job: Option<Job>,
 }
 
@@ -183,6 +187,7 @@ enum Popup {
     Reword(Box<RewordPopup>),
     Drop(Box<DropPopup>),
     Merge(Box<MergePopup>),
+    Move(Box<MovePopup>),
 }
 
 impl History {
@@ -625,11 +630,26 @@ impl History {
             .filter(|(branch, _)| branch.id.is_some())
     }
 
-    /// `m`: open the merge popup on the selected applied lane.
+    /// `m`: open the merge popup on the selected applied lane. On a
+    /// commit of an applied lane, open the move popup, which lists the
+    /// other applied lanes.
     fn open_merge(&mut self) {
         let Some((branch, stack_size)) = self.selected_lane() else {
             return;
         };
+        if let Some(commit) = self.tree_commit() {
+            let lanes = self.tree.as_ref().map_or_else(
+                |_| Vec::new(),
+                |tree| {
+                    tree.applied_lanes()
+                        .filter(|lane| *lane != branch.name)
+                        .map(str::to_string)
+                        .collect()
+                },
+            );
+            self.popup = Some(Popup::Move(Box::new(MovePopup::open(commit, lanes))));
+            return;
+        }
         let target = self.vcs.land_target();
         let popup = MergePopup::open(&branch.name, stack_size > 1, &target);
         self.popup = Some(Popup::Merge(Box::new(popup)));
@@ -656,11 +676,11 @@ impl History {
                 self.popup = None;
                 self.refresh();
             }
-            Err(error) => {
-                if let Some(Popup::Merge(popup)) = self.popup.as_mut() {
-                    popup.fail(error);
-                }
-            }
+            Err(error) => match self.popup.as_mut() {
+                Some(Popup::Merge(popup)) => popup.fail(error),
+                Some(Popup::Move(popup)) => popup.fail(error),
+                _ => {}
+            },
         }
         true
     }
@@ -675,6 +695,7 @@ impl History {
             Some(Popup::Reword(popup)) => popup.draw(frame, area, theme),
             Some(Popup::Drop(popup)) => popup.draw(frame, area, theme),
             Some(Popup::Merge(popup)) => popup.draw(frame, area, theme),
+            Some(Popup::Move(popup)) => popup.draw(frame, area, theme),
             None => {}
         }
     }
@@ -705,6 +726,14 @@ impl History {
                 MergeKey::Run { branch, action } => {
                     let LaneAction::Land { whole_stack } = action;
                     self.start_job(move |writer| writer.land(&branch, whole_stack));
+                    return AppCommand::Continue;
+                }
+            },
+            Some(Popup::Move(popup)) => match popup.handle_key(key.code) {
+                MoveKey::Stay => return AppCommand::Continue,
+                MoveKey::Close => false,
+                MoveKey::Run { commit, lane } => {
+                    self.start_job(move |writer| writer.move_commit(&commit, &lane));
                     return AppCommand::Continue;
                 }
             },

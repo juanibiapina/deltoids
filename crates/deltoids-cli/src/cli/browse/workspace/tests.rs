@@ -2778,7 +2778,7 @@ fn m_does_nothing_in_git_mode_on_an_unapplied_branch_or_on_the_common_base() {
     let based = based_fixture();
     let mut git = workspace(based.path());
     show(&mut git, '2');
-    for text in ["[main]", "(common base"] {
+    for text in ["[main]", "shout greeting", "(common base"] {
         press_m_on(&mut git, text);
         assert!(!git.captures_text_input(), "{text}");
     }
@@ -2800,13 +2800,14 @@ fn m_does_nothing_in_git_mode_on_an_unapplied_branch_or_on_the_common_base() {
 
 #[cfg(unix)]
 #[test]
-fn m_is_reserved_only_on_an_applied_lane_in_the_side_list() {
+fn m_is_reserved_only_on_an_applied_lane_or_its_commits_in_the_side_list() {
     let dir = fixture();
     let stubs = tempfile::tempdir().unwrap();
     let status = feature_status(dir.path());
     let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
     for (text, reserved) in [
         ("[feature]", true),
+        ("abcd add feature", true),
         ("parked", false),
         ("(common base", false),
     ] {
@@ -2883,4 +2884,93 @@ fn the_merge_popup_starts_on_cancel_because_a_land_can_push() {
 
     assert!(!workspace.captures_text_input());
     assert_eq!(merges(stubs.path()), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn m_on_a_commit_row_offers_to_move_the_commit_to_another_lane() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let commit = TestRepo::open(dir.path()).rev("upper");
+
+    press_m_on(&mut workspace, "u2 finish upper");
+
+    let popup = words(&right_text(&mut workspace));
+    assert!(popup.contains(&format!("Move {}", &commit[..7])), "{popup}");
+    assert!(popup.contains("feature empty Cancel"), "{popup}");
+    assert!(
+        popup.contains(&format!("but move {commit} -b feature")),
+        "{popup}"
+    );
+}
+
+/// The `move` command lines that the stand-in in `stubs` ran.
+#[cfg(unix)]
+fn moves(stubs: &Path) -> Vec<String> {
+    crate::cli::browse::vcs::test_support::but_log(stubs)
+        .into_iter()
+        .filter(|line| line.starts_with("move"))
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_on_a_lane_moves_the_commit_by_its_full_id_and_reads_the_workspace_again() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let commit = TestRepo::open(dir.path()).rev("upper");
+    press_m_on(&mut workspace, "u2 finish upper");
+    // What `but status` shows after the move.
+    after_the_run(dir.path(), stubs.path(), &[]);
+    TestRepo::open(dir.path()).git(&["branch", "moved"]);
+
+    choose(&mut workspace, "empty");
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let branches = left_text(&mut workspace);
+    assert_eq!(moves(stubs.path()), [format!("move {commit} -b empty")]);
+    assert!(!workspace.captures_text_input());
+    assert!(!branches.contains("[upper]"), "{branches}");
+}
+
+#[cfg(unix)]
+#[test]
+fn with_no_other_lane_the_move_popup_says_so_and_enter_closes_it() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    press_m_on(&mut workspace, "abcd add feature");
+
+    let popup = words(&right_text(&mut workspace));
+    assert!(popup.contains("No other lane to move it to"), "{popup}");
+    assert!(popup.contains("Enter close · Esc cancel"), "{popup}");
+
+    press(&mut workspace, &[KeyCode::Enter]);
+    right_text(&mut workspace);
+    assert!(!workspace.captures_text_input());
+    assert_eq!(moves(stubs.path()), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_refused_move_keeps_the_popup_open_with_the_error_of_but() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let error = "Error: Cannot move this commit\n\nHint: Move the commit above it first\n";
+    fs::write(stubs.path().join("move-error"), error).unwrap();
+    press_m_on(&mut workspace, "u2 finish upper");
+
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let popup = right_text(&mut workspace);
+    assert_eq!(moves(stubs.path()).len(), 1);
+    assert!(workspace.captures_text_input());
+    assert!(popup.contains("Cannot move this commit"), "{popup}");
 }

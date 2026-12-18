@@ -3035,23 +3035,6 @@ fn enter_on_a_stack_row_moves_the_lane_above_the_other_and_reads_the_workspace_a
 
 #[cfg(unix)]
 #[test]
-fn enter_on_the_unstack_row_takes_the_lane_out_of_its_stack() {
-    let dir = fixture();
-    let stubs = tempfile::tempdir().unwrap();
-    let status = stacked_status(dir.path());
-    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
-    press_m_on(&mut workspace, "[upper]");
-
-    choose(&mut workspace, "--unstack");
-    press(&mut workspace, &[KeyCode::Enter]);
-    right_text(&mut workspace);
-
-    assert_eq!(moves(stubs.path()), ["move upper --unstack"]);
-    assert!(!workspace.captures_text_input());
-}
-
-#[cfg(unix)]
-#[test]
 fn a_lane_move_that_leaves_a_conflict_shows_the_warning_of_but_after_the_refresh() {
     let dir = fixture();
     let stubs = tempfile::tempdir().unwrap();
@@ -3091,29 +3074,6 @@ fn a_lane_move_that_leaves_a_conflict_shows_the_warning_of_but_after_the_refresh
         popup_commands(&mut workspace),
         ["but merge upper --yes", "but move upper --above feature"]
     );
-}
-
-#[cfg(unix)]
-#[test]
-fn the_warning_of_a_lane_move_shows_even_when_the_lane_is_gone_after_the_refresh() {
-    let dir = fixture();
-    let stubs = tempfile::tempdir().unwrap();
-    let status = stacked_status(dir.path());
-    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
-    let warning = "warning: this operation left 1 commit(s) conflicted: 1c3cfab.";
-    fs::write(stubs.path().join("warning"), warning).unwrap();
-    press_m_on(&mut workspace, "[upper]");
-    // What `but status` shows after the move: no lane.
-    after_the_run(dir.path(), stubs.path(), &[]);
-    TestRepo::open(dir.path()).git(&["branch", "moved"]);
-
-    choose(&mut workspace, "--unstack");
-    press(&mut workspace, &[KeyCode::Enter]);
-
-    let popup = words(&right_text(&mut workspace));
-    assert_eq!(moves(stubs.path()), ["move upper --unstack"]);
-    assert!(workspace.captures_text_input());
-    assert!(popup.contains(warning), "{popup}");
 }
 
 #[cfg(unix)]

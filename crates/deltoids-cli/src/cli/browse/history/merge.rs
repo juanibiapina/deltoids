@@ -10,10 +10,15 @@ use ratatui::layout::Rect;
 use deltoids::Theme;
 
 use super::super::confirm::{Choice, ConfirmKey, ConfirmPopup};
-use super::super::vcs::{LandTarget, Vcs};
+use super::super::vcs::{LandTarget, Vcs, Writer};
+use super::job;
 
 pub(super) struct MergePopup {
     branch: String,
+    /// The full id of the newest commit of the lane when the popup
+    /// opened, which a run checks first. `None` for a lane with no
+    /// commit.
+    tip: Option<String>,
     /// What each row runs, in the order of the rows.
     actions: Vec<LaneAction>,
     popup: ConfirmPopup,
@@ -36,18 +41,24 @@ pub(super) enum MergeKey {
     Stay,
     /// Close it and run nothing.
     Close,
-    /// Run `action` on `branch`.
-    Run { branch: String, action: LaneAction },
+    /// Run `action` on `branch`, while its newest commit is still `tip`.
+    Run {
+        branch: String,
+        tip: Option<String>,
+        action: LaneAction,
+    },
 }
 
 impl MergePopup {
     /// The popup for `branch`, with "Cancel" selected, because a land
     /// can push. A lane that shares its stack can also land the whole
     /// stack, or leave the stack. Each lane of `others` gives a row that
-    /// stacks `branch` above it. `target` is where the land goes, read
-    /// when the popup opens.
+    /// stacks `branch` above it. `tip` is the full id of its newest
+    /// commit. `target` is where the land goes, read when the popup
+    /// opens.
     pub(super) fn open(
         branch: &str,
+        tip: Option<&str>,
         stacked: bool,
         others: Vec<String>,
         target: &Result<LandTarget, String>,
@@ -74,6 +85,7 @@ impl MergePopup {
         }
         Self {
             branch: branch.to_string(),
+            tip: tip.map(str::to_string),
             actions,
             popup: popup.choices(choices).select_cancel(),
         }
@@ -87,6 +99,7 @@ impl MergePopup {
             ConfirmKey::Close => MergeKey::Close,
             ConfirmKey::Choose(index) => MergeKey::Run {
                 branch: self.branch.clone(),
+                tip: self.tip.clone(),
                 action: self.actions[index].clone(),
             },
         }
@@ -104,6 +117,16 @@ impl MergePopup {
 }
 
 impl LaneAction {
+    /// Do this action to `branch` with `writer`, while its newest commit
+    /// is still `tip`.
+    pub(super) fn run(self, writer: &Writer, branch: &str, tip: Option<&str>) -> job::Outcome {
+        match self {
+            Self::Land { whole_stack } => writer.land(branch, tip, whole_stack).map(|()| None),
+            Self::StackAbove(base) => writer.move_lane(branch, tip, Some(&base)),
+            Self::Unstack => writer.move_lane(branch, tip, None),
+        }
+    }
+
     /// The command that does this action to `branch`, as a user types it.
     fn command(&self, branch: &str) -> String {
         match self {

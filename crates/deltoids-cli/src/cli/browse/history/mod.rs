@@ -67,7 +67,7 @@ use cursor::Cursor;
 use drop::{DropKey, DropPopup};
 use job::Job;
 use log_view::LogView;
-use merge::{LaneAction, MergeKey, MergePopup};
+use merge::{MergeKey, MergePopup};
 use move_commit::{MoveKey, MovePopup};
 use reword::{RewordKey, RewordPopup};
 use tree::{Key, Tree};
@@ -652,8 +652,9 @@ impl History {
             self.popup = Some(Popup::Move(Box::new(MovePopup::open(commit, lanes))));
             return;
         }
+        let tip = branch.commits.first().map(|tip| tip.commit.id.clone());
         let target = self.vcs.land_target();
-        let popup = MergePopup::open(&branch.name, stack_size > 1, lanes, &target);
+        let popup = MergePopup::open(&branch.name, tip.as_deref(), stack_size > 1, lanes, &target);
         self.popup = Some(Popup::Merge(Box::new(popup)));
     }
 
@@ -745,14 +746,12 @@ impl History {
             Some(Popup::Merge(popup)) => match popup.handle_key(key.code) {
                 MergeKey::Stay => return AppCommand::Continue,
                 MergeKey::Close => false,
-                MergeKey::Run { branch, action } => {
-                    self.start_job(move |writer| match action {
-                        LaneAction::Land { whole_stack } => {
-                            writer.land(&branch, whole_stack).map(|()| None)
-                        }
-                        LaneAction::StackAbove(base) => writer.move_lane(&branch, Some(&base)),
-                        LaneAction::Unstack => writer.move_lane(&branch, None),
-                    });
+                MergeKey::Run {
+                    branch,
+                    tip,
+                    action,
+                } => {
+                    self.start_job(move |writer| action.run(&writer, &branch, tip.as_deref()));
                     return AppCommand::Continue;
                 }
             },

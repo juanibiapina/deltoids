@@ -499,36 +499,97 @@ pub(super) fn move_lane_args<'a>(branch: &'a str, base: Option<&'a str>) -> Vec<
 }
 
 /// Move `commit` (a full commit id) to the top of `lane` with
-/// [`move_args`].
+/// [`move_args`], once `but status` lists both. Else it runs nothing,
+/// because `but` would make a new lane for a `lane` that is gone.
 pub(super) fn move_commit(
     program: &OsStr,
     workdir: &Path,
     commit: &str,
     lane: &str,
 ) -> Result<(), String> {
+    let status: Status = parse(&run(program, workdir, &["status"])?)?;
+    listed_commit(&status, commit)?;
+    listed_lane(&status, lane)?;
     run(program, workdir, &move_args(commit, lane)).map(drop)
 }
 
-/// Move the lane `branch` with [`move_lane_args`]. A move that leaves a
-/// conflict still succeeds, and gives the `warning:` lines of `but`.
+/// Move the lane `branch` with [`move_lane_args`], once `but status`
+/// shows that its newest commit is still `tip`, or that it still has no
+/// commit. Else it runs nothing. A move that leaves a conflict still
+/// succeeds, and gives the `warning:` lines of `but`.
 pub(super) fn move_lane(
     program: &OsStr,
     workdir: &Path,
     branch: &str,
+    tip: Option<&str>,
     base: Option<&str>,
 ) -> Result<Option<String>, String> {
+    let status: Status = parse(&run(program, workdir, &["status"])?)?;
+    unchanged_lane(&status, branch, tip, 'm')?;
     run_with_warnings(program, workdir, &move_lane_args(branch, base))
 }
 
-/// Land `branch` on the target with [`merge_args`]. `but` refuses what
-/// cannot land, and its whole message is the error.
+/// Land `branch` on the target with [`merge_args`], once `but status`
+/// shows that its newest commit is still `tip`, or that it still has no
+/// commit. Else it runs nothing. `but` refuses what cannot land, and its
+/// whole message is the error.
 pub(super) fn land(
     program: &OsStr,
     workdir: &Path,
     branch: &str,
+    tip: Option<&str>,
     whole_stack: bool,
 ) -> Result<(), String> {
+    let status: Status = parse(&run(program, workdir, &["status"])?)?;
+    unchanged_lane(&status, branch, tip, 'm')?;
     run_telling_all(program, workdir, &merge_args(branch, whole_stack), None).map(drop)
+}
+
+/// Check that `status` lists the lane `branch` with `tip` as its newest
+/// commit, or with no commit when `tip` is `None`. Else the error says
+/// that nothing ran, and to press `key` again for a lane that changed.
+fn unchanged_lane(
+    status: &Status,
+    branch: &str,
+    tip: Option<&str>,
+    key: char,
+) -> Result<(), String> {
+    let lane = listed_lane(status, branch)?;
+    if lane.commits.first().map(|commit| commit.commit_id.as_str()) != tip {
+        return Err(format!(
+            "The lane {branch} changed since the popup opened. Nothing ran. Press {key} again."
+        ));
+    }
+    Ok(())
+}
+
+/// The lane `branch` as `status` lists it. Else the error says that
+/// nothing ran.
+fn listed_lane<'a>(status: &'a Status, branch: &str) -> Result<&'a StatusBranch, String> {
+    status
+        .stacks
+        .iter()
+        .flat_map(|stack| &stack.branches)
+        .find(|lane| lane.name == branch)
+        .ok_or_else(|| format!("but status no longer lists the lane {branch}. Nothing ran."))
+}
+
+/// Check that `status` lists `commit`, a full commit id, in a lane.
+/// Else the error says that nothing ran.
+fn listed_commit(status: &Status, commit: &str) -> Result<(), String> {
+    let listed = status
+        .stacks
+        .iter()
+        .flat_map(|stack| &stack.branches)
+        .flat_map(|lane| &lane.commits)
+        .any(|listed| listed.commit_id == commit);
+    if !listed {
+        let short = short_id(commit);
+        return Err(format!(
+            "but status no longer lists the commit {short}. Nothing ran."
+        ));
+    }
+    Ok(())
 }
 
 /// The target branch from `but config target`, and the URL of its

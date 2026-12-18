@@ -158,6 +158,17 @@ impl Base {
     }
 }
 
+/// A GitButler lane or commit as a popup saw it when it opened, which
+/// [`Vcs::unchanged`] checks before a write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::cli::browse) enum Seen {
+    /// An applied lane, by name, with the full id of its newest commit,
+    /// or `None` for a lane with no commit.
+    Lane { name: String, tip: Option<String> },
+    /// A commit of an applied lane, by full id.
+    Commit(String),
+}
+
 /// One branch of the branches panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::cli::browse) struct Branch {
@@ -563,6 +574,14 @@ impl Vcs {
     pub(in crate::cli::browse) fn unapply(&self, name: &str) -> Result<(), String> {
         let workdir = self.gitbutler_workdir("Only GitButler unapplies branches", "unapply")?;
         gitbutler::unapply(&self.but, workdir, name)
+    }
+
+    /// Check that `but status` still shows `seen` as it was when a
+    /// popup opened. Else the error says that nothing ran. Git mode
+    /// checks nothing.
+    pub(in crate::cli::browse) fn unchanged(&self, seen: &Seen) -> Result<(), String> {
+        let workdir = self.gitbutler_workdir("Only GitButler has lanes", "read a lane")?;
+        gitbutler::unchanged(&self.but, workdir, seen)
     }
 
     /// The working tree a GitButler-only write runs `but` in. In git

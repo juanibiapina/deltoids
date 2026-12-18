@@ -2139,6 +2139,26 @@ fn d_on_an_applied_lane_offers_to_delete_uncommit_or_unapply_it() {
 
 #[cfg(unix)]
 #[test]
+fn d_on_an_unapplied_branch_offers_no_uncommit_or_unapply() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    select_branch_row(&mut workspace, "parked");
+
+    press(&mut workspace, &[KeyCode::Char('d')]);
+
+    let popup = popup_words(&mut workspace);
+    assert!(
+        popup.contains("Deletes the branch and its commits. but undo brings it back."),
+        "{popup}"
+    );
+    assert_eq!(drop_rows(&mut workspace), Vec::<String>::new());
+    assert!(!popup.contains("Uncommit"), "{popup}");
+    assert!(!popup.contains("Unapply"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
 fn uncommit_and_unapply_on_a_lane_run_on_it_by_its_name() {
     let dir = fixture();
     let stubs = tempfile::tempdir().unwrap();
@@ -2158,6 +2178,65 @@ fn uncommit_and_unapply_on_a_lane_run_on_it_by_its_name() {
         .filter(|line| line.starts_with("uncommit") || line.starts_with("unapply"))
         .collect();
     assert_eq!(runs, ["uncommit feature", "unapply feature"], "{log:#?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_drop_popup_runs_nothing_when_the_lane_or_the_commit_changed_since_d() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let repo = TestRepo::open(dir.path());
+    let feature = repo.rev("feature");
+    let lane = status_branch("fe", "feature", &[("abcd", &feature, "add feature")]);
+    let status = write_status(dir.path(), &[std::slice::from_ref(&lane)]);
+    let mut workspace = gitbutler_workspace(dir.path(), stubs.path(), &status);
+    show(&mut workspace, '2');
+    let parent = repo.rev("feature~1");
+    let moved = status_branch("fe", "feature", &[("abcd", &parent, "add feature")]);
+    let short = &feature[..7];
+    let cases = [
+        (
+            "[feature]",
+            None,
+            vec![KeyCode::Enter],
+            "but status no longer lists the lane feature. Nothing ran.".to_string(),
+        ),
+        (
+            "abcd add feature",
+            Some(&moved),
+            vec![KeyCode::Enter],
+            format!("but status no longer lists the commit {short}. Nothing ran."),
+        ),
+        (
+            "[feature]",
+            Some(&moved),
+            vec![KeyCode::Down, KeyCode::Enter],
+            "The lane feature changed since the popup opened. Nothing ran. Press d again."
+                .to_string(),
+        ),
+    ];
+
+    for (row, after, keys, message) in cases {
+        write_status(dir.path(), &[std::slice::from_ref(&lane)]);
+        select_row(&mut workspace, row);
+        press(&mut workspace, &[KeyCode::Char('d')]);
+        let stacks: Vec<&[String]> = after.map(std::slice::from_ref).into_iter().collect();
+        write_status(dir.path(), &stacks);
+        press(&mut workspace, &keys);
+
+        let popup = popup_words(&mut workspace);
+        assert!(workspace.captures_text_input(), "{row}");
+        assert!(popup.contains(&message), "{message}\n{popup}");
+        press(&mut workspace, &[KeyCode::Esc]);
+    }
+
+    let log = crate::cli::browse::vcs::test_support::but_log(stubs.path());
+    let writes = ["discard", "uncommit", "unapply", "branch delete"];
+    assert!(
+        !log.iter()
+            .any(|line| writes.iter().any(|w| line.starts_with(w))),
+        "{log:#?}"
+    );
 }
 
 #[cfg(unix)]

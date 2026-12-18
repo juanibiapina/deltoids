@@ -506,7 +506,11 @@ fn run(program: &OsStr, workdir: &Path, args: &[&str]) -> Result<String, String>
 /// Run `but` with `args` that rewrite the workspace. A success gives what
 /// the user must know about it, one line each: the `warning:` lines of
 /// `but`, and the files that the run left with conflicts.
-fn write(program: &OsStr, workdir: &Path, args: &[&str]) -> Result<Option<String>, String> {
+pub(super) fn write(
+    program: &OsStr,
+    workdir: &Path,
+    args: &[&str],
+) -> Result<Option<String>, String> {
     let before = conflicted_files(workdir);
     let output = execute(program, workdir, args, None)?;
     let mut notices: Vec<String> = lossy(&output.stderr)

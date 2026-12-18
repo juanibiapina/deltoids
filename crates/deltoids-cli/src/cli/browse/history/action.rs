@@ -1,8 +1,8 @@
 //! The action popup: confirms a write on a commit, on one file of a
 //! commit, or on a branch, in a GitButler workspace.
 //!
-//! `d` on a commit or a branch opens it over the main view, and so does
-//! `d` on a file in a commit's review. A failed run keeps the popup open
+//! `d` or `m` on a commit or a branch opens it over the main view, and so
+//! does `d` on a file in a commit's review. A failed run keeps the popup open
 //! and shows the error until the next key. A run that left conflicts
 //! turns the popup into a notice about them.
 
@@ -23,7 +23,7 @@ pub(super) struct ActionPopup {
     /// What each row runs, in the order of the rows. A popup without
     /// rows runs the first on `Enter`.
     runs: Vec<Run>,
-    /// The branch as `d` saw it, which a run checks first: a branch runs
+    /// The branch as the key saw it, which a run checks first: a branch runs
     /// by name, and can hold other commits by then. A commit runs by its
     /// id, and `but` refuses an id that is gone.
     branch: Option<SeenBranch>,
@@ -35,7 +35,20 @@ struct SeenBranch {
     tip: Option<String>,
 }
 
-/// What a row runs, selected when `d` was pressed.
+impl SeenBranch {
+    fn of(branch: &Branch) -> Self {
+        Self {
+            name: branch.name.clone(),
+            tip: branch.tip.clone(),
+        }
+    }
+
+    fn check(&self, vcs: &Vcs) -> Result<(), String> {
+        vcs.branch_unchanged(&self.name, self.tip.as_deref())
+    }
+}
+
+/// What a row runs, selected when the key was pressed.
 enum Run {
     /// Drop a whole commit, by full id.
     DropCommit(String),
@@ -48,6 +61,13 @@ enum Run {
     Uncommit(String),
     /// Take a lane and its stack out of the workspace, by name.
     Unapply(String),
+    /// Stack a lane on another, by name.
+    Stack { lane: String, base: String },
+    /// Take a lane out of its stack, by name.
+    Unstack(String),
+    /// Move a commit, by full id, to the top of a lane. The run checks the
+    /// lane, because `but` makes a new one for a name that is gone.
+    MoveCommit { commit: String, lane: SeenBranch },
 }
 
 /// What a key did to the popup.
@@ -108,10 +128,7 @@ impl ActionPopup {
             popup = popup.muted(branch.summary.clone());
         }
         let name = branch.name.clone();
-        let seen = Some(SeenBranch {
-            name: name.clone(),
-            tip: branch.tip.clone(),
-        });
+        let seen = Some(SeenBranch::of(branch));
         if !applied {
             return Self {
                 runs: vec![Run::DeleteBranch(name)],
@@ -142,14 +159,73 @@ impl ActionPopup {
         }
     }
 
+    /// The popup that stacks `lane` on one of `others`. A `stacked` lane can
+    /// also leave its stack.
+    pub(super) fn move_branch(lane: &Branch, stacked: bool, others: &[&Branch]) -> Self {
+        let name = &lane.name;
+        let mut rows: Vec<(Run, Choice)> = others
+            .iter()
+            .map(|other| {
+                let run = Run::Stack {
+                    lane: name.clone(),
+                    base: other.name.clone(),
+                };
+                let detail = format!("Stacks {name} on top of {}.", other.name);
+                (run, choice(&other.name, &detail))
+            })
+            .collect();
+        if stacked {
+            rows.push((
+                Run::Unstack(name.clone()),
+                choice("Unstack", &format!("Takes {name} out of its stack.")),
+            ));
+        }
+        Self {
+            branch: Some(SeenBranch::of(lane)),
+            ..Self::move_to(format!("Move branch {name}"), rows)
+        }
+    }
+
+    /// The popup that moves `commit` to the top of one of `others`.
+    pub(super) fn move_commit(commit: &git::Commit, others: &[&Branch]) -> Self {
+        let rows = others
+            .iter()
+            .map(|other| {
+                let run = Run::MoveCommit {
+                    commit: commit.id.clone(),
+                    lane: SeenBranch::of(other),
+                };
+                let detail = format!("Moves the commit to the top of {}.", other.name);
+                (run, choice(&other.name, &detail))
+            })
+            .collect();
+        let mut popup = Self::move_to(format!("Move {}", commit.short_id), rows);
+        popup.popup = popup.popup.muted(commit.summary.clone());
+        popup
+    }
+
+    fn move_to(title: String, rows: Vec<(Run, Choice)>) -> Self {
+        let (runs, choices): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+        let popup = if choices.is_empty() {
+            ConfirmPopup::notice(title).intro("There is no other applied branch.")
+        } else {
+            ConfirmPopup::new(title, "move").choices(choices).note(UNDO)
+        };
+        Self {
+            runs,
+            branch: None,
+            popup,
+        }
+    }
+
     pub(super) fn drops_file(&self) -> bool {
         matches!(self.runs.first(), Some(Run::DropFile { .. }))
     }
 
     /// Run the row at `index`. A run that left conflicts gives a warning.
     fn run(&self, index: usize, vcs: &Vcs) -> Result<Option<String>, String> {
-        if let Some(SeenBranch { name, tip }) = &self.branch {
-            vcs.branch_unchanged(name, tip.as_deref())?;
+        if let Some(branch) = &self.branch {
+            branch.check(vcs)?;
         }
         match &self.runs[index] {
             Run::DropCommit(commit) => vcs.drop_commit(commit),
@@ -157,6 +233,12 @@ impl ActionPopup {
             Run::DeleteBranch(name) => vcs.delete_branch(name),
             Run::Uncommit(target) => vcs.uncommit(target),
             Run::Unapply(name) => vcs.unapply(name),
+            Run::Stack { lane, base } => vcs.stack(lane, base),
+            Run::Unstack(lane) => vcs.unstack(lane),
+            Run::MoveCommit { commit, lane } => {
+                lane.check(vcs)?;
+                vcs.move_commit(commit, &lane.name)
+            }
         }
     }
 
@@ -202,6 +284,8 @@ impl Run {
             Self::DeleteBranch(_) => "Delete",
             Self::Uncommit(_) => "Uncommit",
             Self::Unapply(_) => "Unapply",
+            Self::Stack { .. } | Self::MoveCommit { .. } => "Move",
+            Self::Unstack(_) => "Unstack",
         }
     }
 }

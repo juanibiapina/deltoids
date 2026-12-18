@@ -592,6 +592,35 @@ impl Vcs {
         gitbutler::unapply(&self.but, workdir, name)
     }
 
+    /// Stack the applied branch `name` on top of the applied branch `base`
+    /// with `but move`. Git mode moves nothing.
+    pub(in crate::cli::browse) fn stack(
+        &self,
+        name: &str,
+        base: &str,
+    ) -> Result<Option<String>, String> {
+        let workdir = self.gitbutler_workdir("Only GitButler moves branches", "move a branch")?;
+        gitbutler::write(&self.but, workdir, &["move", name, "--above", base])
+    }
+
+    /// Take the applied branch `name` out of its stack with `but move`.
+    /// Git mode moves nothing.
+    pub(in crate::cli::browse) fn unstack(&self, name: &str) -> Result<Option<String>, String> {
+        let workdir = self.gitbutler_workdir("Only GitButler moves branches", "move a branch")?;
+        gitbutler::write(&self.but, workdir, &["move", name, "--unstack"])
+    }
+
+    /// Move `commit` (a full commit id) to the top of the applied branch
+    /// `name` with `but move`. Git mode moves nothing.
+    pub(in crate::cli::browse) fn move_commit(
+        &self,
+        commit: &str,
+        name: &str,
+    ) -> Result<Option<String>, String> {
+        let workdir = self.gitbutler_workdir("Only GitButler moves commits", "move a commit")?;
+        gitbutler::write(&self.but, workdir, &["move", commit, "-b", name])
+    }
+
     /// Check that the branch `name` still points at `tip`, a
     /// [`Branch::tip`]. Else the error says that nothing ran.
     pub(in crate::cli::browse) fn branch_unchanged(
@@ -606,7 +635,7 @@ impl Vcs {
             .and_then(|commits| commits.into_iter().next());
         if now.as_ref().map(|commit| commit.id.as_str()) != tip {
             return Err(format!(
-                "The branch {name} changed since the popup opened. Nothing ran. Press d again."
+                "The branch {name} changed since the popup opened. Nothing ran. Close the popup and try again."
             ));
         }
         Ok(())

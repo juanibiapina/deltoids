@@ -23,7 +23,8 @@
 //! opens it to delete the branch and its commits. In that commit's
 //! review, the workspace opens the same popup through
 //! [`History::open_file_drop`] to drop one file's changes from it, then
-//! asks to review the rewritten commit.
+//! asks to review the rewritten commit. `m` opens it to move an applied
+//! branch or a commit of one.
 //!
 //! The lists are a snapshot; [`History::refresh`] re-reads them and keeps
 //! each selection on the same branch or commit.
@@ -613,6 +614,33 @@ impl History {
         self.popup = popup.map(|popup| Popup::Action(Box::new(popup)));
     }
 
+    /// The GitButler stack of the selected branch or commit, top first,
+    /// and the position of that branch in it.
+    fn selected_stack(&self) -> Option<(&[Branch], usize)> {
+        if self.vcs.backend() != Backend::GitButler || self.screen != Screen::Branches {
+            return None;
+        }
+        self.tree.as_ref().ok()?.stack(self.branch_cursor.selected)
+    }
+
+    /// `m`: open the popup that moves the selected applied branch or
+    /// commit.
+    fn open_move(&mut self) {
+        let (Ok(tree), Some((stack, at))) = (&self.tree, self.selected_stack()) else {
+            return;
+        };
+        let lane = &stack[at];
+        let others: Vec<&Branch> = tree
+            .stacked()
+            .filter(|other| other.name != lane.name)
+            .collect();
+        let popup = match self.tree_commit() {
+            Some(commit) => ActionPopup::move_commit(commit, &others),
+            None => ActionPopup::move_branch(lane, stack.len() > 1, &others),
+        };
+        self.popup = Some(Popup::Action(Box::new(popup)));
+    }
+
     /// Whether `d` can drop a file from `commit`: it is the droppable
     /// commit, selected while its review is open.
     pub(super) fn can_drop_from(&self, commit: &git::Commit) -> bool {
@@ -868,6 +896,7 @@ impl Panel for History {
             KeyCode::Enter => self.open_selected(),
             KeyCode::Char('r') => self.open_reword(),
             KeyCode::Char('d') => self.open_drop(),
+            KeyCode::Char('m') => self.open_move(),
             KeyCode::Char('o') => self.open_pull_request(),
             // Shift+J/K scroll the preview, as they scroll the diff from
             // the Files panel.
@@ -936,6 +965,7 @@ impl Panel for History {
                     self.droppable_commit().is_some() || self.deletable_branch().is_some()
                 }
                 KeyCode::Char('o') => self.pull_request_url().is_some(),
+                KeyCode::Char('m') => self.selected_stack().is_some(),
                 _ => false,
             };
             if selection_key {

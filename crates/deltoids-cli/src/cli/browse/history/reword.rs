@@ -106,7 +106,13 @@ impl RewordPopup {
         if message == self.commit.message.trim_end() {
             return RewordKey::Close { saved: false };
         }
-        match vcs.reword(&self.commit.id, message) {
+        let result = vcs.reword(&self.commit.id, message);
+        self.outcome(result)
+    }
+
+    /// Close the popup after a write, or keep it open with the error.
+    fn outcome(&mut self, result: Result<(), String>) -> RewordKey {
+        match result {
             Ok(()) => RewordKey::Close { saved: true },
             Err(err) => {
                 self.error = Some(err);

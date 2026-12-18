@@ -23,9 +23,9 @@
 //! review, the workspace opens the same popup through
 //! [`History::open_file_drop`] to drop one file's changes from it, then
 //! asks to review the rewritten commit. In a GitButler workspace, `m` on
-//! an applied lane opens [`merge::MergePopup`], which runs `but merge`,
-//! or the `but move` that stacks the lane above another lane or unstacks
-//! it, on a worker thread once the user confirms. `m` on a commit of an applied
+//! an applied lane opens [`merge::MergePopup`]. Once the user confirms,
+//! it runs `but merge` on a worker thread, or the `but move` that stacks
+//! the lane above another lane or unstacks it. `m` on a commit of an applied
 //! lane opens [`move_commit::MovePopup`], which lists the other applied
 //! lanes and runs `but move <commit> -b <lane>`.
 //!

@@ -2544,9 +2544,9 @@ fn with_the_tree_scanned_an_edit_changes_the_refresh_state_of_the_workspace() {
 #[cfg(unix)]
 const REMOTE: &str = "https://example.com/deltoids.git";
 
-/// The fixture in a GitButler workspace with the branches of `status`,
-/// a target whose remote is `remote` (none for a local target), and the
-/// cursor in the branches.
+/// The fixture in a GitButler workspace with the branches of `status`
+/// and the cursor in them. The remote of the target is `remote`, or none
+/// for a local target.
 #[cfg(unix)]
 fn land_workspace(dir: &Path, stubs: &Path, status: &Path, remote: Option<&str>) -> Workspace {
     let target = serde_json::json!({

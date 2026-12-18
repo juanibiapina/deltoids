@@ -56,7 +56,7 @@ pub(in crate::cli::browse) fn fixture(name: &str) -> PathBuf {
 /// holds a file `merge-hold`, for five seconds at most, and then copies
 /// `dir`'s file `status-after-run`, when there is one, over `status`. A
 /// `move` fails when `dir` holds a file `move-error`, printing it to
-/// stderr. Else it copies `status-after-run` as a `merge` does, and
+/// stderr. Else it copies `status-after-run` as a `merge` does. It then
 /// prints `dir`'s file `warning`, when there is one, to stderr, as `but`
 /// warns of a conflict that it left.
 #[cfg(unix)]

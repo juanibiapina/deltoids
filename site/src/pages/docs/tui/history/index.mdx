@@ -100,8 +100,8 @@ page). In a repository that GitButler does not know yet, deltoids runs
   commit on top of that lane. With no other lane, the popup says so.
 - The command runs in the background, so the screen keeps drawing. First
   deltoids reads `but status` again. It runs nothing when the lane or
-  the commit is gone. It also stops when the newest commit of the lane
-  changed since the popup opened. The popup says so, and you press `m`
+  the commit is gone. A command on a lane also stops when the newest
+  commit of the lane changed since the popup opened. The popup says so, and you press `m`
   again.
 - When `but` refuses, the popup stays open and shows the error. A failed
   land shows every line of it, such as a push that the remote rejected.

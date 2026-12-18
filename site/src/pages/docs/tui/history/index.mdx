@@ -142,7 +142,8 @@ whose files have not come yet shows `Loading…`.
 
 The lanes reload when a ref moves. The reload keeps the files shown and
 reads the file ids again with `but status -f`, because GitButler ids can
-change. The old rows stay on screen until the new read comes.
+change. A commit whose id did not change keeps its rows until the new read
+comes. A rewritten or new commit shows `Loading…` until then.
 
 Select a file row to see the diff of its commit in the main view. `Enter`
 on a file row opens the review of its commit. `r` and `d` do nothing on
@@ -150,6 +151,6 @@ a file row. You cannot select the `… N more files` row.
 
 `z` lists files only in GitButler mode, with focus on the side. In git
 mode it lists nothing. Three places keep the hunk meaning of `z`, or do
-nothing. They are the commit list of an unapplied branch, the main view,
-and the Changes section. For a custom command bound to `z`, see
+nothing. They are the commit list of a branch, the main view, and the
+Changes section. For a custom command bound to `z`, see
 [custom commands](/docs/configuration/#custom-commands).

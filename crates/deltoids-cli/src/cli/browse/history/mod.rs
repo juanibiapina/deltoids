@@ -286,8 +286,9 @@ impl History {
     }
 
     /// Start a read of the file lists of every commit, while the files
-    /// show. The lists that came before stay until it comes, so no row
-    /// goes back to `Loading…`.
+    /// show. A commit whose git ID did not change keeps its file rows
+    /// until the read comes. A rewritten or new commit has a new ID, so
+    /// it shows `Loading…` until then.
     fn load_files(&mut self) {
         if !self.show_files || self.tree.is_err() {
             return;

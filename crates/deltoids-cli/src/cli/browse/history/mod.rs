@@ -661,10 +661,14 @@ impl History {
         self.popup = popup.map(|popup| Popup::Drop(Box::new(popup)));
     }
 
-    /// Whether `d` can drop a file from `commit`: it is the droppable
-    /// commit, selected while its review is open.
+    /// Whether `d` can drop a file from `commit`. That holds for the
+    /// droppable commit, or the commit of the selected file row, while
+    /// its review is open.
     pub(super) fn can_drop_from(&self, commit: &git::Commit) -> bool {
-        self.droppable_commit().is_some_and(|c| c.id == commit.id)
+        if self.vcs.backend() != Backend::GitButler || self.screen != Screen::Branches {
+            return false;
+        }
+        self.selected_commit().is_some_and(|c| c.id == commit.id)
     }
 
     /// `d` on a file in `commit`'s review: open the drop popup on
@@ -710,12 +714,29 @@ impl History {
         };
         self.popup = None;
         if changed {
+            if file {
+                self.select_file_commit();
+            }
             self.refresh();
             if file {
                 self.review_request = self.tree_commit().cloned().map(Snapshot::Commit);
             }
         }
         AppCommand::Continue
+    }
+
+    /// Move the selection from a file row to the row of its commit.
+    /// Then a refresh after a rewrite of that commit selects the new
+    /// commit in its place.
+    fn select_file_commit(&mut self) {
+        let Ok(tree) = &self.tree else {
+            return;
+        };
+        let row = self.branch_cursor.selected;
+        let commit = tree.file_commit(row).map(|c| Key::Commit(c.id.clone()));
+        if let Some(row) = commit.and_then(|key| tree.find(&key)) {
+            self.branch_cursor.selected = row;
+        }
     }
 
     /// A mouse event over the main view, for the view it shows.

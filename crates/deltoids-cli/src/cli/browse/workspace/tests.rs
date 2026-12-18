@@ -2687,6 +2687,64 @@ fn z_beats_a_custom_command_only_where_it_toggles_the_files() {
     assert!(!workspace.reserves_key(KeyCode::Char('z')), "changes");
 }
 
+/// [`on_file_row`] on `upper.md`, with `Enter` pressed, and the row of
+/// `upper.md` selected in the review of `finish upper`.
+#[cfg(unix)]
+fn reviewing_from_a_file_row(dir: &Path, stubs: &Path) -> Workspace {
+    let mut workspace = on_file_row(dir, stubs, "upper.md");
+    press(&mut workspace, &[KeyCode::Enter]);
+    let review = panel(&mut workspace, '1');
+    assert!(review.contains("upper.md"), "{review}");
+    press(&mut workspace, &[KeyCode::Char('j')]);
+    workspace
+}
+
+#[cfg(unix)]
+#[test]
+fn d_on_a_file_in_the_review_that_a_file_row_opened_offers_to_drop_it() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = reviewing_from_a_file_row(dir.path(), stubs.path());
+
+    assert!(workspace.reserves_key(KeyCode::Char('d')));
+    press(&mut workspace, &[KeyCode::Char('d')]);
+
+    assert!(workspace.captures_text_input());
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("Drop file from"), "{popup}");
+    assert!(popup.contains("upper.md"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_drop_from_the_review_that_a_file_row_opened_reviews_the_rewritten_commit() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = reviewing_from_a_file_row(dir.path(), stubs.path());
+    let repo = TestRepo::open(dir.path());
+    repo.git(&["branch", "scratch", "upper~1"]);
+    let rewritten = commit_on(&repo, "scratch", &[("upper.rs", "final\n")], "finish upper");
+    let kept = &[("u2:ur", "modified", "upper.rs")][..];
+    let commits = [
+        ("u2", rewritten.as_str(), "finish upper", kept),
+        ("u1", &repo.rev("upper~1"), "draft upper", DRAFT_FILES),
+    ];
+    let upper = status_branch_with_files("up", "upper", &commits);
+    let lower = feature_lane(&repo.rev("feature"));
+    let empty = status_branch("em", "empty", &[]);
+    let after = status_json(dir.path(), &[&[upper, lower], &[empty]]);
+    fs::write(stubs.path().join("status-after-discard"), after).unwrap();
+
+    press(&mut workspace, &[KeyCode::Char('d'), KeyCode::Enter]);
+
+    assert!(!workspace.captures_text_input());
+    let title = title(&mut workspace);
+    assert!(
+        title.starts_with(&format!(" Commit {}", &rewritten[..7])),
+        "{title}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn tab_on_a_file_row_focuses_the_diff_of_its_commit_and_comes_back_to_the_row() {

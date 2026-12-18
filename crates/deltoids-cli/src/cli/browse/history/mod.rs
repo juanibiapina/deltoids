@@ -22,7 +22,9 @@
 //! opens it to delete the branch and its commits. In that commit's
 //! review, the workspace opens the same popup through
 //! [`History::open_file_drop`] to drop one file's changes from it, then
-//! asks to review the rewritten commit.
+//! asks to review the rewritten commit. `o` on a branch whose pull
+//! request has a URL opens it in the browser ([`browser`]), and a
+//! failure shows in a popup.
 //!
 //! The lists are a snapshot; [`History::refresh`] re-reads them and keeps
 //! each selection on the same branch or commit.
@@ -57,7 +59,7 @@ mod log_view;
 mod reword;
 mod tree;
 
-use browser::Browser;
+use browser::{Browser, Opening};
 use cursor::Cursor;
 use drop::{DropKey, DropPopup};
 use log_view::LogView;
@@ -172,6 +174,8 @@ pub(super) struct History {
     popup: Option<Popup>,
     /// Opens the pull request of a lane.
     browser: Browser,
+    /// The opener that runs, with the lane and the URL it opens.
+    opening: Option<(String, String, Opening)>,
 }
 
 /// A popup over the main view.
@@ -232,6 +236,7 @@ impl History {
             review_marks: ReviewMarks::default(),
             popup: None,
             browser: Browser::default(),
+            opening: None,
         }
     }
 
@@ -619,16 +624,48 @@ impl History {
     }
 
     /// `o`: open the pull request of the selected lane in the browser.
-    /// A failure to start the browser shows in a popup.
+    /// A failure to start the browser shows in a popup, and
+    /// [`Self::collect_opening`] shows a failure of the browser.
     fn open_pull_request(&mut self) {
         let Some((branch, url)) = self.selected_pull_request() else {
             return;
         };
-        if let Err(error) = self.browser.open(url) {
-            let mut popup =
-                ConfirmPopup::new(format!("Open the PR of {}", branch.name), "close").intro(url);
-            popup.fail(error);
-            self.popup = Some(Popup::Notice(Box::new(popup)));
+        let (lane, url) = (branch.name.clone(), url.to_string());
+        match self.browser.open(&url) {
+            Ok(opening) => self.opening = Some((lane, url, opening)),
+            Err(error) => self.show_open_failure(&lane, &url, error),
+        }
+    }
+
+    /// Show why the browser did not open `url`, the PR of `lane`.
+    fn show_open_failure(&mut self, lane: &str, url: &str, error: String) {
+        let mut popup = ConfirmPopup::new(format!("Open the PR of {lane}"), "close").intro(url);
+        popup.fail(error);
+        self.popup = Some(Popup::Notice(Box::new(popup)));
+    }
+
+    /// Take the result of the opener, once it ended and no popup is
+    /// open. A failure shows in a popup. Returns whether a popup opened.
+    fn collect_opening(&mut self) -> bool {
+        if self.popup.is_some() {
+            return false;
+        }
+        let Some(result) = self
+            .opening
+            .as_ref()
+            .and_then(|(_, _, opening)| opening.poll())
+        else {
+            return false;
+        };
+        let Some((lane, url, _)) = self.opening.take() else {
+            return false;
+        };
+        match result {
+            Ok(()) => false,
+            Err(error) => {
+                self.show_open_failure(&lane, &url, error);
+                true
+            }
         }
     }
 
@@ -883,10 +920,14 @@ impl Panel for History {
     }
 
     fn background(&mut self, active: bool) -> BackgroundWork {
-        self.preview()
+        let opened = self.collect_opening();
+        let mut work = self
+            .preview()
             .map_or_else(BackgroundWork::default, |preview| {
                 preview.background(active)
-            })
+            });
+        work.changed |= opened;
+        work
     }
 
     fn command_target(&self) -> Option<CommandTarget> {

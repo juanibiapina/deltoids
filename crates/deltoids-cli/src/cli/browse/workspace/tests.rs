@@ -1902,7 +1902,11 @@ fn d_deletes_a_gitbutler_branch_through_but_and_esc_cancels() {
 /// `changes` as `but status -f` does.
 #[cfg(unix)]
 fn feature_files_json(dir: &Path, id: &str, changes: &[(&str, &str)]) -> String {
-    let commit = status_commit("abcd", id, "add feature", changes);
+    let changes: Vec<_> = changes
+        .iter()
+        .map(|&(cli_id, path)| (cli_id, "added", path))
+        .collect();
+    let commit = status_commit("abcd", id, "add feature", &changes);
     status_json(dir, &[&[branch_json("fe", "feature", &[commit])]])
 }
 
@@ -2072,14 +2076,30 @@ fn status_branch(cli_id: &str, name: &str, commits: &[(&str, &str, &str)]) -> St
     branch_json(cli_id, name, &commits)
 }
 
-/// One `but status` commit. `changes` lists its files as
-/// `but status -f` does, as (CLI ID, path).
+/// A commit of `but status -f`: its CLI ID, commit id and message, and
+/// its files as (CLI ID, change type, path).
 #[cfg(unix)]
-fn status_commit(cli_id: &str, id: &str, message: &str, changes: &[(&str, &str)]) -> String {
+type FilesCommit<'a> = (&'a str, &'a str, &'a str, &'a [(&'a str, &'a str, &'a str)]);
+
+/// [`status_branch`], with the files of each commit as `but status -f`
+/// lists them.
+#[cfg(unix)]
+fn status_branch_with_files(cli_id: &str, name: &str, commits: &[FilesCommit]) -> String {
+    let commits: Vec<String> = commits
+        .iter()
+        .map(|(cli_id, id, message, files)| status_commit(cli_id, id, message, files))
+        .collect();
+    branch_json(cli_id, name, &commits)
+}
+
+/// One `but status` commit. `changes` lists its files as
+/// `but status -f` does, as (CLI ID, change type, path).
+#[cfg(unix)]
+fn status_commit(cli_id: &str, id: &str, message: &str, changes: &[(&str, &str, &str)]) -> String {
     let changes: Vec<String> = changes
         .iter()
-        .map(|(cli_id, path)| {
-            format!(r#"{{"cliId": "{cli_id}", "filePath": "{path}", "changeType": "added"}}"#)
+        .map(|(cli_id, kind, path)| {
+            format!(r#"{{"cliId": "{cli_id}", "filePath": "{path}", "changeType": "{kind}"}}"#)
         })
         .collect();
     format!(
@@ -2116,14 +2136,35 @@ fn stacked_status(dir: &Path) -> std::path::PathBuf {
         &[("upper.rs", "final\n"), ("upper.md", "# Upper\n")],
         "finish upper",
     );
-    let upper = status_branch(
+    let upper = status_branch_with_files(
         "up",
         "upper",
-        &[("u2", &last, "finish upper"), ("u1", &draft, "draft upper")],
+        &[
+            ("u2", &last, "finish upper", UPPER_FILES),
+            ("u1", &draft, "draft upper", DRAFT_FILES),
+        ],
     );
-    let lower = status_branch("fe", "feature", &[("f1", &feature, "add feature")]);
+    let lower = feature_lane(&feature);
     let empty = status_branch("em", "empty", &[]);
     write_status(dir, &[&[upper, lower], &[empty]])
+}
+
+/// The files of `finish upper` and of `draft upper`, as `but status -f`
+/// lists them.
+#[cfg(unix)]
+const UPPER_FILES: &[(&str, &str, &str)] = &[
+    ("u2:um", "added", "upper.md"),
+    ("u2:ur", "modified", "upper.rs"),
+];
+#[cfg(unix)]
+const DRAFT_FILES: &[(&str, &str, &str)] = &[("u1:ur", "added", "upper.rs")];
+
+/// The `feature` lane of [`stacked_status`]: `f1` at `feature` adds
+/// `feature.rs`.
+#[cfg(unix)]
+fn feature_lane(feature: &str) -> String {
+    let files = &[("f1:fe", "added", "feature.rs")][..];
+    status_branch_with_files("fe", "feature", &[("f1", feature, "add feature", files)])
 }
 
 /// A workspace on the stacked fixture with the Workspace panel focused
@@ -2287,17 +2328,32 @@ fn z_lists_the_files_of_each_commit_below_it_as_but_status_f_does() {
         [
             "┊╭┄ up [upper]",
             "┊●   u2 finish upper",
-            "┊│     upper.md",
-            "┊│     upper.rs",
+            "┊│     u2:um A upper.md",
+            "┊│     u2:ur M upper.rs",
             "┊●   u1 draft upper",
-            "┊│     upper.rs",
+            "┊│     u1:ur A upper.rs",
             "┊│",
             "┊├┄ fe [feature]",
             "┊●   f1 add feature",
-            "┊│     feature.rs",
+            "┊│     f1:fe A feature.rs",
             "├╯",
         ]
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn z_reads_the_files_of_every_commit_with_one_but_status_f() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+
+    press(&mut workspace, &[KeyCode::Char('z')]);
+    upper_stack(&mut workspace);
+
+    let reads = crate::cli::browse::vcs::test_support::but_log(stubs.path());
+    let reads = reads.iter().filter(|line| *line == "status -f").count();
+    assert_eq!(reads, 1);
 }
 
 #[cfg(unix)]
@@ -2344,14 +2400,14 @@ fn a_reload_keeps_the_files_shown_and_lists_those_of_a_new_commit() {
     let repo = TestRepo::open(dir.path());
     let later = commit_on(&repo, "upper", &[("later.rs", "later\n")], "add later");
     let (last, draft) = (repo.rev("upper~1"), repo.rev("upper~2"));
+    let later_files = &[("u3:la", "added", "later.rs")][..];
     let commits = [
-        ("u3", later.as_str(), "add later"),
-        ("u2", &last, "finish upper"),
-        ("u1", &draft, "draft upper"),
+        ("u3", later.as_str(), "add later", later_files),
+        ("u2", &last, "finish upper", UPPER_FILES),
+        ("u1", &draft, "draft upper", DRAFT_FILES),
     ];
-    let upper = status_branch("up", "upper", &commits);
-    let feature = repo.rev("feature");
-    let lower = status_branch("fe", "feature", &[("f1", &feature, "add feature")]);
+    let upper = status_branch_with_files("up", "upper", &commits);
+    let lower = feature_lane(&repo.rev("feature"));
     write_status(
         dir.path(),
         &[&[upper, lower], &[status_branch("em", "empty", &[])]],
@@ -2363,10 +2419,10 @@ fn a_reload_keeps_the_files_shown_and_lists_those_of_a_new_commit() {
         rows[1..6],
         [
             "┊●   u3 add later",
-            "┊│     later.rs",
+            "┊│     u3:la A later.rs",
             "┊●   u2 finish upper",
-            "┊│     upper.md",
-            "┊│     upper.rs",
+            "┊│     u2:um A upper.md",
+            "┊│     u2:ur M upper.rs",
         ]
     );
 }
@@ -2377,7 +2433,7 @@ fn a_reload_keeps_the_files_shown_and_lists_those_of_a_new_commit() {
 fn on_file_row(dir: &Path, stubs: &Path, path: &str) -> Workspace {
     let mut workspace = stacked_workspace(dir, stubs);
     press(&mut workspace, &[KeyCode::Char('z')]);
-    let row = row_of(&mut workspace, &format!("│     {path}"));
+    let row = row_of(&mut workspace, &format!(" {path}"));
     click(&mut workspace, 5, row);
     workspace
 }
@@ -2441,6 +2497,12 @@ impl Counter {
 }
 ";
 
+/// The files of `c2` and `c1` in [`counter_workspace`].
+#[cfg(unix)]
+const COUNT_EDIT: &[(&str, &str, &str)] = &[("c2:co", "modified", "count.rs")];
+#[cfg(unix)]
+const COUNT_ADD: &[(&str, &str, &str)] = &[("c1:co", "added", "count.rs")];
+
 /// The fixture in a GitButler workspace with one lane, `count`, whose
 /// newest commit `c2` edits `increment` in [`COUNTER`], and the files
 /// shown.
@@ -2452,10 +2514,11 @@ fn counter_workspace(dir: &Path, stubs: &Path) -> Workspace {
     let edited = COUNTER.replace("+= 1", "+= 2");
     let second = commit_on(&repo, "count", &[("count.rs", &edited)], "count by two");
     let commits = [
-        ("c2", second.as_str(), "count by two"),
-        ("c1", &first, "add counter"),
+        ("c2", second.as_str(), "count by two", COUNT_EDIT),
+        ("c1", &first, "add counter", COUNT_ADD),
     ];
-    let status = write_status(dir, &[&[status_branch("co", "count", &commits)]]);
+    let lane = status_branch_with_files("co", "count", &commits);
+    let status = write_status(dir, &[&[lane]]);
     let mut workspace = gitbutler_workspace(dir, stubs, &status);
     show(&mut workspace, '2');
     press(&mut workspace, &[KeyCode::Char('z')]);
@@ -2465,7 +2528,7 @@ fn counter_workspace(dir: &Path, stubs: &Path) -> Workspace {
 #[cfg(unix)]
 #[test]
 fn z_with_focus_on_the_diff_of_a_commit_or_its_file_still_expands_the_hunk() {
-    for row in ["c2 count by two", "│     count.rs"] {
+    for row in ["c2 count by two", " count.rs"] {
         let dir = fixture();
         let stubs = tempfile::tempdir().unwrap();
         let mut workspace = counter_workspace(dir.path(), stubs.path());
@@ -2535,7 +2598,7 @@ fn z_beats_a_custom_command_only_where_it_toggles_the_files() {
     let stubs = tempfile::tempdir().unwrap();
     let mut workspace = stacked_workspace(dir.path(), stubs.path());
     press(&mut workspace, &[KeyCode::Char('z')]);
-    for text in ["[upper]", "u2 finish upper", "│     upper.md", "parked"] {
+    for text in ["[upper]", "u2 finish upper", " upper.md", "parked"] {
         let row = row_of(&mut workspace, text);
         click(&mut workspace, 5, row);
         assert!(workspace.reserves_key(KeyCode::Char('z')), "{text}");

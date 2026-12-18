@@ -279,8 +279,12 @@ fn file_lists(lists: &[(&str, &[&str])]) -> FileLists {
     lists
         .iter()
         .map(|(sha, paths)| {
-            let paths = paths.iter().map(|path| path.to_string()).collect();
-            (sha.to_string(), paths)
+            let files = paths.iter().map(|path| CommitFile {
+                id: format!("{sha}:{path}"),
+                letter: 'M',
+                path: path.to_string(),
+            });
+            (sha.to_string(), files.collect())
         })
         .collect()
 }

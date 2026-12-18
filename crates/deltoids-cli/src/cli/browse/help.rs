@@ -84,7 +84,7 @@ pub(super) const KEY_SECTIONS: &[HelpSection] = &[
             ("r", "edit the selected commit's message"),
             (
                 "d",
-                "delete, uncommit or unapply the selected branch (GitButler)",
+                "delete the branch; applied: uncommit or unapply (GitButler)",
             ),
             ("d", "drop or uncommit the selected commit (GitButler)"),
             (

@@ -587,7 +587,7 @@ impl Vcs {
 
     /// Check that `but status` still shows `seen` as it was when a
     /// popup opened. Else the error says that nothing ran. Git mode
-    /// checks nothing.
+    /// refuses.
     pub(in crate::cli::browse) fn unchanged(&self, seen: &Seen) -> Result<(), String> {
         let workdir = self.gitbutler_workdir("Only GitButler has lanes", "read a lane")?;
         gitbutler::unchanged(&self.but, workdir, seen)

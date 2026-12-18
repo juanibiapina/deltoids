@@ -2015,6 +2015,151 @@ fn d_in_a_commit_review_drops_nothing_it_cannot() {
     assert_eq!(left_text(&mut workspace), before);
 }
 
+/// The text inside the borders of the open popup, one space between
+/// words, so a wrapped sentence reads as one.
+#[cfg(unix)]
+fn popup_words(workspace: &mut Workspace) -> String {
+    popup_lines(workspace).join(" ")
+}
+
+/// The choice rows of the open drop popup, in order, the selected one
+/// starting with `›`.
+#[cfg(unix)]
+fn drop_rows(workspace: &mut Workspace) -> Vec<String> {
+    popup_lines(workspace)
+        .into_iter()
+        .filter(|line| {
+            let label = line.trim_start_matches("› ");
+            ["Drop", "Delete", "Uncommit", "Unapply", "Cancel"].contains(&label)
+        })
+        .collect()
+}
+
+/// Each non-empty line inside the borders of the open popup, with its
+/// words one space apart.
+#[cfg(unix)]
+fn popup_lines(workspace: &mut Workspace) -> Vec<String> {
+    right_text(workspace)
+        .lines()
+        .filter_map(|line| {
+            let inside = line.split_once('│')?.1.rsplit_once('│')?.0;
+            let words: Vec<&str> = inside.split_whitespace().collect();
+            (!words.is_empty()).then(|| words.join(" "))
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn d_on_a_commit_offers_to_drop_or_uncommit_it_and_says_what_each_does() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = gitbutler_workspace(dir.path(), stubs.path(), &status);
+    show(&mut workspace, '2');
+    select_row(&mut workspace, "abcd add feature");
+
+    press(&mut workspace, &[KeyCode::Char('d')]);
+
+    assert_eq!(drop_rows(&mut workspace), ["› Drop", "Uncommit", "Cancel"]);
+    let popup = popup_words(&mut workspace);
+    assert!(
+        popup.contains("Drops the commit and its changes."),
+        "{popup}"
+    );
+    assert!(
+        popup.contains("Run but undo before you edit files to bring it back."),
+        "{popup}"
+    );
+    press(&mut workspace, &[KeyCode::Down]);
+    let popup = popup_words(&mut workspace);
+    assert!(
+        popup.contains("Moves the changes of the commit to the uncommitted changes."),
+        "{popup}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn uncommit_on_a_commit_runs_but_uncommit_on_its_full_id() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = gitbutler_workspace(dir.path(), stubs.path(), &status);
+    show(&mut workspace, '2');
+    select_row(&mut workspace, "abcd add feature");
+
+    press(
+        &mut workspace,
+        &[KeyCode::Char('d'), KeyCode::Down, KeyCode::Enter],
+    );
+
+    let feature = TestRepo::open(dir.path()).rev("feature");
+    let log = crate::cli::browse::vcs::test_support::but_log(stubs.path());
+    assert!(log.contains(&format!("uncommit {feature}")), "{log:#?}");
+    assert_nothing_discarded(stubs.path());
+    assert!(!workspace.captures_text_input());
+}
+
+#[cfg(unix)]
+#[test]
+fn d_on_an_applied_lane_offers_to_delete_uncommit_or_unapply_it() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    select_row(&mut workspace, "[feature]");
+
+    press(&mut workspace, &[KeyCode::Char('d')]);
+
+    assert_eq!(
+        drop_rows(&mut workspace),
+        ["› Delete", "Uncommit", "Unapply", "Cancel"]
+    );
+    let popup = popup_words(&mut workspace);
+    assert!(
+        popup.contains("Run but undo before you edit files to bring it back."),
+        "{popup}"
+    );
+    for (downs, detail) in [
+        (0, "Deletes the branch and its commits."),
+        (
+            1,
+            "Deletes the branch and keeps its changes as uncommitted changes.",
+        ),
+        (
+            1,
+            "Takes the branch and its stack out of the workspace. but apply brings it back.",
+        ),
+    ] {
+        press(&mut workspace, &vec![KeyCode::Down; downs]);
+        let popup = popup_words(&mut workspace);
+        assert!(popup.contains(detail), "{detail}\n{popup}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn uncommit_and_unapply_on_a_lane_run_on_it_by_its_name() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+
+    select_row(&mut workspace, "[feature]");
+    for downs in [1, 2] {
+        press(&mut workspace, &[KeyCode::Char('d')]);
+        press(&mut workspace, &vec![KeyCode::Down; downs]);
+        press(&mut workspace, &[KeyCode::Enter]);
+        assert!(!workspace.captures_text_input(), "{downs}");
+    }
+
+    let log = crate::cli::browse::vcs::test_support::but_log(stubs.path());
+    let runs: Vec<&String> = log
+        .iter()
+        .filter(|line| line.starts_with("uncommit") || line.starts_with("unapply"))
+        .collect();
+    assert_eq!(runs, ["uncommit feature", "unapply feature"], "{log:#?}");
+}
+
 #[cfg(unix)]
 #[test]
 fn double_clicking_a_workspace_commit_reviews_it_in_files() {

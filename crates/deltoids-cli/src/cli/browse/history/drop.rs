@@ -14,26 +14,33 @@ use ratatui::layout::Rect;
 
 use deltoids::{Theme, git};
 
-use super::super::confirm::{ConfirmKey, ConfirmPopup};
+use super::super::confirm::{Choice, ConfirmKey, ConfirmPopup};
 use super::super::vcs::{Branch, Vcs};
 
-const NOTE: &str = "Drops the commit and its changes. but undo brings it back.";
+const UNDO: &str = "Run but undo before you edit files to bring it back.";
 const FILE_NOTE: &str = "Drops the file's changes from the commit. but undo brings them back.";
 const BRANCH_NOTE: &str = "Deletes the branch and its commits. but undo brings it back.";
 
 pub(super) struct DropPopup {
-    target: Target,
+    /// What each row runs, in the order of the rows. A popup without
+    /// rows runs the first on `Enter`.
+    runs: Vec<Run>,
     popup: ConfirmPopup,
 }
 
-/// What `Enter` drops, selected when `d` was pressed.
-enum Target {
-    /// A whole commit, by full id.
-    Commit(String),
-    /// One file's changes from a commit (full id).
-    File { commit: String, path: String },
-    /// A branch and its commits, by name.
-    Branch(String),
+/// What a row runs, selected when `d` was pressed.
+enum Run {
+    /// Drop a whole commit, by full id.
+    DropCommit(String),
+    /// Drop one file's changes from a commit (full id).
+    DropFile { commit: String, path: String },
+    /// Delete a branch and its commits, by name.
+    DeleteBranch(String),
+    /// Uncommit a commit, by full id, or a lane, by name, and keep
+    /// its changes.
+    Uncommit(String),
+    /// Take a lane and its stack out of the workspace, by name.
+    Unapply(String),
 }
 
 /// What a key did to the popup.
@@ -48,20 +55,30 @@ pub(super) enum DropKey {
 impl DropPopup {
     pub(super) fn open(commit: &git::Commit) -> Self {
         Self {
-            target: Target::Commit(commit.id.clone()),
-            popup: ConfirmPopup::new(format!("Drop {}", commit.short_id), "drop")
+            runs: vec![
+                Run::DropCommit(commit.id.clone()),
+                Run::Uncommit(commit.id.clone()),
+            ],
+            popup: ConfirmPopup::new(format!("Drop {}", commit.short_id), "choose")
                 .intro(commit.summary.clone())
-                .note(NOTE),
+                .choices(vec![
+                    choice("Drop", "Drops the commit and its changes."),
+                    choice(
+                        "Uncommit",
+                        "Moves the changes of the commit to the uncommitted changes.",
+                    ),
+                ])
+                .note(UNDO),
         }
     }
 
     /// The popup that drops `path`'s changes from `commit`.
     pub(super) fn file(commit: &git::Commit, path: &str) -> Self {
         Self {
-            target: Target::File {
+            runs: vec![Run::DropFile {
                 commit: commit.id.clone(),
                 path: path.to_string(),
-            },
+            }],
             popup: ConfirmPopup::new(format!("Drop file from {}", commit.short_id), "drop")
                 .intro(path)
                 .muted(commit.summary.clone())
@@ -69,28 +86,57 @@ impl DropPopup {
         }
     }
 
-    /// The popup that deletes `branch` and its commits.
+    /// The popup that deletes `branch` and its commits. On an applied
+    /// lane it can also uncommit or unapply the lane.
     pub(super) fn branch(branch: &Branch) -> Self {
-        let mut popup = ConfirmPopup::new(format!("Delete branch {}", branch.name), "delete")
+        let applied = branch.id.is_some();
+        let verb = if applied { "choose" } else { "delete" };
+        let mut popup = ConfirmPopup::new(format!("Delete branch {}", branch.name), verb)
             .intro(branch.name.clone());
         if !branch.summary.is_empty() {
             popup = popup.muted(branch.summary.clone());
         }
+        let name = branch.name.clone();
+        if !applied {
+            return Self {
+                runs: vec![Run::DeleteBranch(name)],
+                popup: popup.note(BRANCH_NOTE),
+            };
+        }
         Self {
-            target: Target::Branch(branch.name.clone()),
-            popup: popup.note(BRANCH_NOTE),
+            runs: vec![
+                Run::DeleteBranch(name.clone()),
+                Run::Uncommit(name.clone()),
+                Run::Unapply(name),
+            ],
+            popup: popup
+                .choices(vec![
+                    choice("Delete", "Deletes the branch and its commits."),
+                    choice(
+                        "Uncommit",
+                        "Deletes the branch and keeps its changes as uncommitted changes.",
+                    ),
+                    choice(
+                        "Unapply",
+                        "Takes the branch and its stack out of the workspace. but apply brings it back.",
+                    ),
+                ])
+                .note(UNDO),
         }
     }
 
     pub(super) fn drops_file(&self) -> bool {
-        matches!(self.target, Target::File { .. })
+        matches!(self.runs.first(), Some(Run::DropFile { .. }))
     }
 
-    fn run(&self, vcs: &Vcs) -> Result<(), String> {
-        match &self.target {
-            Target::Commit(commit) => vcs.drop_commit(commit),
-            Target::File { commit, path } => vcs.drop_file(commit, path),
-            Target::Branch(name) => vcs.delete_branch(name),
+    /// Run the row at `index`.
+    fn run(&self, index: usize, vcs: &Vcs) -> Result<(), String> {
+        match &self.runs[index] {
+            Run::DropCommit(commit) => vcs.drop_commit(commit),
+            Run::DropFile { commit, path } => vcs.drop_file(commit, path),
+            Run::DeleteBranch(name) => vcs.delete_branch(name),
+            Run::Uncommit(target) => vcs.uncommit(target),
+            Run::Unapply(name) => vcs.unapply(name),
         }
     }
 
@@ -98,7 +144,7 @@ impl DropPopup {
         match self.popup.handle_key(key.code) {
             ConfirmKey::Stay => DropKey::Stay,
             ConfirmKey::Close => DropKey::Close { dropped: false },
-            ConfirmKey::Choose(_) => match self.run(vcs) {
+            ConfirmKey::Choose(index) => match self.run(index, vcs) {
                 Ok(()) => DropKey::Close { dropped: true },
                 Err(err) => {
                     self.popup.fail(err);
@@ -111,5 +157,15 @@ impl DropPopup {
     /// Draw the popup centered over `area`.
     pub(super) fn draw(&self, frame: &mut Frame<'_>, area: Rect, theme: &Theme) {
         self.popup.draw(frame, area, theme);
+    }
+}
+
+/// An available row labelled `label`, which shows `detail` while it is
+/// selected.
+fn choice(label: &str, detail: &str) -> Choice {
+    Choice {
+        label: label.to_string(),
+        detail: detail.to_string(),
+        available: true,
     }
 }

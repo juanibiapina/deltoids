@@ -424,6 +424,18 @@ pub(super) fn delete_branch(program: &OsStr, workdir: &Path, name: &str) -> Resu
     run(program, workdir, &["branch", "delete", name]).map(drop)
 }
 
+/// Uncommit `target` with `but uncommit`, and keep its changes as
+/// uncommitted changes.
+pub(super) fn uncommit(program: &OsStr, workdir: &Path, target: &str) -> Result<(), String> {
+    run(program, workdir, &["uncommit", target]).map(drop)
+}
+
+/// Take the branch `name` and its stack out of the workspace with
+/// `but unapply`.
+pub(super) fn unapply(program: &OsStr, workdir: &Path, name: &str) -> Result<(), String> {
+    run(program, workdir, &["unapply", name]).map(drop)
+}
+
 /// Drop `path`'s changes from `commit` (a full commit id) with
 /// `but discard`, rebasing the commits above it. Fails without
 /// discarding when GitButler does not list the file in that commit.

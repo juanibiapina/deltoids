@@ -548,6 +548,23 @@ impl Vcs {
         gitbutler::delete_branch(&self.but, workdir, name)
     }
 
+    /// Uncommit `target`, a full commit id or a branch name, and keep
+    /// its changes as uncommitted changes: `but uncommit` in a GitButler
+    /// workspace, where `but undo` brings it back. An uncommitted branch
+    /// is gone. Git mode uncommits nothing.
+    pub(in crate::cli::browse) fn uncommit(&self, target: &str) -> Result<(), String> {
+        let workdir = self.gitbutler_workdir("Only GitButler uncommits", "uncommit")?;
+        gitbutler::uncommit(&self.but, workdir, target)
+    }
+
+    /// Take the applied branch `name` and its stack out of the
+    /// workspace: `but unapply` in a GitButler workspace, where
+    /// `but apply` brings it back. Git mode unapplies nothing.
+    pub(in crate::cli::browse) fn unapply(&self, name: &str) -> Result<(), String> {
+        let workdir = self.gitbutler_workdir("Only GitButler unapplies branches", "unapply")?;
+        gitbutler::unapply(&self.but, workdir, name)
+    }
+
     /// The working tree a GitButler-only write runs `but` in. In git
     /// mode, `refusal`; in a bare repository, an error naming `action`.
     fn gitbutler_workdir(&self, refusal: &str, action: &str) -> Result<&Path, String> {

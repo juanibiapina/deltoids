@@ -22,7 +22,9 @@
 //! opens it to delete the branch and its commits. In that commit's
 //! review, the workspace opens the same popup through
 //! [`History::open_file_drop`] to drop one file's changes from it, then
-//! asks to review the rewritten commit.
+//! asks to review the rewritten commit. In a GitButler workspace, `m` on
+//! an applied lane opens [`merge::MergePopup`], which runs `but merge` on
+//! a worker thread once the user confirms.
 //!
 //! The lists are a snapshot; [`History::refresh`] re-reads them and keeps
 //! each selection on the same branch or commit.
@@ -46,18 +48,22 @@ use super::mode::{AppCommand, BackgroundWork, CommandTarget, DrawBudget};
 use super::pane;
 use super::panel::{Panel, panel_title};
 use super::status::{self, Section};
-use super::vcs::{Backend, Branch, PullRequest, Vcs};
+use super::vcs::{Backend, Branch, PullRequest, Vcs, Writer};
 use crate::pull_request::PullRequestInfo;
 
 mod cursor;
 mod drop;
+mod job;
 mod log_view;
+mod merge;
 mod reword;
 mod tree;
 
 use cursor::Cursor;
 use drop::{DropKey, DropPopup};
+use job::Job;
 use log_view::LogView;
+use merge::{LaneAction, MergeKey, MergePopup};
 use reword::{RewordKey, RewordPopup};
 use tree::{Key, Tree};
 
@@ -167,12 +173,16 @@ pub(super) struct History {
     review_marks: ReviewMarks,
     /// The open popup, which owns every key.
     popup: Option<Popup>,
+    /// The command of the merge popup that runs on a worker thread,
+    /// until its result comes.
+    job: Option<Job>,
 }
 
 /// A popup over the main view.
 enum Popup {
     Reword(Box<RewordPopup>),
     Drop(Box<DropPopup>),
+    Merge(Box<MergePopup>),
 }
 
 impl History {
@@ -217,6 +227,7 @@ impl History {
             servers: None,
             review_marks: ReviewMarks::default(),
             popup: None,
+            job: None,
         }
     }
 
@@ -603,6 +614,57 @@ impl History {
         true
     }
 
+    /// The applied GitButler lane of the selected row on the branches
+    /// screen, with the number of lanes in its stack.
+    fn selected_lane(&self) -> Option<(&Branch, usize)> {
+        if self.screen != Screen::Branches {
+            return None;
+        }
+        let tree = self.tree.as_ref().ok()?;
+        tree.lane(self.branch_cursor.selected)
+            .filter(|(branch, _)| branch.id.is_some())
+    }
+
+    /// `m`: open the merge popup on the selected applied lane.
+    fn open_merge(&mut self) {
+        let Some((branch, stack_size)) = self.selected_lane() else {
+            return;
+        };
+        let target = self.vcs.land_target();
+        let popup = MergePopup::open(&branch.name, stack_size > 1, &target);
+        self.popup = Some(Popup::Merge(Box::new(popup)));
+    }
+
+    /// Run `work` with the writer of this repository on the worker job.
+    /// Nothing for a bare repository, which has no writer.
+    fn start_job(&mut self, work: impl FnOnce(Writer) -> job::Outcome + Send + 'static) {
+        if let Some(writer) = self.vcs.writer() {
+            self.job = Some(Job::start(move || work(writer)));
+        }
+    }
+
+    /// Take the result of the command, when it came. Success closes the
+    /// popup and reads the branches again. A failure shows in the popup.
+    /// Returns whether a result came.
+    fn collect_job(&mut self) -> bool {
+        let Some(result) = self.job.as_ref().and_then(Job::poll) else {
+            return false;
+        };
+        self.job = None;
+        match result {
+            Ok(()) => {
+                self.popup = None;
+                self.refresh();
+            }
+            Err(error) => {
+                if let Some(Popup::Merge(popup)) = self.popup.as_mut() {
+                    popup.fail(error);
+                }
+            }
+        }
+        true
+    }
+
     pub(super) fn has_popup(&self) -> bool {
         self.popup.is_some()
     }
@@ -612,6 +674,7 @@ impl History {
         match self.popup.as_mut() {
             Some(Popup::Reword(popup)) => popup.draw(frame, area, theme),
             Some(Popup::Drop(popup)) => popup.draw(frame, area, theme),
+            Some(Popup::Merge(popup)) => popup.draw(frame, area, theme),
             None => {}
         }
     }
@@ -621,6 +684,9 @@ impl History {
     /// watcher. A file drop then asks to review the rewritten commit,
     /// which the refresh selects in place of the old one.
     fn popup_key(&mut self, key: KeyEvent) -> AppCommand {
+        if self.job.is_some() {
+            return AppCommand::Continue;
+        }
         let file = matches!(&self.popup, Some(Popup::Drop(popup)) if popup.drops_file());
         let changed = match self.popup.as_mut() {
             None => return AppCommand::Continue,
@@ -632,6 +698,15 @@ impl History {
             Some(Popup::Drop(popup)) => match popup.handle_key(key, &self.vcs) {
                 DropKey::Stay => return AppCommand::Continue,
                 DropKey::Close { dropped } => dropped,
+            },
+            Some(Popup::Merge(popup)) => match popup.handle_key(key.code) {
+                MergeKey::Stay => return AppCommand::Continue,
+                MergeKey::Close => false,
+                MergeKey::Run { branch, action } => {
+                    let LaneAction::Land { whole_stack } = action;
+                    self.start_job(move |writer| writer.land(&branch, whole_stack));
+                    return AppCommand::Continue;
+                }
             },
         };
         self.popup = None;
@@ -798,6 +873,7 @@ impl Panel for History {
             KeyCode::Enter => self.open_selected(),
             KeyCode::Char('r') => self.open_reword(),
             KeyCode::Char('d') => self.open_drop(),
+            KeyCode::Char('m') => self.open_merge(),
             // Shift+J/K scroll the preview, as they scroll the diff from
             // the Files panel.
             KeyCode::Char('J' | 'K') => return self.forward_key(key, height),
@@ -843,10 +919,15 @@ impl Panel for History {
     }
 
     fn background(&mut self, active: bool) -> BackgroundWork {
-        self.preview()
+        let finished = self.collect_job();
+        let mut work = self
+            .preview()
             .map_or_else(BackgroundWork::default, |preview| {
                 preview.background(active)
-            })
+            });
+        work.changed |= finished;
+        work.pending |= self.job.is_some();
+        work
     }
 
     fn command_target(&self) -> Option<CommandTarget> {
@@ -862,6 +943,7 @@ impl Panel for History {
                 KeyCode::Char('d') => {
                     self.droppable_commit().is_some() || self.deletable_branch().is_some()
                 }
+                KeyCode::Char('m') => self.selected_lane().is_some(),
                 _ => false,
             };
             if selection_key {

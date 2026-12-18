@@ -473,6 +473,44 @@ pub(super) fn reword(
     .map(drop)
 }
 
+/// The arguments of the `but merge` that lands `branch` on the target,
+/// with the lanes under it when `whole_stack`. `--yes` because the user
+/// confirmed it: without a terminal, `but` refuses a land that pushes.
+pub(super) fn merge_args(branch: &str, whole_stack: bool) -> Vec<&str> {
+    let mut args = vec!["merge", branch, "--yes"];
+    if whole_stack {
+        args.push("--whole-stack");
+    }
+    args
+}
+
+/// Land `branch` on the target with [`merge_args`]. `but` refuses what
+/// cannot land, and its whole message is the error.
+pub(super) fn land(
+    program: &OsStr,
+    workdir: &Path,
+    branch: &str,
+    whole_stack: bool,
+) -> Result<(), String> {
+    run_telling_all(program, workdir, &merge_args(branch, whole_stack), None).map(drop)
+}
+
+/// The target branch from `but config target`, and the URL of its
+/// remote. A target with no remote lands locally.
+pub(super) fn target(program: &OsStr, workdir: &Path) -> Result<super::LandTarget, String> {
+    #[derive(Deserialize)]
+    struct Target {
+        branch: String,
+        #[serde(default)]
+        remote_url: Option<String>,
+    }
+    let target: Target = parse(&run(program, workdir, &["config", "target"])?)?;
+    Ok(super::LandTarget {
+        branch: target.branch,
+        remote: target.remote_url,
+    })
+}
+
 /// Run `but -C <workdir> --json <args>` and return its stdout.
 fn run(program: &OsStr, workdir: &Path, args: &[&str]) -> Result<String, String> {
     run_with_input(program, workdir, args, None)
@@ -491,6 +529,39 @@ fn run_with_input(
         return Ok(stdout);
     }
     Err(failure(&stdout, &String::from_utf8_lossy(&output.stderr)))
+}
+
+/// [`run_with_input`], with every line of `but`'s error on a failure.
+fn run_telling_all(
+    program: &OsStr,
+    workdir: &Path,
+    args: &[&str],
+    input: Option<&str>,
+) -> Result<String, String> {
+    let output = run_to_end(program, workdir, args, input)?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    if output.status.success() {
+        return Ok(stdout);
+    }
+    Err(whole_failure(
+        &stdout,
+        &String::from_utf8_lossy(&output.stderr),
+    ))
+}
+
+/// The whole message of a failed `but` run: each non-empty line of
+/// stderr, one line each. `but` writes the error, a hint and details on
+/// lines of their own. With nothing on stderr, [`failure`] gives it.
+fn whole_failure(stdout: &str, stderr: &str) -> String {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return failure(stdout, stderr);
+    }
+    lines.join("\n")
 }
 
 /// Run `but -C <workdir> --json <args>` to its end, with `input` on

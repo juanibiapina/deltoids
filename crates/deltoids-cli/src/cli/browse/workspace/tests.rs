@@ -2539,3 +2539,332 @@ fn with_the_tree_scanned_an_edit_changes_the_refresh_state_of_the_workspace() {
     edit_unstaged(dir.path());
     assert_ne!(workspace.change_state(true), before);
 }
+
+/// The remote of the target in the land tests.
+#[cfg(unix)]
+const REMOTE: &str = "https://example.com/deltoids.git";
+
+/// The fixture in a GitButler workspace with the branches of `status`,
+/// a target whose remote is `remote` (none for a local target), and the
+/// cursor in the branches.
+#[cfg(unix)]
+fn land_workspace(dir: &Path, stubs: &Path, status: &Path, remote: Option<&str>) -> Workspace {
+    let target = serde_json::json!({
+        "branch": "origin/main",
+        "remote_url": remote,
+        "sha": "0000000000000000000000000000000000000000",
+    });
+    fs::write(stubs.join("target.json"), target.to_string()).unwrap();
+    let mut workspace = gitbutler_workspace(dir, stubs, status);
+    show(&mut workspace, '2');
+    workspace
+}
+
+/// Select the row that holds `text`, and press `m`.
+#[cfg(unix)]
+fn press_m_on(workspace: &mut Workspace, text: &str) {
+    select_row(workspace, text);
+    press(workspace, &[KeyCode::Char('m')]);
+}
+
+#[cfg(unix)]
+#[test]
+fn m_on_a_lane_shows_the_command_that_lands_it_and_the_remote_it_pushes_to() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let log = crate::cli::browse::vcs::test_support::but_log(stubs.path());
+    assert!(
+        !log.iter().any(|line| line.starts_with("config")),
+        "{log:#?}"
+    );
+
+    press_m_on(&mut workspace, "[feature]");
+
+    assert!(workspace.captures_text_input());
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("Land or move feature"), "{popup}");
+    assert!(popup.contains("but merge feature --yes"), "{popup}");
+    assert!(!popup.contains("--whole-stack"), "{popup}");
+    assert!(popup.contains(&format!("pushes to {REMOTE}")), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_target_with_no_remote_says_that_the_land_stays_local() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, None);
+
+    press_m_on(&mut workspace, "[feature]");
+
+    let popup = right_text(&mut workspace);
+    assert!(popup.contains("stays local"), "{popup}");
+    assert!(!popup.contains("pushes to"), "{popup}");
+}
+
+/// The `merge` command lines that the stand-in in `stubs` ran.
+#[cfg(unix)]
+fn merges(stubs: &Path) -> Vec<String> {
+    crate::cli::browse::vcs::test_support::but_log(stubs)
+        .into_iter()
+        .filter(|line| line.starts_with("merge"))
+        .collect()
+}
+
+/// Make `but status` list `stacks` once the stand-in in `stubs` ran a
+/// `merge` or a `move`. Until then it lists what it listed before.
+#[cfg(unix)]
+fn after_the_run(dir: &Path, stubs: &Path, stacks: &[&[String]]) {
+    fs::write(stubs.join("status-after-run"), status_json(dir, stacks)).unwrap();
+}
+
+/// Select the row of the open popup that holds `label`: go to the top
+/// row, then down until the selected row holds it.
+#[cfg(unix)]
+fn choose(workspace: &mut Workspace, label: &str) {
+    press(workspace, &[KeyCode::Char('k'); 20]);
+    for _ in 0..20 {
+        let popup = right_text(workspace);
+        let selected = popup.lines().find(|line| line.contains('›'));
+        if selected.is_some_and(|line| line.contains(label)) {
+            return;
+        }
+        press(workspace, &[KeyCode::Char('j')]);
+    }
+    panic!("no row {label:?} in:\n{}", right_text(workspace));
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_on_the_command_lands_the_lane_by_its_name_and_reads_the_workspace_again() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    press_m_on(&mut workspace, "[feature]");
+    // What `but status` shows after the land.
+    after_the_run(dir.path(), stubs.path(), &[]);
+    TestRepo::open(dir.path()).git(&["branch", "landed"]);
+
+    choose(&mut workspace, "but merge feature --yes");
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let branches = left_text(&mut workspace);
+    assert_eq!(merges(stubs.path()), ["merge feature --yes"]);
+    assert!(!workspace.captures_text_input());
+    assert!(!branches.contains("[feature]"), "{branches}");
+}
+
+#[cfg(unix)]
+#[test]
+fn esc_or_enter_on_cancel_closes_the_land_popup_and_runs_nothing() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    select_row(&mut workspace, "[feature]");
+
+    press(&mut workspace, &[KeyCode::Char('m'), KeyCode::Esc]);
+    assert!(!workspace.captures_text_input());
+    press(&mut workspace, &[KeyCode::Char('m')]);
+    choose(&mut workspace, "Cancel");
+    press(&mut workspace, &[KeyCode::Enter]);
+    assert!(!workspace.captures_text_input());
+
+    assert_eq!(merges(stubs.path()), Vec::<String>::new());
+}
+
+/// The `but merge` and `but move` rows of the open popup, in order.
+#[cfg(unix)]
+fn popup_commands(workspace: &mut Workspace) -> Vec<String> {
+    right_text(workspace)
+        .lines()
+        .filter_map(|line| {
+            let inside = line.split_once('│')?.1.rsplit_once('│')?.0;
+            let row = words(inside);
+            let command = row.starts_with("but merge") || row.starts_with("but move");
+            command.then_some(row)
+        })
+        .collect()
+}
+
+/// The words of `text` one space apart, without the side borders and the
+/// selection marker of a popup.
+#[cfg(unix)]
+fn words(text: &str) -> String {
+    text.split(|c: char| c.is_whitespace() || c == '│' || c == '›')
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lane_in_a_stack_offers_to_land_the_whole_stack() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+
+    press_m_on(&mut workspace, "[upper]");
+    assert_eq!(
+        popup_commands(&mut workspace),
+        [
+            "but merge upper --yes",
+            "but merge upper --yes --whole-stack"
+        ]
+    );
+    choose(&mut workspace, "--whole-stack");
+    press(&mut workspace, &[KeyCode::Enter]);
+    right_text(&mut workspace);
+
+    assert_eq!(merges(stubs.path()), ["merge upper --yes --whole-stack"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_refused_land_keeps_the_popup_open_with_the_message_of_but() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let error = "Error: Cannot land feature\nHint: Land the lane below first\n";
+    fs::write(stubs.path().join("merge-error"), error).unwrap();
+    press_m_on(&mut workspace, "[feature]");
+
+    choose(&mut workspace, "but merge feature --yes");
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let popup = right_text(&mut workspace);
+    assert_eq!(merges(stubs.path()), ["merge feature --yes"]);
+    assert!(workspace.captures_text_input());
+    assert!(popup.contains("Cannot land feature"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_land_that_fails_inside_but_shows_every_line_of_its_error() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    let error = "Failed to merge branch. git command exited with non-zero exit code 1:\n\
+                 ARGS:\npush origin main\nSTDOUT:\n\nSTDERR:\n\
+                 ! [remote rejected] main -> main (pre-receive hook declined)\n";
+    fs::write(stubs.path().join("merge-error"), error).unwrap();
+    press_m_on(&mut workspace, "[feature]");
+
+    choose(&mut workspace, "but merge feature --yes");
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let popup = words(&right_text(&mut workspace));
+    assert!(workspace.captures_text_input());
+    assert!(
+        popup.contains("Failed to merge branch. git command exited"),
+        "{popup}"
+    );
+    assert!(
+        popup.contains("STDERR: ! [remote rejected] main -> main (pre-receive hook declined)"),
+        "{popup}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn m_does_nothing_in_git_mode_on_an_unapplied_branch_or_on_the_common_base() {
+    let based = based_fixture();
+    let mut git = workspace(based.path());
+    show(&mut git, '2');
+    for text in ["[main]", "(common base"] {
+        press_m_on(&mut git, text);
+        assert!(!git.captures_text_input(), "{text}");
+    }
+
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = stacked_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    for text in ["parked", "(common base"] {
+        press_m_on(&mut workspace, text);
+        assert!(!workspace.captures_text_input(), "{text}");
+    }
+    let log = crate::cli::browse::vcs::test_support::but_log(stubs.path());
+    assert!(
+        !log.iter().any(|line| line.starts_with("config")),
+        "{log:#?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn m_is_reserved_only_on_an_applied_lane_in_the_side_list() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    for (text, reserved) in [
+        ("[feature]", true),
+        ("parked", false),
+        ("(common base", false),
+    ] {
+        select_row(&mut workspace, text);
+        assert_eq!(
+            workspace.reserves_key(KeyCode::Char('m')),
+            reserved,
+            "{text}"
+        );
+    }
+
+    select_row(&mut workspace, "[feature]");
+    focus_main(&mut workspace);
+    assert!(!workspace.reserves_key(KeyCode::Char('m')));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_land_runs_on_a_worker_thread_and_reads_the_workspace_once_it_ends() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let before = fs::read_to_string(&status).unwrap();
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    press_m_on(&mut workspace, "[feature]");
+    after_the_run(dir.path(), stubs.path(), &[]);
+    TestRepo::open(dir.path()).git(&["branch", "landed"]);
+    let hold = stubs.path().join("merge-hold");
+    fs::write(&hold, "").unwrap();
+
+    choose(&mut workspace, "but merge feature --yes");
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    assert_eq!(fs::read_to_string(&status).unwrap(), before);
+    assert!(workspace.captures_text_input());
+    fs::remove_file(&hold).unwrap();
+    let branches = left_text(&mut workspace);
+    assert!(!workspace.captures_text_input());
+    assert!(!branches.contains("[feature]"), "{branches}");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_merge_popup_takes_no_key_while_a_land_runs() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = land_workspace(dir.path(), stubs.path(), &status, Some(REMOTE));
+    press_m_on(&mut workspace, "[feature]");
+    let hold = stubs.path().join("merge-hold");
+    fs::write(&hold, "").unwrap();
+    choose(&mut workspace, "but merge feature --yes");
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    press(&mut workspace, &[KeyCode::Esc]);
+
+    assert!(workspace.captures_text_input());
+    fs::remove_file(&hold).unwrap();
+    right_text(&mut workspace);
+    assert_eq!(merges(stubs.path()), ["merge feature --yes"]);
+}

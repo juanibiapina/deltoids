@@ -29,7 +29,7 @@
 //! The lists are a snapshot; [`History::refresh`] re-reads them and keeps
 //! each selection on the same branch or commit.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::process::{Command, Stdio};
 use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -148,6 +148,9 @@ pub(super) struct History {
     screen: Screen,
     main_focused: bool,
     tree: Result<Tree, String>,
+    /// The commits that list their files on the branches screen, by change
+    /// ID.
+    open_commits: HashSet<String>,
     branch_cursor: Cursor,
     /// Each row's log for the branches screen's main view.
     logs: HashMap<Key, Result<Vec<git::Commit>, String>>,
@@ -200,13 +203,16 @@ impl History {
 
     /// The branches panel.
     pub(super) fn branches(mut vcs: Vcs) -> Self {
-        let tree = vcs.overview().map(Tree::new);
+        let tree = vcs
+            .overview()
+            .map(|content| Tree::new(content, &HashSet::new()));
         let mut branch_cursor = Cursor::default();
         if let Ok(tree) = &tree {
             branch_cursor.selected = tree.snap(0, true);
         }
         Self {
             tree,
+            open_commits: HashSet::new(),
             vcs,
             screen: Screen::Branches,
             main_focused: false,
@@ -234,7 +240,10 @@ impl History {
         self.now = now();
         let row = self.branch_cursor.selected;
         let key = self.selected_key();
-        self.tree = self.vcs.overview().map(Tree::new);
+        self.tree = self
+            .vcs
+            .overview()
+            .map(|content| Tree::new(content, &self.open_commits));
         if let Ok(tree) = &self.tree {
             self.branch_cursor.selected = key
                 .and_then(|key| tree.find(&key))
@@ -282,11 +291,26 @@ impl History {
         self.tree.as_ref().ok()?.commit(self.branch_cursor.selected)
     }
 
-    /// The commit the main view shows: from the branches screen or from a
-    /// branch's commit list.
+    /// The file or directory selected on the branches screen, with its commit.
+    fn tree_file(&self) -> Option<(&git::Commit, &str)> {
+        if self.screen != Screen::Branches {
+            return None;
+        }
+        self.tree.as_ref().ok()?.file(self.branch_cursor.selected)
+    }
+
+    /// The path of the file or directory selected on the branches screen.
+    pub(super) fn selected_file(&self) -> Option<&str> {
+        self.tree_file().map(|(_, path)| path)
+    }
+
+    /// The commit the main view shows, a selected file's commit included:
+    /// from the branches screen or from a branch's commit list.
     fn selected_commit(&self) -> Option<&git::Commit> {
         match self.screen {
-            Screen::Branches => self.tree_commit(),
+            Screen::Branches => self
+                .tree_commit()
+                .or_else(|| self.tree_file().map(|(commit, _)| commit)),
             Screen::Commits => self.commits.as_ref()?.selected(),
         }
     }
@@ -328,6 +352,10 @@ impl History {
             preview.focus_main(true);
             preview.show_whole(true);
             self.preview = Some(preview);
+        }
+        let file = self.selected_file().map(str::to_string);
+        if let Some(preview) = self.preview.as_mut() {
+            preview.follow_file(file.as_deref());
         }
     }
 
@@ -401,7 +429,7 @@ impl History {
 
     fn main_view(&self) -> MainView {
         match self.screen {
-            Screen::Branches if self.tree_commit().is_none() => MainView::Log,
+            Screen::Branches if self.selected_commit().is_none() => MainView::Log,
             Screen::Branches | Screen::Commits => MainView::Commit,
         }
     }
@@ -570,15 +598,22 @@ impl History {
     }
 
     /// `r`: open the reword popup on the selected commit. On an applied
-    /// lane, open it to rename the lane. Nothing on another branch row.
+    /// lane, open it to rename the lane. Nothing on another branch row or a
+    /// file row.
     fn open_reword(&mut self) {
-        let popup = match self.selected_commit() {
+        let popup = match self.rewordable_commit() {
             Some(commit) => Some(RewordPopup::open(commit)),
             None => self
                 .renamable_lane()
                 .map(|branch| RewordPopup::rename(&branch.name)),
         };
         self.popup = popup.map(|popup| Popup::Reword(Box::new(popup)));
+    }
+
+    /// The commit `r` rewords: the selected one, but not that of a file.
+    fn rewordable_commit(&self) -> Option<&git::Commit> {
+        self.selected_commit()
+            .filter(|_| self.tree_file().is_none())
     }
 
     /// The lane `r` renames: an applied GitButler lane on the branches
@@ -604,7 +639,7 @@ impl History {
         }
         match self.selected_key()? {
             Key::Branch(_) => self.selected_branch(),
-            Key::Commit(_) | Key::Base => None,
+            Key::Commit(_) | Key::File { .. } | Key::Base => None,
         }
     }
 
@@ -645,6 +680,32 @@ impl History {
         self.popup = Some(Popup::Action(Box::new(popup)));
     }
 
+    /// `z`: show the files of the selected commit or of every commit of the
+    /// selected branch, or hide them when they all show.
+    fn toggle_files(&mut self) {
+        let changes: Vec<String> = self
+            .selected_changes()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        if changes.iter().all(|id| self.open_commits.contains(id)) {
+            self.open_commits.retain(|id| !changes.contains(id));
+        } else {
+            self.open_commits.extend(changes);
+        }
+        self.refresh();
+    }
+
+    /// The change IDs of the commits whose files `z` shows or hides.
+    fn selected_changes(&self) -> Vec<&str> {
+        match &self.tree {
+            Ok(tree) if self.vcs.backend() == Backend::GitButler => {
+                tree.changes(self.branch_cursor.selected)
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// `L`: open the popup that lands the selected applied branch and the
     /// branches below it.
     fn open_land(&mut self) {
@@ -682,9 +743,11 @@ impl History {
     }
 
     /// Whether `d` can drop a file from `commit`: it is the droppable
-    /// commit, selected while its review is open.
+    /// commit, selected itself or by a file while its review is open.
     pub(super) fn can_drop_from(&self, commit: &git::Commit) -> bool {
-        self.droppable_commit().is_some_and(|c| c.id == commit.id)
+        self.droppable_commit()
+            .or_else(|| self.tree_file().map(|(commit, _)| commit))
+            .is_some_and(|c| c.id == commit.id)
     }
 
     /// `d` on a file in `commit`'s review: open the drop popup on
@@ -770,12 +833,29 @@ impl History {
             self.popup = None;
         }
         if changed {
+            if file {
+                self.select_commit_of_file();
+            }
             self.refresh();
             if file {
                 self.review_request = self.tree_commit().cloned().map(Snapshot::Commit);
             }
         }
         AppCommand::Continue
+    }
+
+    /// Move the selection from a file to its commit, whose row a refresh
+    /// keeps when a drop rewrites the commit.
+    fn select_commit_of_file(&mut self) {
+        let Some(key) = self
+            .tree_file()
+            .map(|(commit, _)| Key::Commit(commit.id.clone()))
+        else {
+            return;
+        };
+        if let Some(row) = self.tree.as_ref().ok().and_then(|tree| tree.find(&key)) {
+            self.branch_cursor.selected = row;
+        }
     }
 
     /// A mouse event over the main view, for the view it shows.
@@ -838,7 +918,7 @@ impl Section for History {
     }
 
     fn footer(&self, theme: &Theme) -> Option<Line<'static>> {
-        self.tree_commit()
+        self.selected_commit()
             .map(|c| commit_footer(c, self.now, theme))
     }
 
@@ -948,6 +1028,7 @@ impl Panel for History {
             KeyCode::Char('d') => self.open_drop(),
             KeyCode::Char('m') => self.open_move(),
             KeyCode::Char('L') => self.open_land(),
+            KeyCode::Char('z') => self.toggle_files(),
             KeyCode::Char('o') => self.open_pull_request(),
             // Shift+J/K scroll the preview, as they scroll the diff from
             // the Files panel.
@@ -1015,7 +1096,7 @@ impl Panel for History {
         if !self.main_focused {
             let selection_key = match key {
                 KeyCode::Char('r') => {
-                    self.selected_commit().is_some() || self.renamable_lane().is_some()
+                    self.rewordable_commit().is_some() || self.renamable_lane().is_some()
                 }
                 KeyCode::Char('d') => {
                     self.droppable_commit().is_some() || self.deletable_branch().is_some()
@@ -1023,6 +1104,7 @@ impl Panel for History {
                 KeyCode::Char('o') => self.pull_request_url().is_some(),
                 KeyCode::Char('m') => self.selected_stack().is_some(),
                 KeyCode::Char('L') => self.landable_stack().is_some(),
+                KeyCode::Char('z') => !self.selected_changes().is_empty(),
                 _ => false,
             };
             if selection_key {

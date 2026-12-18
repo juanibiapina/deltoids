@@ -156,6 +156,8 @@ pub(in crate::cli::browse) struct SnapshotPanel {
     review: Option<review::Review>,
     main_focused: bool,
     whole: bool,
+    /// The one file or directory to show, by path.
+    file: Option<String>,
     /// Width of the diff body the view builds at.
     diff_width: usize,
     /// Language servers the view navigates with.
@@ -226,6 +228,7 @@ impl SnapshotPanel {
             review,
             main_focused: false,
             whole: false,
+            file: None,
             diff_width: 0,
             servers: None,
             review_marks: ReviewMarks::default(),
@@ -260,6 +263,23 @@ impl SnapshotPanel {
         self.whole = whole;
         if let Some(view) = self.view() {
             view.show_whole(whole);
+        }
+    }
+
+    /// [`FilesMode::show_file`], also once the build is done.
+    pub(in crate::cli::browse) fn show_file(&mut self, path: Option<&str>) {
+        self.file = path.map(str::to_string);
+        self.whole = path.is_none();
+        if let Some(view) = self.view() {
+            view.show_file(path);
+        }
+    }
+
+    /// [`Self::show_file`] when `path` changed since the last call, so the
+    /// view keeps its scroll.
+    pub(in crate::cli::browse) fn follow_file(&mut self, path: Option<&str>) {
+        if self.file.as_deref() != path {
+            self.show_file(path);
         }
     }
 
@@ -309,6 +329,9 @@ impl SnapshotPanel {
         }
         view.focus_main(self.main_focused);
         view.show_whole(self.whole);
+        if self.file.is_some() {
+            view.show_file(self.file.as_deref());
+        }
         view
     }
 

@@ -29,6 +29,8 @@ use std::sync::mpsc::{self, TryRecvError};
 
 use deltoids::git;
 
+use crate::sidebar::FileStatus;
+
 mod git_writes;
 mod gitbutler;
 #[cfg(test)]
@@ -121,6 +123,18 @@ pub(in crate::cli::browse) struct StatusCommit {
     /// GitButler's CLI ID.
     pub(in crate::cli::browse) id: String,
     pub(in crate::cli::browse) commit: git::Commit,
+    /// GitButler's change ID, which a rewrite of the commit keeps. Empty in
+    /// git mode.
+    pub(in crate::cli::browse) change_id: String,
+    /// The files it changes. Empty in git mode.
+    pub(in crate::cli::browse) files: Vec<CommitFile>,
+}
+
+/// A file that a commit changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::cli::browse) struct CommitFile {
+    pub(in crate::cli::browse) status: FileStatus,
+    pub(in crate::cli::browse) path: String,
 }
 
 /// The commit every applied stack rests on.
@@ -343,6 +357,8 @@ impl Vcs {
             .map(|commit| StatusCommit {
                 id: commit.short_id.clone(),
                 commit,
+                change_id: String::new(),
+                files: Vec::new(),
             })
             .collect();
         current.base = Some(found.commit.id.clone());

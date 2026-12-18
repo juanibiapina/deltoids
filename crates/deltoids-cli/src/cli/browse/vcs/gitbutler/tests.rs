@@ -125,7 +125,7 @@ fn gitbutler_mode_reads_a_repository_gitbutler_never_touched_through_but() {
     let _ = vcs.overview();
 
     assert_eq!(working.columns, Columns::Single);
-    assert_eq!(but_log(stubs.path()), ["status", "branch list"]);
+    assert_eq!(but_log(stubs.path()), ["status -f", "branch list"]);
 }
 
 #[test]
@@ -537,7 +537,7 @@ fn only_the_lane_asked_for_reads_its_review_once_per_ref_move() {
     let reviews = [("fix-tui-terminal-query", review.as_path())];
     let but = stub_but_reviewing(stubs.path(), &status, &reviews);
     let mut vcs = gitbutler(dir.path()).with_but(but.into_os_string());
-    let workspace = ["status", "branch list"];
+    let workspace = ["status -f", "branch list"];
     let show = ["branch show fix-tui-terminal-query --review"];
 
     let without_pr = lane(&mut vcs, "feat-tui-repo-config");
@@ -594,14 +594,40 @@ fn the_workspace_runs_but_again_only_after_a_ref_moves() {
     let _ = vcs.overview();
     fs::write(dir.path().join("a.txt"), "edit\n").unwrap();
     let _ = vcs.overview();
-    assert_eq!(but_log(stubs.path()), ["status", "branch list"]);
+    assert_eq!(but_log(stubs.path()), ["status -f", "branch list"]);
 
     repo.git(&["branch", "new-branch"]);
     let _ = vcs.overview();
     assert_eq!(
         but_log(stubs.path()),
-        ["status", "branch list", "status", "branch list"]
+        ["status -f", "branch list", "status -f", "branch list"]
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn each_commit_has_the_files_it_changes() {
+    let (dir, repo) = repo_with(&["a.txt"]);
+    enter_workspace(&repo);
+    let stubs = tempfile::tempdir().unwrap();
+    let change = |kind: &str| json!({"cliId": "x", "filePath": kind, "changeType": kind});
+    let changes = ["added", "modified", "removed", "renamed"].map(change);
+    let commit = json!({"cliId": "c1", "commitId": "c0ffee", "changes": changes});
+    let lane = json!({"cliId": "la", "name": "lane", "commits": [commit]});
+    let status = stubs.path().join("status.json");
+    let json = json!({"stacks": [{"branches": [lane]}]});
+    fs::write(&status, json.to_string()).unwrap();
+    let but = stub_but(stubs.path(), &status);
+    let mut vcs = gitbutler(dir.path()).with_but(but.into_os_string());
+
+    let content = vcs.overview().unwrap();
+
+    let files: Vec<String> = content.stacks[0].branches[0].commits[0]
+        .files
+        .iter()
+        .map(|file| format!("{} {}", file.status.badge(), file.path))
+        .collect();
+    assert_eq!(files, ["A added", "M modified", "D removed", "R renamed"]);
 }
 
 #[test]

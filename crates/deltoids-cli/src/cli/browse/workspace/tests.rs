@@ -2381,8 +2381,7 @@ fn the_title_row_says_files_while_the_files_show() {
 
     press(&mut workspace, &[KeyCode::Char('z')]);
     assert!(title(&mut workspace).contains(" files "));
-    let commit = row_of(&mut workspace, "u2 finish upper");
-    click(&mut workspace, 5, commit);
+    select_row(&mut workspace, "u2 finish upper");
     let title = title(&mut workspace);
 
     assert!(title.contains(" files Ada Lovelace"), "{title}");
@@ -2511,8 +2510,7 @@ fn a_reload_after_a_failed_read_of_the_files_lists_them() {
 fn on_file_row(dir: &Path, stubs: &Path, path: &str) -> Workspace {
     let mut workspace = stacked_workspace(dir, stubs);
     press(&mut workspace, &[KeyCode::Char('z')]);
-    let row = row_of(&mut workspace, &format!(" {path}"));
-    click(&mut workspace, 5, row);
+    select_row(&mut workspace, &format!(" {path}"));
     workspace
 }
 
@@ -2610,8 +2608,7 @@ fn z_with_focus_on_the_diff_of_a_commit_or_its_file_still_expands_the_hunk() {
         let dir = fixture();
         let stubs = tempfile::tempdir().unwrap();
         let mut workspace = counter_workspace(dir.path(), stubs.path());
-        let at = row_of(&mut workspace, row);
-        click(&mut workspace, 5, at);
+        select_row(&mut workspace, row);
         focus_main(&mut workspace);
         press(&mut workspace, &[KeyCode::Char('j'); 20]);
         let before = right_text(&mut workspace);
@@ -2677,8 +2674,7 @@ fn z_beats_a_custom_command_only_where_it_toggles_the_files() {
     let mut workspace = stacked_workspace(dir.path(), stubs.path());
     press(&mut workspace, &[KeyCode::Char('z')]);
     for text in ["[upper]", "u2 finish upper", " upper.md", "parked"] {
-        let row = row_of(&mut workspace, text);
-        click(&mut workspace, 5, row);
+        select_row(&mut workspace, text);
         assert!(workspace.reserves_key(KeyCode::Char('z')), "{text}");
     }
 

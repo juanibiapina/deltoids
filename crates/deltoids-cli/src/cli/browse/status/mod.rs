@@ -242,19 +242,9 @@ impl StatusPanel {
     /// Keys while the side panel has focus. Moves across sections here;
     /// everything else goes to the section under the cursor.
     fn handle_side_key(&mut self, key: KeyCode, height: usize) -> AppCommand {
-        let first = if self.has_selectable(Part::Changes) {
-            Part::Changes
-        } else {
-            Part::Branches
-        };
-        let last = if self.has_selectable(Part::Branches) {
-            Part::Branches
-        } else {
-            Part::Changes
-        };
         match key {
-            KeyCode::Char('g') | KeyCode::Home => self.set_cursor(first, true),
-            KeyCode::Char('G') | KeyCode::End => self.set_cursor(last, false),
+            KeyCode::Char('g') | KeyCode::Home => self.set_cursor(self.first_part(), true),
+            KeyCode::Char('G') | KeyCode::End => self.set_cursor(self.last_part(), false),
             KeyCode::Char('j') | KeyCode::Down if self.crosses(true) => {
                 self.set_cursor(Part::Branches, true);
             }
@@ -264,6 +254,24 @@ impl StatusPanel {
             _ => return self.current().handle_key(key, height),
         }
         AppCommand::Continue
+    }
+
+    /// The section that holds the panel's first row to select.
+    fn first_part(&self) -> Part {
+        if self.has_selectable(Part::Changes) {
+            Part::Changes
+        } else {
+            Part::Branches
+        }
+    }
+
+    /// The section that holds the panel's last row to select.
+    fn last_part(&self) -> Part {
+        if self.has_selectable(Part::Branches) {
+            Part::Branches
+        } else {
+            Part::Changes
+        }
     }
 
     /// Whether a move down (or up) leaves the cursor's section for the
@@ -327,20 +335,14 @@ impl StatusPanel {
     /// cursor's row, from the header on while the cursor is on the first
     /// row to select, so the header shows along with it.
     fn cursor_rows(&self, file_rows: usize) -> Range<usize> {
-        let row = match self.cursor {
-            Part::Changes => 1 + self.changes.selected_row(),
-            Part::Branches => {
-                file_rows + 2 + self.branches.as_ref().map_or(0, Section::selected_row)
-            }
+        let start = match self.cursor {
+            Part::Changes => 1,
+            Part::Branches => file_rows + 2,
         };
-        let first = match self.cursor {
-            Part::Changes => self.changes.at_edge(false),
-            Part::Branches => {
-                !self.has_selectable(Part::Changes)
-                    && self.branches.as_ref().is_some_and(|b| b.at_edge(false))
-            }
-        };
-        if first { 0..row + 1 } else { row..row + 1 }
+        let section = self.section_ref(self.cursor);
+        let row = start + section.map_or(0, Section::selected_row);
+        let at_top = self.cursor == self.first_part() && section.is_some_and(|s| s.at_edge(false));
+        if at_top { 0..row + 1 } else { row..row + 1 }
     }
 
     /// Draw both sections into the pane's `body`, as one list scrolled

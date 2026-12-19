@@ -424,6 +424,18 @@ impl History {
         }
     }
 
+    /// Draw the branch tree into `area`, its cursor's row highlighted
+    /// when `area.highlight` and the row can be selected.
+    fn draw_tree(&mut self, frame: &mut Frame<'_>, area: ListArea, theme: &Theme) {
+        self.list_body = area.body;
+        let (rows, selectable) = self.tree_rows(theme);
+        let area = ListArea {
+            highlight: area.highlight && selectable,
+            ..area
+        };
+        draw_rows(frame, area, rows, &mut self.branch_cursor, theme);
+    }
+
     fn draw_commits(
         &mut self,
         frame: &mut Frame<'_>,
@@ -682,15 +694,13 @@ impl Section for History {
     }
 
     fn draw_list(&mut self, frame: &mut Frame<'_>, list: status::ListArea, theme: &Theme) {
-        self.list_body = list.body;
-        let (rows, highlight) = self.tree_rows(theme);
         let area = ListArea {
             body: list.body,
             window: Window::From(list.first),
-            highlight: highlight && list.cursor_here,
+            highlight: list.cursor_here,
             focused: list.focused,
         };
-        draw_rows(frame, area, rows, &mut self.branch_cursor, theme);
+        self.draw_tree(frame, area, theme);
     }
 
     fn selected_row(&self) -> usize {
@@ -754,17 +764,15 @@ impl Panel for History {
         match self.screen {
             Screen::Branches => {
                 let body = pane::draw(frame, area, pane::Chrome::new(title, focused), theme);
-                self.list_body = body;
-                let (rows, highlight) = self.tree_rows(theme);
                 let area = ListArea {
                     body,
                     window: Window::Follow {
                         scrollbar_x: area.right().saturating_sub(1),
                     },
-                    highlight,
+                    highlight: true,
                     focused,
                 };
-                draw_rows(frame, area, rows, &mut self.branch_cursor, theme);
+                self.draw_tree(frame, area, theme);
             }
             Screen::Commits => self.draw_commits(frame, area, title, focused, theme),
         }

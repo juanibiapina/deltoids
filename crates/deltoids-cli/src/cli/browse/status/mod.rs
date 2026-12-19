@@ -46,9 +46,9 @@ pub(super) trait Section: Panel {
     /// Index in the list of the selected row.
     fn selected_row(&self) -> usize;
 
-    /// Move the selection for one unmodified wheel event over the panel,
-    /// wherever the pointer is.
-    fn wheel(&mut self, down: bool, height: usize);
+    /// Move the selection for `mouse`, an unmodified `ScrollDown` or
+    /// `ScrollUp` over the panel, wherever the pointer is.
+    fn wheel(&mut self, mouse: MouseEvent, height: usize);
 
     /// What the pane's title row shows at its right while the cursor is
     /// here.
@@ -289,12 +289,12 @@ impl StatusPanel {
 
     /// One unmodified wheel event over the side: a move down (or up)
     /// from the cursor, into the other section past the edge.
-    fn wheel(&mut self, down: bool, height: usize) {
+    fn wheel(&mut self, mouse: MouseEvent, down: bool, height: usize) {
         if self.crosses(down) {
             let part = if down { Part::Branches } else { Part::Changes };
             self.set_cursor(part, down);
         } else if let Some(section) = self.section(self.cursor) {
-            section.wheel(down, height);
+            section.wheel(mouse, height);
         }
     }
 
@@ -341,7 +341,8 @@ impl StatusPanel {
         };
         let section = self.section_ref(self.cursor);
         let row = start + section.map_or(0, Section::selected_row);
-        let at_top = self.cursor == self.first_part() && section.is_some_and(|s| s.at_edge(false));
+        let first = self.cursor == Part::Changes || self.first_part() == Part::Branches;
+        let at_top = first && section.is_some_and(|s| s.at_edge(false));
         if at_top { 0..row + 1 } else { row..row + 1 }
     }
 
@@ -528,7 +529,7 @@ impl Panel for StatusPanel {
             .modifiers
             .intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL);
         if let Some(down) = down.filter(|_| !modified) {
-            self.wheel(down, height);
+            self.wheel(mouse, down, height);
             return AppCommand::Continue;
         }
         let Some(part) = self.part_at(position) else {

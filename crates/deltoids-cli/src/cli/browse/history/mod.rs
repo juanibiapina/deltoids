@@ -709,8 +709,11 @@ impl Section for History {
             .min(self.list_rows().saturating_sub(1))
     }
 
-    fn wheel(&mut self, down: bool, height: usize) {
-        let key = if down { KeyCode::Down } else { KeyCode::Up };
+    fn wheel(&mut self, mouse: MouseEvent, height: usize) {
+        let key = match mouse.kind {
+            MouseEventKind::ScrollDown => KeyCode::Down,
+            _ => KeyCode::Up,
+        };
         self.move_list(key, height);
     }
 

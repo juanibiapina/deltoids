@@ -1952,12 +1952,14 @@ impl Section for FilesMode {
         self.sidebar.selected()
     }
 
-    fn wheel(&mut self, down: bool, height: usize) {
-        if !matches!(self.input, InputState::Normal) {
+    fn wheel(&mut self, mouse: MouseEvent, height: usize) {
+        if !matches!(self.input, InputState::Normal) || navigate::mouse(self, &mouse) {
             return;
         }
-        navigate::close_hover(self);
-        let dir = if down { ScrollDir::Down } else { ScrollDir::Up };
+        let dir = match mouse.kind {
+            MouseEventKind::ScrollDown => ScrollDir::Down,
+            _ => ScrollDir::Up,
+        };
         wheel_sidebar(self, dir, ScrollKind::List, height);
     }
 

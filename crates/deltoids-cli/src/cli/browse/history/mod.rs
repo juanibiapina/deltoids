@@ -446,7 +446,9 @@ impl History {
         let body = pane::draw(frame, area, chrome, theme);
         let area = ListArea {
             body,
-            scrollbar_x: area.right().saturating_sub(1),
+            window: Window::Follow {
+                scrollbar_x: area.right().saturating_sub(1),
+            },
             highlight: true,
             focused,
         };
@@ -684,11 +686,22 @@ impl Section for History {
         let (rows, highlight) = self.tree_rows(theme);
         let area = ListArea {
             body: list.body,
-            scrollbar_x: list.scrollbar_x,
+            window: Window::From(list.first),
             highlight: highlight && list.cursor_here,
             focused: list.focused,
         };
         draw_rows(frame, area, rows, &mut self.branch_cursor, theme);
+    }
+
+    fn selected_row(&self) -> usize {
+        self.branch_cursor
+            .selected
+            .min(self.list_rows().saturating_sub(1))
+    }
+
+    fn wheel(&mut self, down: bool, height: usize) {
+        let key = if down { KeyCode::Down } else { KeyCode::Up };
+        self.move_list(key, height);
     }
 
     fn footer(&self, theme: &Theme) -> Option<Line<'static>> {
@@ -741,13 +754,17 @@ impl Panel for History {
         match self.screen {
             Screen::Branches => {
                 let body = pane::draw(frame, area, pane::Chrome::new(title, focused), theme);
-                let list = status::ListArea {
+                self.list_body = body;
+                let (rows, highlight) = self.tree_rows(theme);
+                let area = ListArea {
                     body,
-                    scrollbar_x: area.right().saturating_sub(1),
-                    cursor_here: true,
+                    window: Window::Follow {
+                        scrollbar_x: area.right().saturating_sub(1),
+                    },
+                    highlight,
                     focused,
                 };
-                self.draw_list(frame, list, theme);
+                draw_rows(frame, area, rows, &mut self.branch_cursor, theme);
             }
             Screen::Commits => self.draw_commits(frame, area, title, focused, theme),
         }
@@ -916,13 +933,23 @@ fn pull_request_info(pr: &PullRequest) -> Option<PullRequestInfo> {
     })
 }
 
-/// Where a list draws: its rows, its scrollbar's column, whether the
+/// Where a list draws: its rows, which of them it shows, whether the
 /// cursor's row is highlighted, and whether its pane has focus.
 struct ListArea {
     body: Rect,
-    scrollbar_x: u16,
+    window: Window,
     highlight: bool,
     focused: bool,
+}
+
+/// Which rows of a list show.
+enum Window {
+    /// Scroll to keep the cursor in view, with a scrollbar in column
+    /// `scrollbar_x`.
+    Follow { scrollbar_x: u16 },
+    /// The rows from this one on, for a parent that scrolls the list and
+    /// draws the scrollbar.
+    From(usize),
 }
 
 /// Draw `rows` into a list's body, or a muted message in their place,
@@ -936,7 +963,7 @@ fn draw_rows(
 ) {
     let ListArea {
         body,
-        scrollbar_x,
+        window,
         highlight,
         focused,
     } = area;
@@ -950,7 +977,10 @@ fn draw_rows(
     };
     let height = body.height as usize;
     let width = body.width as usize;
-    let visible = cursor.visible(rows.len(), height);
+    let visible = match window {
+        Window::Follow { .. } => cursor.visible(rows.len(), height),
+        Window::From(first) => cursor.window(first, rows.len(), height),
+    };
     let selected_bg = Style::default().bg(rgb_to_color(theme.selection_bg));
     let lines: Vec<Line<'static>> = rows[visible.clone()]
         .iter()
@@ -966,15 +996,17 @@ fn draw_rows(
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), body);
-    pane::draw_scrollbar_beside(
-        frame,
-        body,
-        scrollbar_x,
-        rows.len(),
-        cursor.selected,
-        focused,
-        theme,
-    );
+    if let Window::Follow { scrollbar_x } = window {
+        pane::draw_scrollbar_beside(
+            frame,
+            body,
+            scrollbar_x,
+            rows.len(),
+            cursor.selected,
+            focused,
+            theme,
+        );
+    }
 }
 
 /// `  2d * main`: the tip's age, a star on the current branch.

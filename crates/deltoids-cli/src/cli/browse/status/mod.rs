@@ -5,8 +5,9 @@
 //! stack's branches with their commits, closed by the common base, then
 //! the other branches. Both sections share one pane and one cursor.
 //!
-//! - The body splits between the sections ([`split`]); each scrolls on
-//!   its own to keep its selection in view.
+//! - The sections scroll as one list, with one scrollbar: the header,
+//!   the file rows, the closing `┊` row, then the branch rows
+//!   ([`reveal`] keeps the cursor's row in view).
 //! - `j`/`k` past a section's last or first row move the cursor into the
 //!   other section; `g`/`G` go to the top or bottom of the whole panel.
 //! - The section under the cursor owns every other key and drives the
@@ -14,7 +15,9 @@
 //! - A branch's commit list, opened with `Enter` on a branch outside the
 //!   stacks, covers the whole column until `Esc`.
 
-use crossterm::event::{KeyCode, KeyEvent, MouseEvent, MouseEventKind};
+use std::ops::Range;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
@@ -35,9 +38,17 @@ pub(super) trait Section: Panel {
     /// Rows of its list.
     fn list_rows(&self) -> usize;
 
-    /// Draw the list into `body`, its scrollbar in column `scrollbar_x`.
-    /// The selected row is highlighted only when `cursor_here`.
+    /// Draw the list's rows from `first` on into `body`, without a
+    /// scrollbar, keeping `first` as its scroll for clicks. The selected
+    /// row is highlighted only when `cursor_here`.
     fn draw_list(&mut self, frame: &mut Frame<'_>, list: ListArea, theme: &Theme);
+
+    /// Index in the list of the selected row.
+    fn selected_row(&self) -> usize;
+
+    /// Move the selection for one unmodified wheel event over the panel,
+    /// wherever the pointer is.
+    fn wheel(&mut self, down: bool, height: usize);
 
     /// What the pane's title row shows at its right while the cursor is
     /// here.
@@ -58,7 +69,8 @@ pub(super) trait Section: Panel {
 /// Where a [`Section`] draws its list.
 pub(super) struct ListArea {
     pub(super) body: Rect,
-    pub(super) scrollbar_x: u16,
+    /// The first list row to show.
+    pub(super) first: usize,
     pub(super) cursor_here: bool,
     pub(super) focused: bool,
 }
@@ -77,6 +89,10 @@ pub(super) struct StatusPanel {
     changes: FilesMode,
     branches: Option<History>,
     cursor: Part,
+    /// The first row on screen of the list both sections make.
+    scroll: usize,
+    /// The pane's body at the last draw.
+    body: Rect,
     /// The file rows at the last draw.
     changes_body: Rect,
     /// The branch rows at the last draw.
@@ -90,6 +106,8 @@ impl StatusPanel {
             changes,
             branches,
             cursor: Part::Changes,
+            scroll: 0,
+            body: Rect::default(),
             changes_body: Rect::default(),
             branches_body: Rect::default(),
             main_rect: Rect::default(),
@@ -121,6 +139,7 @@ impl StatusPanel {
         self.changes = changes;
         self.branches = branches;
         self.cursor = Part::Changes;
+        self.scroll = 0;
         self.settle();
     }
 
@@ -191,17 +210,9 @@ impl StatusPanel {
         self.branches.as_ref().is_some_and(History::drilled_in)
     }
 
-    /// Rows of list the section in `part` shows.
-    fn list_height(&self, part: Part) -> usize {
-        match part {
-            Part::Changes => self.changes_body.height as usize,
-            Part::Branches => self.branches_body.height as usize,
-        }
-    }
-
     /// Move the cursor into `part`, on its first row or its last.
     fn set_cursor(&mut self, part: Part, from_top: bool) {
-        let height = self.list_height(part);
+        let height = self.body.height as usize;
         if let Some(section) = self.section(part) {
             section.enter(from_top, height);
         }
@@ -230,7 +241,7 @@ impl StatusPanel {
 
     /// Keys while the side panel has focus. Moves across sections here;
     /// everything else goes to the section under the cursor.
-    fn handle_side_key(&mut self, key: KeyCode) -> AppCommand {
+    fn handle_side_key(&mut self, key: KeyCode, height: usize) -> AppCommand {
         let first = if self.has_selectable(Part::Changes) {
             Part::Changes
         } else {
@@ -250,10 +261,7 @@ impl StatusPanel {
             KeyCode::Char('k') | KeyCode::Up if self.crosses(false) => {
                 self.set_cursor(Part::Changes, false);
             }
-            _ => {
-                let height = self.list_height(self.cursor);
-                return self.current().handle_key(key, height);
-            }
+            _ => return self.current().handle_key(key, height),
         }
         AppCommand::Continue
     }
@@ -269,6 +277,17 @@ impl StatusPanel {
         self.cursor == from
             && self.section_ref(from).is_none_or(|s| s.at_edge(down))
             && self.has_selectable(to)
+    }
+
+    /// One unmodified wheel event over the side: a move down (or up)
+    /// from the cursor, into the other section past the edge.
+    fn wheel(&mut self, down: bool, height: usize) {
+        if self.crosses(down) {
+            let part = if down { Part::Branches } else { Part::Changes };
+            self.set_cursor(part, down);
+        } else if let Some(section) = self.section(self.cursor) {
+            section.wheel(down, height);
+        }
     }
 
     /// The section whose rows lie under `position`.
@@ -304,7 +323,28 @@ impl StatusPanel {
         Line::from(spans)
     }
 
-    /// Draw both sections into the pane's `body`.
+    /// The rows of the cursor's section in the panel's list: the
+    /// cursor's row, from the header on while the cursor is on the first
+    /// row to select, so the header shows along with it.
+    fn cursor_rows(&self, file_rows: usize) -> Range<usize> {
+        let row = match self.cursor {
+            Part::Changes => 1 + self.changes.selected_row(),
+            Part::Branches => {
+                file_rows + 2 + self.branches.as_ref().map_or(0, Section::selected_row)
+            }
+        };
+        let first = match self.cursor {
+            Part::Changes => self.changes.at_edge(false),
+            Part::Branches => {
+                !self.has_selectable(Part::Changes)
+                    && self.branches.as_ref().is_some_and(|b| b.at_edge(false))
+            }
+        };
+        if first { 0..row + 1 } else { row..row + 1 }
+    }
+
+    /// Draw both sections into the pane's `body`, as one list scrolled
+    /// to keep the cursor's row in view.
     fn draw_sections(
         &mut self,
         frame: &mut Frame<'_>,
@@ -313,38 +353,50 @@ impl StatusPanel {
         focused: bool,
         theme: &Theme,
     ) {
-        let branch_rows = self.branches.as_ref().map_or(0, Section::list_rows);
+        self.body = body;
         let file_rows = self.changes.list_rows();
-        let changes_height = split(body.height as usize, file_rows + 2, branch_rows) as u16;
+        let branch_rows = self.branches.as_ref().map_or(1, Section::list_rows);
+        let branches_start = file_rows + 2;
+        let total = branches_start + branch_rows;
+        let height = body.height as usize;
+        let cursor_rows = self.cursor_rows(file_rows);
+        self.scroll = reveal(self.scroll, height, cursor_rows.clone(), total);
+        let window = self.scroll..self.scroll + height;
+        // The screen rows of the panel's rows `rows`, clipped to the window.
+        let place = |rows: Range<usize>| {
+            let start = rows.start.max(window.start);
+            let end = rows.end.min(window.end).max(start);
+            let y = body.y + (start - window.start) as u16;
+            (start, y, (end - start) as u16)
+        };
+
         let buffer = frame.buffer_mut();
-        if changes_height > 0 {
+        if window.contains(&0) {
             buffer.set_line(body.x, body.y, &self.header(theme), body.width);
         }
-        let files = Rect {
-            x: body.x + GUTTER.min(body.width),
-            y: body.y + 1.min(changes_height),
-            width: body.width.saturating_sub(GUTTER),
-            height: changes_height.saturating_sub(2),
-        };
-        for y in files.y..files.bottom() + u16::from(changes_height > 1) {
+        let (_, gutter_y, gutter_height) = place(1..branches_start);
+        for y in gutter_y..gutter_y + gutter_height {
             buffer.set_string(body.x, y, "┊", Style::default());
         }
-        self.changes_body = files;
+        let (start, y, height) = place(1..file_rows + 1);
+        self.changes_body = Rect {
+            x: body.x + GUTTER.min(body.width),
+            y,
+            width: body.width.saturating_sub(GUTTER),
+            height,
+        };
         let list = ListArea {
-            body: files,
-            scrollbar_x,
+            body: self.changes_body,
+            first: start - 1,
             cursor_here: self.cursor == Part::Changes,
             focused,
         };
         self.changes.draw_list(frame, list, theme);
-        self.branches_body = Rect {
-            y: body.y + changes_height,
-            height: body.height - changes_height,
-            ..body
-        };
+        let (start, y, height) = place(branches_start..total);
+        self.branches_body = Rect { y, height, ..body };
         let list = ListArea {
             body: self.branches_body,
-            scrollbar_x,
+            first: start - branches_start,
             cursor_here: self.cursor == Part::Branches,
             focused,
         };
@@ -356,17 +408,23 @@ impl StatusPanel {
                 frame.render_widget(message, self.branches_body);
             }
         }
+        let cursor_row = cursor_rows.end - 1;
+        pane::draw_scrollbar_beside(frame, body, scrollbar_x, total, cursor_row, focused, theme);
     }
 }
 
-/// How many of `height` rows the changes section gets when it wants
-/// `changes` rows and the branches want `branches`: what it wants when
-/// both fit, else at least half, or all the branches leave over.
-fn split(height: usize, changes: usize, branches: usize) -> usize {
-    if changes + branches <= height {
-        return changes.min(height);
+/// The first row on screen in a view `height` rows tall over `total`
+/// rows, moved from `scroll` just enough to show `rows`, or their end
+/// when they do not fit, and no further than the last row.
+fn reveal(scroll: usize, height: usize, rows: Range<usize>, total: usize) -> usize {
+    let mut scroll = scroll;
+    if rows.end > scroll + height {
+        scroll = rows.end.saturating_sub(height);
     }
-    changes.min((height / 2).max(height.saturating_sub(branches)))
+    if rows.start < scroll {
+        scroll = rows.start.max(rows.end.saturating_sub(height));
+    }
+    scroll.min(total.saturating_sub(height))
 }
 
 impl Panel for StatusPanel {
@@ -427,7 +485,7 @@ impl Panel for StatusPanel {
         if self.drilled_in() || self.main_focused() || self.captures_text_input() {
             return self.current().handle_key(key, height);
         }
-        self.handle_side_key(key)
+        self.handle_side_key(key, height)
     }
 
     fn handle_key_event(&mut self, key: KeyEvent, height: usize) -> AppCommand {
@@ -448,21 +506,34 @@ impl Panel for StatusPanel {
         self.current().escape()
     }
 
-    /// An event over a section's rows moves the cursor there first.
+    /// The wheel over the side moves the cursor through both sections,
+    /// as `j`/`k` do. Any other event over a section's rows moves the
+    /// cursor there first.
     fn handle_mouse(&mut self, mouse: MouseEvent, height: usize) -> AppCommand {
         let position = Position::new(mouse.column, mouse.row);
-        if !self.drilled_in()
-            && !self.main_rect.contains(position)
-            && mouse.kind != MouseEventKind::Moved
+        if self.drilled_in()
+            || self.main_rect.contains(position)
+            || mouse.kind == MouseEventKind::Moved
         {
-            let Some(part) = self.part_at(position) else {
-                return AppCommand::Continue;
-            };
-            if part != self.cursor && self.has_selectable(part) {
-                self.jump(part);
-            }
-            let height = self.list_height(part);
             return self.current().handle_mouse(mouse, height);
+        }
+        let down = match mouse.kind {
+            MouseEventKind::ScrollDown => Some(true),
+            MouseEventKind::ScrollUp => Some(false),
+            _ => None,
+        };
+        let modified = mouse
+            .modifiers
+            .intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL);
+        if let Some(down) = down.filter(|_| !modified) {
+            self.wheel(down, height);
+            return AppCommand::Continue;
+        }
+        let Some(part) = self.part_at(position) else {
+            return AppCommand::Continue;
+        };
+        if part != self.cursor && self.has_selectable(part) {
+            self.jump(part);
         }
         self.current().handle_mouse(mouse, height)
     }
@@ -504,18 +575,34 @@ impl Panel for StatusPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::split;
+    use super::reveal;
 
     #[test]
-    fn both_sections_get_what_they_want_when_it_fits() {
-        assert_eq!(split(20, 5, 10), 5);
-        assert_eq!(split(20, 2, 3), 2);
+    fn the_view_holds_while_the_rows_are_in_it() {
+        assert_eq!(reveal(5, 10, 7..8, 40), 5);
+        assert_eq!(reveal(5, 10, 14..15, 40), 5);
     }
 
     #[test]
-    fn a_crowded_pane_gives_changes_half_or_what_branches_leave() {
-        assert_eq!(split(20, 30, 4), 16);
-        assert_eq!(split(20, 30, 30), 10);
-        assert_eq!(split(20, 6, 30), 6);
+    fn the_view_moves_the_least_to_show_the_rows() {
+        assert_eq!(reveal(5, 10, 15..16, 40), 6);
+        assert_eq!(reveal(5, 10, 3..4, 40), 3);
+    }
+
+    #[test]
+    fn rows_from_the_header_bring_it_into_view() {
+        assert_eq!(reveal(5, 10, 0..2, 40), 0);
+        assert_eq!(reveal(5, 10, 0..9, 40), 0);
+    }
+
+    #[test]
+    fn rows_taller_than_the_view_show_their_end() {
+        assert_eq!(reveal(0, 10, 0..15, 40), 5);
+    }
+
+    #[test]
+    fn the_view_stops_at_the_last_row() {
+        assert_eq!(reveal(30, 10, 31..32, 35), 25);
+        assert_eq!(reveal(0, 10, 0..1, 4), 0);
     }
 }

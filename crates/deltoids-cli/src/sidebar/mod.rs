@@ -728,6 +728,12 @@ impl Sidebar {
         self.adjust_scroll(viewport);
     }
 
+    /// Show the rows from `first` on, for a parent that scrolls this
+    /// list along with others. The selection may then be off screen.
+    pub fn show_from(&mut self, first: usize) {
+        self.scroll = first;
+    }
+
     /// Keep the selected row inside `[scroll, scroll + viewport)`.
     fn adjust_scroll(&mut self, viewport: usize) {
         let viewport = viewport.max(1);

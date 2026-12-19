@@ -9,7 +9,7 @@ use super::Workspace;
 use crate::cli::browse::files::FilesMode;
 use crate::cli::browse::mode::{AppCommand, Mode, Viewport};
 use crate::cli::browse::test_screen::{
-    LEFT, PANE_HEIGHT, RIGHT, draw, left_focused, left_text, right_focused, right_text,
+    LEFT, PANE_HEIGHT, RIGHT, draw, left_focused, left_text, right_focused, right_text, screen,
 };
 use crate::cli::browse::vcs::Backend;
 #[cfg(unix)]
@@ -341,6 +341,89 @@ fn clicking_a_row_moves_the_cursor_into_its_section() {
     click(&mut workspace, 10, greet);
     assert_eq!(focused_panel(&mut workspace), Some('1'));
     assert!(right_text(&mut workspace).contains("Hi"));
+}
+
+fn wheel(workspace: &mut Workspace, kind: MouseEventKind, row: u16) {
+    workspace.handle_mouse(
+        MouseEvent::new(kind, 10, row, KeyModifiers::NONE),
+        PANE_HEIGHT,
+    );
+}
+
+/// How many separate scrollbar thumbs the left column draws, in the
+/// divider column beside it.
+fn scrollbar_thumbs(workspace: &mut Workspace) -> usize {
+    let thumb: Vec<bool> = screen(workspace)
+        .iter()
+        .map(|row| row.chars().nth(LEFT as usize - 1) == Some('▐'))
+        .collect();
+    let starts = thumb.windows(2).filter(|pair| !pair[0] && pair[1]).count();
+    starts + usize::from(thumb[0])
+}
+
+/// [`fixture`] with `count` more staged files, `f00.rs` on.
+fn fixture_with_files(count: usize) -> tempfile::TempDir {
+    let dir = fixture();
+    for n in 0..count {
+        fs::write(dir.path().join(format!("f{n:02}.rs")), "fn f() {}\n").unwrap();
+    }
+    TestRepo::open(dir.path()).stage_all();
+    dir
+}
+
+#[test]
+fn the_status_panel_scrolls_as_one_list() {
+    let dir = fixture_with_files(30);
+    let mut workspace = workspace(dir.path());
+    let header = "╭┄ [uncommitted]";
+
+    let rows = left_rows(&mut workspace);
+    assert!(rows[2].contains(header), "{rows:#?}");
+
+    press(&mut workspace, &[KeyCode::Char('G')]);
+    let rows = left_rows(&mut workspace);
+    assert!(!rows.iter().any(|row| row.contains(header)), "{rows:#?}");
+    assert!(rows.last().unwrap().contains("feature"), "{rows:#?}");
+    let last_file = row_of(&mut workspace, "greet.rs") as usize;
+    assert_eq!(rows[last_file + 1].trim(), "┊", "{rows:#?}");
+    assert_eq!(rows[last_file + 2].trim(), "branches", "{rows:#?}");
+    assert!(rows[last_file + 3].contains("main"), "{rows:#?}");
+    assert_eq!(scrollbar_thumbs(&mut workspace), 1);
+
+    press(&mut workspace, &[KeyCode::Char('g')]);
+    let rows = left_rows(&mut workspace);
+    assert!(rows[2].contains(header), "{rows:#?}");
+}
+
+#[test]
+fn the_wheel_crosses_into_the_branches_and_back() {
+    let dir = fixture();
+    let mut workspace = workspace(dir.path());
+    let greet = row_of(&mut workspace, "greet.rs");
+
+    wheel(&mut workspace, MouseEventKind::ScrollDown, greet);
+    assert_eq!(current_tab(&mut workspace), '2');
+    wheel(&mut workspace, MouseEventKind::ScrollDown, greet);
+    assert_eq!(current_tab(&mut workspace), '2');
+    assert!(right_text(&mut workspace).contains("add feature"));
+
+    wheel(&mut workspace, MouseEventKind::ScrollUp, greet);
+    wheel(&mut workspace, MouseEventKind::ScrollUp, greet);
+    assert_eq!(current_tab(&mut workspace), '1');
+}
+
+#[test]
+fn the_wheel_moves_the_cursor_wherever_the_pointer_is() {
+    let dir = fixture_with_files(1);
+    let mut workspace = workspace(dir.path());
+    assert!(right_text(&mut workspace).contains("fn f()"));
+    press(&mut workspace, &[KeyCode::Char('j')]);
+    assert!(right_text(&mut workspace).contains("Hi"));
+
+    let feature = row_of(&mut workspace, "feature");
+    wheel(&mut workspace, MouseEventKind::ScrollUp, feature);
+    assert_eq!(current_tab(&mut workspace), '1');
+    assert!(right_text(&mut workspace).contains("fn f()"));
 }
 
 #[test]

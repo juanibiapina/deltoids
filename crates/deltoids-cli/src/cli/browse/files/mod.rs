@@ -1651,46 +1651,22 @@ fn handle_mouse(state: &mut FilesMode, mouse: MouseEvent, height: usize) -> AppC
     };
 
     match direction {
-        Some(ScrollDir::Down) => match target {
-            Focus::Sidebar => {
-                let steps = state.wheel.advance(target, ScrollDir::Down, list_kind);
-                for _ in 0..steps {
-                    state.sidebar.move_down(height);
-                    state.snap_diff_to_selected_file();
+        Some(dir) => {
+            match target {
+                Focus::Sidebar => wheel_sidebar(state, dir, list_kind, height),
+                Focus::Diff => {
+                    let column = state.shown();
+                    let steps = state.wheel.advance(target, dir, ScrollKind::Content);
+                    let lines = (steps * SCROLL_STEP_SMALL) as isize;
+                    let delta = match dir {
+                        ScrollDir::Down => lines,
+                        ScrollDir::Up => -lines,
+                    };
+                    state.pane_mut(column).scroll_by(delta, height);
                 }
-                AppCommand::Continue
             }
-            Focus::Diff => {
-                let column = state.shown();
-                let steps = state
-                    .wheel
-                    .advance(target, ScrollDir::Down, ScrollKind::Content);
-                state
-                    .pane_mut(column)
-                    .scroll_by((steps * SCROLL_STEP_SMALL) as isize, height);
-                AppCommand::Continue
-            }
-        },
-        Some(ScrollDir::Up) => match target {
-            Focus::Sidebar => {
-                let steps = state.wheel.advance(target, ScrollDir::Up, list_kind);
-                for _ in 0..steps {
-                    state.sidebar.move_up(height);
-                    state.snap_diff_to_selected_file();
-                }
-                AppCommand::Continue
-            }
-            Focus::Diff => {
-                let column = state.shown();
-                let steps = state
-                    .wheel
-                    .advance(target, ScrollDir::Up, ScrollKind::Content);
-                state
-                    .pane_mut(column)
-                    .scroll_by(-((steps * SCROLL_STEP_SMALL) as isize), height);
-                AppCommand::Continue
-            }
-        },
+            AppCommand::Continue
+        }
         None if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
             state.focus = target;
             match target {
@@ -1708,6 +1684,18 @@ fn handle_mouse(state: &mut FilesMode, mouse: MouseEvent, height: usize) -> AppC
             AppCommand::Continue
         }
         _ => AppCommand::Continue,
+    }
+}
+
+/// Move the file tree's selection for one wheel event of `kind`.
+fn wheel_sidebar(state: &mut FilesMode, dir: ScrollDir, kind: ScrollKind, height: usize) {
+    let steps = state.wheel.advance(Focus::Sidebar, dir, kind);
+    for _ in 0..steps {
+        match dir {
+            ScrollDir::Down => state.sidebar.move_down(height),
+            ScrollDir::Up => state.sidebar.move_up(height),
+        }
+        state.snap_diff_to_selected_file();
     }
 }
 
@@ -1946,10 +1934,10 @@ impl Section for FilesMode {
         self.sidebar.set_theme(theme);
         self.sidebar_rect = list.body;
         self.sidebar_body = list.body;
-        self.sidebar.reveal_selected(list.body.height as usize);
+        self.sidebar.show_from(list.first);
         let rows = sidebar_pane::SidebarRows {
             body: list.body,
-            scrollbar_x: list.scrollbar_x,
+            scrollbar_x: None,
             highlight: list.cursor_here,
             focused: list.focused,
         };
@@ -1958,6 +1946,19 @@ impl Section for FilesMode {
 
     fn footer(&self, theme: &Theme) -> Option<ratatui::text::Line<'static>> {
         sidebar_pane::sidebar_footer(&self.sidebar, theme)
+    }
+
+    fn selected_row(&self) -> usize {
+        self.sidebar.selected()
+    }
+
+    fn wheel(&mut self, down: bool, height: usize) {
+        if !matches!(self.input, InputState::Normal) {
+            return;
+        }
+        navigate::close_hover(self);
+        let dir = if down { ScrollDir::Down } else { ScrollDir::Up };
+        wheel_sidebar(self, dir, ScrollKind::List, height);
     }
 
     fn has_selectable(&self) -> bool {

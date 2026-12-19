@@ -52,6 +52,15 @@ impl Cursor {
         self.scroll = self.scroll.min(len.saturating_sub(height));
         self.scroll..(self.scroll + height).min(len)
     }
+
+    /// The rows on screen in a pane `height` rows tall that shows the
+    /// list from `first` on, for a parent that scrolls this list along
+    /// with others. The selection may then be off screen.
+    pub(super) fn window(&mut self, first: usize, len: usize, height: usize) -> Range<usize> {
+        self.selected = self.selected.min(len.saturating_sub(1));
+        self.scroll = first;
+        first.min(len)..first.saturating_add(height).min(len)
+    }
 }
 
 #[cfg(test)]

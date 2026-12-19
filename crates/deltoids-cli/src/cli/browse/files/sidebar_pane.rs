@@ -108,19 +108,19 @@ pub(super) fn draw_sidebar(
     let inner = pane::draw(frame, area, chrome, theme);
     let rows = SidebarRows {
         body: inner,
-        scrollbar_x: area.right().saturating_sub(1),
+        scrollbar_x: Some(area.right().saturating_sub(1)),
         highlight: true,
         focused,
     };
     draw_sidebar_rows(frame, rows, sidebar, theme);
 }
 
-/// Where the sidebar's rows draw: their body, the scrollbar's column,
-/// whether the selected row is highlighted, and whether the pane has
-/// focus.
+/// Where the sidebar's rows draw: their body, the scrollbar's column
+/// (none when the parent draws one), whether the selected row is
+/// highlighted, and whether the pane has focus.
 pub(super) struct SidebarRows {
     pub(super) body: Rect,
-    pub(super) scrollbar_x: u16,
+    pub(super) scrollbar_x: Option<u16>,
     pub(super) highlight: bool,
     pub(super) focused: bool,
 }
@@ -138,6 +138,9 @@ pub(super) fn draw_sidebar_rows(
         highlight,
         focused,
     } = rows;
+    if inner.height == 0 {
+        return;
+    }
     let viewport = inner.height as usize;
     let inner_width = inner.width as usize;
     let scroll = sidebar.scroll();
@@ -185,15 +188,17 @@ pub(super) fn draw_sidebar_rows(
         draw_rule(frame, inner, inner.y + offset as u16, color);
     }
 
-    pane::draw_scrollbar_beside(
-        frame,
-        inner,
-        scrollbar_x,
-        total,
-        sidebar.selected(),
-        focused,
-        theme,
-    );
+    if let Some(scrollbar_x) = scrollbar_x {
+        pane::draw_scrollbar_beside(
+            frame,
+            inner,
+            scrollbar_x,
+            total,
+            sidebar.selected(),
+            focused,
+            theme,
+        );
+    }
 }
 
 /// The selected row drawn as any other: without the selection's
@@ -430,7 +435,7 @@ mod tests {
             .draw(|frame| {
                 let rows = SidebarRows {
                     body: Rect::new(0, 0, 29, 4),
-                    scrollbar_x: 29,
+                    scrollbar_x: Some(29),
                     highlight: false,
                     focused: true,
                 };

@@ -200,7 +200,7 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "Which languages support go to definition?",
-    a: "Rust, Go, TypeScript, JavaScript, Python, C, C++, Ruby, Lua, Bash, Java, and Kotlin work with their usual language server on `PATH`. The other languages deltoids parses, such as CSS, JSON, and YAML, can get a server in `config.toml`. See <a href=\"/docs/configuration/#language-servers\">Language servers</a>.",
+    a: "Rust, Go, TypeScript, JavaScript, Python, C, C++, Ruby, Lua, Bash, Blood, Java, and Kotlin work with their usual language server on `PATH`. The other languages deltoids parses, such as CSS, JSON, and YAML, can get a server in `config.toml`. See <a href=\"/docs/configuration/#language-servers\">Language servers</a>.",
   },
   {
     q: "How is this different from `git diff -W`?",

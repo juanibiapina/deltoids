@@ -1,0 +1,3 @@
+crates/tree-sitter-blood/src/parser.c linguist-generated -diff
+crates/tree-sitter-blood/src/scanner.c linguist-vendored
+crates/tree-sitter-blood/src/tree_sitter/* linguist-vendored

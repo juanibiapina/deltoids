@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::TryRecvError;
-use lsp_server::{ErrorCode, Message, Notification, Request, RequestId, Response};
+use lsp_server::{ErrorCode, Message, Notification, Request, RequestId, Response, ResponseError};
 use lsp_types::{GotoDefinitionResponse, Hover, HoverContents, Location, MarkedString, MarkupKind};
 use serde_json::{Value, json};
 
@@ -354,7 +354,7 @@ impl Server {
                 };
                 let result = response
                     .response_result
-                    .map_err(|error| format!("{}: {}", self.name, error.message));
+                    .map_err(|error| self.failure(waiting.stage, &error));
                 self.answered(waiting, result, answers);
             }
             Message::Request(request) => self.reply(request),
@@ -438,6 +438,14 @@ impl Server {
             Err(error) => Err(error),
         };
         answers.push((ticket, answer));
+    }
+
+    /// Why the server's `error` leaves `stage` without an answer.
+    fn failure(&self, stage: Stage, error: &ResponseError) -> String {
+        if error.code == ErrorCode::MethodNotFound as i32 {
+            return format!("{} does not support {}", self.name, stage.looked_for());
+        }
+        format!("{}: {}", self.name, error.message)
     }
 
     /// Why `stage` came back empty, noting indexing in progress.

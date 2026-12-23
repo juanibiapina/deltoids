@@ -15,9 +15,10 @@ use std::sync::OnceLock;
 #[cfg(not(target_arch = "wasm32"))]
 use serde::Deserialize;
 use syntect::highlighting::Theme as SyntectTheme;
-use syntect::parsing::{SyntaxReference, SyntaxSet};
 #[cfg(not(target_arch = "wasm32"))]
 use terminal_colorsaurus::{Color as TerminalColor, QueryOptions, ThemeMode, theme_mode};
+
+use crate::syntaxes::Syntax;
 
 /// Whether the surrounding terminal is light or dark.
 ///
@@ -306,12 +307,10 @@ fn detect_color_mode() -> Option<ColorMode> {
 const DEFAULT_DARK_SYNTAX_THEME: &str = "Monokai Extended";
 const DEFAULT_LIGHT_SYNTAX_THEME: &str = "GitHub";
 
-static SYNTAX_SET: OnceLock<SyntaxSet> = OnceLock::new();
 static SYNTAX_THEME: OnceLock<SyntectTheme> = OnceLock::new();
 
 /// Loaded syntax highlighting assets.
 pub struct SyntaxAssets {
-    pub syntax_set: &'static SyntaxSet,
     pub syntax_theme: &'static SyntectTheme,
 }
 
@@ -324,13 +323,8 @@ impl SyntaxAssets {
     /// theme of that mode stays, and no terminal query runs.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load() -> Self {
-        let syntax_set = SYNTAX_SET.get_or_init(bundled_syntax_set);
-
-        let syntax_theme = syntax_theme_from_config(&SYNTAX_THEME, detect_color_mode);
-
         Self {
-            syntax_set,
-            syntax_theme,
+            syntax_theme: syntax_theme_from_config(&SYNTAX_THEME, detect_color_mode),
         }
     }
 
@@ -338,13 +332,8 @@ impl SyntaxAssets {
     /// filesystem access on wasm.
     #[cfg(target_arch = "wasm32")]
     pub fn load() -> Self {
-        let syntax_set = SYNTAX_SET.get_or_init(bundled_syntax_set);
-
-        let syntax_theme = syntax_theme_in(&SYNTAX_THEME, || ColorMode::Dark);
-
         Self {
-            syntax_set,
-            syntax_theme,
+            syntax_theme: syntax_theme_in(&SYNTAX_THEME, || ColorMode::Dark),
         }
     }
 
@@ -357,14 +346,14 @@ impl SyntaxAssets {
     /// matters in raw mode, where the reply arrives as input.
     pub fn load_for_mode(mode: ColorMode) -> Self {
         Self {
-            syntax_set: SYNTAX_SET.get_or_init(bundled_syntax_set),
             syntax_theme: syntax_theme_in(&SYNTAX_THEME, || mode),
         }
     }
 
-    pub fn syntax_for_name(&self, name: Option<&str>) -> &'static SyntaxReference {
-        name.and_then(|name| self.syntax_set.find_syntax_by_name(name))
-            .unwrap_or_else(|| self.syntax_set.find_syntax_plain_text())
+    /// The syntax named `name`, or plain text.
+    pub fn syntax_for_name(&self, name: Option<&str>) -> Syntax {
+        name.and_then(Syntax::named)
+            .unwrap_or_else(Syntax::plain_text)
     }
 }
 
@@ -475,12 +464,6 @@ pub fn theme_by_name(name: Option<&str>) -> &'static SyntectTheme {
 /// All registry theme names, sorted. Backs the frontends' theme pickers.
 pub fn theme_names() -> &'static [&'static str] {
     &theme_registry().names
-}
-
-/// The bundled syntax set used for both highlighting and stable language
-/// detection: two-face's embedded syntect dumps.
-pub(crate) fn bundled_syntax_set() -> SyntaxSet {
-    two_face::syntax::extra_newlines()
 }
 
 fn default_syntax_theme_name(mode: ColorMode) -> &'static str {

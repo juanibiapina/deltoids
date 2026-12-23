@@ -25,6 +25,8 @@ pub(crate) enum Reply {
     Then(Vec<Message>, Option<Value>),
     /// Answer the request with this error message.
     Error(String),
+    /// Answer that the server does not have the method.
+    Unsupported,
     /// Say nothing.
     Silent,
     /// Close the connection, as a crashing server would.
@@ -181,6 +183,15 @@ fn serve(
                         id.clone(),
                         ErrorCode::ContentModified as i32,
                         message,
+                    )));
+                }
+            }
+            Reply::Unsupported => {
+                if let Some(Request { id, method, .. }) = &request {
+                    let _ = server.sender.send(Message::Response(Response::new_err(
+                        id.clone(),
+                        ErrorCode::MethodNotFound as i32,
+                        format!("method not found: {method}"),
                     )));
                 }
             }

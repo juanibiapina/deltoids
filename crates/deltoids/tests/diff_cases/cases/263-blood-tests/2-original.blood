@@ -1,0 +1,8 @@
+test "an empty cart is refused" {
+    let refused = try { empty().total() } catch { Fault { .. } => 0 }
+    assert refused == 0
+}
+
+prop "the total grows" (n: u64) where n > 0 {
+    assert filled(n).total() > 0
+}

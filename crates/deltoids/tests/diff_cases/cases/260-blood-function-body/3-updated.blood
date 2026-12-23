@@ -1,0 +1,24 @@
+namespace shop
+
+/// What a visitor wants to buy.
+@derive(Eq, Show)
+pub struct Cart {
+    lines: Vec<Line>
+}
+
+pub enum Fault { Empty, Refused { status: u64 } }
+
+/// The price of every line.
+@inline
+pub fn Cart.total<T>(c: Cart) -> u64 needs { Prices } fails { Fault } {
+    let sum: u64 = 0
+    for line in c.lines {
+        sum += Prices.of(line)? * line.count
+    }
+    if sum == 0 { fail .Empty }
+    sum
+}
+
+fn Cart.clear(mut c: Cart) {
+    c.lines.clear()
+}

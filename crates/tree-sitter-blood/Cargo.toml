@@ -1,0 +1,20 @@
+[package]
+name = "tree-sitter-blood"
+version.workspace = true
+edition.workspace = true
+description = "Blood grammar for tree-sitter, vendored from anomalyco/tree-sitter-blood"
+license = "MIT"
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+tree-sitter-language = "0.1"
+
+[build-dependencies]
+cc = "1"
+
+[dev-dependencies]
+tree-sitter = "0.26"
+
+[lints]
+workspace = true

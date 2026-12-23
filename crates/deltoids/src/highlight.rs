@@ -56,12 +56,11 @@ impl HunkHighlighter {
     /// [`crate::theme_by_name`]) to pick the colors. Both sides start from the
     /// grammar's initial state.
     pub(crate) fn new(highlight: Option<&str>, syntax_theme: &'static SyntectTheme) -> Self {
-        let assets = SyntaxAssets::load();
-        let syntax = assets.syntax_for_name(highlight);
+        let syntax = SyntaxAssets::load().syntax_for_name(highlight);
         Self {
-            minus: HighlightLines::new(syntax, syntax_theme),
-            plus: HighlightLines::new(syntax, syntax_theme),
-            syntax_set: assets.syntax_set,
+            minus: syntax.highlighter(syntax_theme),
+            plus: syntax.highlighter(syntax_theme),
+            syntax_set: syntax.set,
         }
     }
 
@@ -94,9 +93,8 @@ pub(crate) fn highlight_line<'a>(
     highlight: Option<&str>,
     syntax_theme: &'static SyntectTheme,
 ) -> Vec<(Style, &'a str)> {
-    let assets = SyntaxAssets::load();
-    let mut state = HighlightLines::new(assets.syntax_for_name(highlight), syntax_theme);
-    highlight_or_plain(&mut state, line, assets.syntax_set)
+    let syntax = SyntaxAssets::load().syntax_for_name(highlight);
+    highlight_or_plain(&mut syntax.highlighter(syntax_theme), line, syntax.set)
 }
 
 /// Highlight `lines` together, from the grammar's initial state, so
@@ -108,11 +106,11 @@ pub(crate) fn highlight_block<'a>(
     highlight: Option<&str>,
     syntax_theme: &'static SyntectTheme,
 ) -> Vec<Vec<(Style, &'a str)>> {
-    let assets = SyntaxAssets::load();
-    let mut state = HighlightLines::new(assets.syntax_for_name(highlight), syntax_theme);
+    let syntax = SyntaxAssets::load().syntax_for_name(highlight);
+    let mut state = syntax.highlighter(syntax_theme);
     lines
         .iter()
-        .map(|line| highlight_or_plain(&mut state, line, assets.syntax_set))
+        .map(|line| highlight_or_plain(&mut state, line, syntax.set))
         .collect()
 }
 

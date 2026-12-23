@@ -21,6 +21,7 @@ gix-imara-diff = { version = "0.3", features = ["unified_diff"] }
 syntect = { version = "5", default-features = false }
 tree-sitter = "0.26"
 tree-sitter-bash = { version = "0.25", optional = true }
+tree-sitter-blood = { path = "../tree-sitter-blood", optional = true }
 tree-sitter-c = { version = "0.24", optional = true }
 tree-sitter-cpp = { version = "0.23", optional = true }
 tree-sitter-css = { version = "0.25", optional = true }
@@ -63,11 +64,12 @@ terminal-colorsaurus = "1.0"
 syntect = { version = "5", default-features = false, features = ["parsing", "regex-fancy"] }
 two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 
-# Host-only: parse vendored `.tmTheme` plists and emit compressed syntect dumps
-# in `build.rs`. `plist-load` reads the plist; `dump-create` writes the dump.
+# Host-only: parse vendored `.tmTheme` plists and `.sublime-syntax` files and
+# emit compressed syntect dumps in `build.rs`. `plist-load` and `yaml-load`
+# read them; `dump-create` writes the dumps.
 # Resolver v2 keeps these features off the wasm/native normal `syntect` dep.
 [build-dependencies]
-syntect = { version = "5", default-features = false, features = ["parsing", "plist-load", "dump-create", "regex-fancy"] }
+syntect = { version = "5", default-features = false, features = ["parsing", "plist-load", "yaml-load", "dump-create", "regex-fancy"] }
 
 [dev-dependencies]
 tempfile = "3"
@@ -75,6 +77,7 @@ tempfile = "3"
 [features]
 default = [
     "lang-bash",
+    "lang-blood",
     "lang-c",
     "lang-cpp",
     "lang-css",
@@ -97,6 +100,7 @@ default = [
 # One tree-sitter grammar each. Without one, that language's files diff like
 # an unknown language: no breadcrumbs, hunk expansion, definitions, or symbols.
 lang-bash = ["dep:tree-sitter-bash"]
+lang-blood = ["dep:tree-sitter-blood"]
 lang-c = ["dep:tree-sitter-c"]
 lang-cpp = ["dep:tree-sitter-cpp"]
 lang-css = ["dep:tree-sitter-css"]

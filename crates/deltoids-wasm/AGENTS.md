@@ -63,6 +63,6 @@ The `deltoids` crate handles these with `cfg(target_arch = "wasm32")` in its
 
 ## Binary size
 
-The module is about 18 MB uncompressed. The tree-sitter grammars make up
+The module is about 20 MB uncompressed. The tree-sitter grammars make up
 most of it. Do not trim the two-face syntax dump: it is under 1 MB, and it
 highlights languages that have no tree-sitter grammar.

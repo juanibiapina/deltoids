@@ -1,0 +1,22 @@
+service Store {
+    fn load(key: str) -> str fails { NotFound }
+    fn save(key: str, value: str)
+}
+
+priv layer MemoryStore: Store {
+    let rows: Map<str, str> = Map.new()
+
+    fn load(key: str) -> str fails { NotFound } {
+        rows.get(key)?
+    }
+
+    fn save(key: str, value: str) {
+        rows.insert(key, value)
+    }
+}
+
+impl std.Show for Row {
+    fn show(r: Row, mut out: str) {
+        out.push(r.key)
+    }
+}

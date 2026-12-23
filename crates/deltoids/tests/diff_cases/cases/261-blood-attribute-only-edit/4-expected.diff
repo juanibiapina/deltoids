@@ -1,0 +1,7 @@
+@@ -3,5 +3,5 @@ [struct_item Cart]
+ /// What a visitor wants to buy.
+-@derive(Eq, Show)
++@derive(Copy, Eq, Show)
+ pub struct Cart {
+     lines: Vec<Line>
+ }

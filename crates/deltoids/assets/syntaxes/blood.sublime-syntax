@@ -1,0 +1,225 @@
+%YAML 1.2
+---
+# Blood, translated from `editors/textmate/blood.tmLanguage.json` in
+# https://github.com/anomalyco/blood (MIT, Copyright (c) 2026 Anomaly).
+# syntect reads this format, not TextMate JSON. `build.rs` compiles it.
+name: Blood
+file_extensions: [blood]
+first_line_match: '^#!.*\bblood\b'
+scope: source.blood
+
+variables:
+  ident: '[A-Za-z_][A-Za-z0-9_]*'
+  int_suffix: '(?:u8|u16|u32|u64|i8|i16|i32|i64)'
+  digits: '[0-9](?:[0-9_]*[0-9])?'
+  escape: '\\(?:["''\\nrt0]|x[0-9a-fA-F]{2}|u\{\+?[0-9a-fA-F]+\})'
+
+contexts:
+  main:
+    - include: leading
+    - include: condition-head
+    - include: keyword-control
+    - include: keyword-concurrency
+    - include: trailing
+
+  leading:
+    - match: '\A#!.*'
+      scope: comment.line.number-sign.blood
+    - match: '///.*'
+      scope: comment.line.documentation.blood
+    - match: '//.*'
+      scope: comment.line.double-slash.blood
+    - match: '(@)(#?)({{ident}}(?:\.{{ident}})*)'
+      captures:
+        1: punctuation.definition.annotation.blood
+        2: punctuation.definition.annotation.blood
+        3: entity.name.attribute.blood
+      push: attribute-tail
+    - include: raw-string
+    - match: '(?<![A-Za-z0-9_])"""(?=[ \t]*$)'
+      scope: string.quoted.triple.blood
+      push: block-string
+    - match: '\b([bc])"(?!"")'
+      scope: string.quoted.double.blood
+      captures:
+        1: storage.type.string.blood
+      push: bytes-string
+    - include: string
+    - match: '''(?:{{escape}}|[^\\''\n\r])'''
+      scope: constant.character.blood
+    - include: raw-identifier
+    - match: '\$\({{ident}}\)'
+      scope: variable.interpolation.blood
+    - include: interpolation
+    - match: '\b(?:fn|struct|enum|trait|impl|service|layer|bundle|type|test|prop|namespace)\b'
+      scope: storage.type.blood
+    - match: '\b(?:pub|priv|mut|move|view|linear|shareable|extern|default|dyn)\b'
+      scope: storage.modifier.blood
+
+  trailing:
+    - match: '\b(?:let|const|requires|ensures|needs|fails|where|from|is|assert|fail|quote)\b'
+      scope: keyword.other.blood
+    - include: constant-language
+    - match: '\b(?:self|Self)\b'
+      scope: variable.language.blood
+    - include: number
+    - include: scalar-type
+    - match: '\b[a-z_][A-Za-z0-9_]*(?=\s*\()'
+      scope: entity.name.function.blood
+    - match: '\.[A-Z][A-Za-z0-9_]*'
+      scope: variable.other.enummember.blood
+    - include: type-name
+    - match: '->|=>|==|!=|<<=|>>=|<=|>=|<<|>>|&&|\|\||\?\?|\.\.=|\.\.\.|\.\.|[+\-*/%&|^]=|[+\-*/%&|^!~=<>.?]'
+      scope: keyword.operator.blood
+
+  # The words before `{` in a condition, a scrutinee, an iterable, or a
+  # contract: `scope`, `fork`, `all`, and `race` are names there, not
+  # keywords, unless they sit inside brackets.
+  condition-head:
+    - match: '(?<![.#$])\b(?:(if|while|match|for)|(requires|ensures))\b'
+      captures:
+        1: keyword.control.blood
+        2: keyword.other.blood
+      push:
+        - match: '(?=[{};)\]]|=>|(?<![=!<>+\-*/%&|^.])=(?![=>]))'
+          pop: true
+        - include: leading
+        - include: groups
+        - include: keyword-control
+        - include: trailing
+
+  groups:
+    - match: '\('
+      push:
+        - match: '\)'
+          pop: true
+        - include: groups
+        - include: main
+    - match: '\['
+      push:
+        - match: '\]'
+          pop: true
+        - include: groups
+        - include: main
+
+  keyword-control:
+    - match: '\b(?:if|else|match|loop|while|for|in|continue|return|break|try|catch|defer|errdefer|provide)\b'
+      scope: keyword.control.blood
+
+  keyword-concurrency:
+    - match: '(?<![.#$])\b(?:scope(?=\s*(?:\{|\(\s*max_concurrency\s*=))|with_timeout(?=\s*\()|(?:fork|all|race_ok|race)(?=\s*\{))'
+      scope: keyword.control.blood
+
+  attribute-tail:
+    - match: '\('
+      set:
+        - meta_scope: meta.annotation.arguments.blood
+        - match: '\)'
+          pop: true
+        - include: raw-string
+        - include: string
+        - include: number
+        - include: raw-identifier
+        - include: constant-language
+        - include: scalar-type
+        - include: type-name
+        - include: groups
+    - match: '(?!\()'
+      pop: true
+
+  # `r"..."`, `r#"..."#`: no escapes and no interpolation.
+  raw-string:
+    - match: '\b(r)(#*)"'
+      scope: string.quoted.double.raw.blood
+      captures:
+        1: storage.type.string.blood
+      push:
+        - meta_content_scope: string.quoted.double.raw.blood
+        - match: '"\2'
+          scope: string.quoted.double.raw.blood
+          pop: true
+
+  block-string:
+    - meta_content_scope: string.quoted.triple.blood
+    - match: '^[ \t]*"""(?!")'
+      scope: string.quoted.triple.blood
+      pop: true
+    - include: string-parts
+
+  bytes-string:
+    - meta_content_scope: string.quoted.double.blood
+    - match: '"'
+      scope: string.quoted.double.blood
+      pop: true
+    - include: string-escape
+
+  string:
+    - match: '"'
+      scope: string.quoted.double.blood
+      push:
+        - meta_content_scope: string.quoted.double.blood
+        - match: '"'
+          scope: string.quoted.double.blood
+          pop: true
+        - include: string-parts
+
+  string-parts:
+    - include: string-escape
+    - match: '\$\$'
+      scope: constant.character.escape.blood
+    - include: interpolation
+
+  string-escape:
+    - match: '{{escape}}'
+      scope: constant.character.escape.blood
+
+  # `clear_scopes` gives the code in `${...}` its own colors.
+  interpolation:
+    - match: '\$\{'
+      scope: punctuation.section.embedded.begin.blood
+      push:
+        - clear_scopes: 1
+        - meta_scope: meta.embedded.line.blood
+        - match: '\}'
+          scope: punctuation.section.embedded.end.blood
+          pop: true
+        - include: braces
+        - include: main
+    - match: '\${{ident}}'
+      scope: variable.interpolation.blood
+
+  braces:
+    - match: '\{'
+      push:
+        - match: '\}'
+          pop: true
+        - include: braces
+        - include: main
+
+  raw-identifier:
+    - match: '\br#{{ident}}'
+      scope: variable.other.blood
+
+  constant-language:
+    - match: '\b(?:true|false)\b'
+      scope: constant.language.blood
+
+  number:
+    - match: '\b0[xX][0-9a-fA-F](?:[0-9a-fA-F_]*[0-9a-fA-F])?{{int_suffix}}?\b'
+      scope: constant.numeric.blood
+    - match: '\b0[oO][0-7](?:[0-7_]*[0-7])?{{int_suffix}}?\b'
+      scope: constant.numeric.blood
+    - match: '\b0[bB][01](?:[01_]*[01])?{{int_suffix}}?\b'
+      scope: constant.numeric.blood
+    - match: '\b{{digits}}(?:\.{{digits}})?(?:[eE][+-]?{{digits}})?_?(?:f32|f64)\b'
+      scope: constant.numeric.blood
+    - match: '\b{{digits}}(?:\.{{digits}}(?:[eE][+-]?{{digits}})?|[eE][+-]?{{digits}}|{{int_suffix}})?\b'
+      scope: constant.numeric.blood
+
+  scalar-type:
+    - match: '(?<!\.)\b(?:bool|str|u8|u16|u32|u64|i8|i16|i32|i64|f16|f32|f64)\b|\b(?:simd|buf)(?=\s*<)'
+      scope: support.type.primitive.blood
+
+  type-name:
+    - match: '\b[A-Z][A-Za-z0-9_]*\b'
+      scope: entity.name.type.blood

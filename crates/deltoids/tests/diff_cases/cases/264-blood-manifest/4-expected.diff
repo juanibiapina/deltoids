@@ -1,0 +1,10 @@
+@@ -1,8 +1,8 @@
+ Package {
+     name: "shop"
+     version: "0.1.0"
+     deps: [
+-        Dep { name: "ui", source: .Blood }
++        Dep { name: "ui", source: .Blood, allow_ffi: true }
+         Dep { name: "toml", source: .Blood }
+     ]
+ }

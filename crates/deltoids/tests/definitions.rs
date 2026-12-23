@@ -249,6 +249,12 @@ const LANGUAGE_CASES: &[(&str, &str, &str, &str)] = &[
         "modified  function  build  [body]  old 1-3  new 1-3  +1 -2\nremoved  function  gone  old 5-7  +0 -2\n  sig- gone()\n",
     ),
     (
+        "a.blood",
+        "const LIMIT: u64 = 1\n\n@derive(Eq)\nstruct Cart {\n    n: u64\n}\n\n@inline\npub fn Cart.total(c: Cart) -> u64 {\n    c.n\n}\n\nservice Store {\n    fn load() -> u64\n    fn gone()\n}\n\nfn Cart.tax() -> u64 {\n    // flat\n    let base: u64 = 2\n    base * 3 + 1\n}\n",
+        "const LIMIT: u64 = 2\n\n@derive(Eq, Show)\nstruct Cart {\n    n: u64\n}\n\n@inline\npub fn Cart.total(c: Cart, off: u64) -> u64 {\n    c.n - off\n}\n\nservice Store {\n    fn load() -> u64 fails { NotFound }\n}\n\nfn Cart.duty() -> u64 {\n    // flat\n    let base: u64 = 2\n    base * 3 + 1\n}\n",
+        "modified  constant  LIMIT  [body]  old 1-1  new 1-1  +1 -1\nmodified  struct  Cart  [attributes]  old 3-6  new 3-6  +1 -1\nmodified  function  Cart.total  [signature, body]  old 8-11  new 8-11  +2 -2\n  sig- pub fn Cart.total(c: Cart) -> u64\n  sig+ pub fn Cart.total(c: Cart, off: u64) -> u64\nin  service  Store  old 13-16  new 13-15\n  modified  method  load  [signature]  old 14-14  new 14-14  +1 -1\n    sig- fn load() -> u64\n    sig+ fn load() -> u64 fails { NotFound }\n  removed  method  gone  old 15-15  +0 -1\n    sig- fn gone()\nrenamed from Cart.tax:  function  Cart.duty  old 18-22  new 17-21  +1 -1\n",
+    ),
+    (
         "a.lua",
         "local M = {}\nfunction M.total(items)\n  return #items\nend\nM.tax = function() return 2 end\nreturn M\n",
         "local M = {}\nfunction M.total(items, discount)\n  return #items - discount\nend\nM.tax = function() return 3 end\nreturn M\n",
@@ -656,6 +662,52 @@ macro_rules! whisper { () => {} }
             "  check private",
             "shout public",
             "whisper private",
+        ]
+    );
+}
+
+#[test]
+fn blood_items_are_public_unless_priv() {
+    let source = "\
+pub struct Cart { n: u64 }
+struct Bare { n: u64 }
+priv struct Hidden { n: u64 }
+priv fn Cart.sum(c: Cart) -> u64 { 1 }
+impl std.Show for Cart {
+    fn show(c: Cart) {}
+}
+impl std.Show for Hidden<u64> {
+    fn show(h: Hidden) {}
+}
+@sealed
+service Store {
+    fn save()
+    priv fn flush()
+}
+layer Memory: Store {
+    let rows: u64 = 0
+    fn save() {}
+}
+test \"adds\" { assert true }
+";
+    assert_eq!(
+        visibilities("a.blood", source),
+        [
+            "Cart public",
+            "Bare public",
+            "Hidden private",
+            "Cart.sum private",
+            "std.Show for Cart public",
+            "  show public",
+            "std.Show for Hidden<u64> private",
+            "  show private",
+            "Store public",
+            "  save public",
+            "  flush private",
+            "Memory public",
+            "  rows private",
+            "  save public",
+            "\"adds\" -",
         ]
     );
 }

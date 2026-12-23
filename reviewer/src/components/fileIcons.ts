@@ -48,6 +48,12 @@ function icon(si: SimpleIcon, override?: string): FileIcon {
   return { path: si.path, color: override ?? `#${si.hex}` };
 }
 
+// The drop of Blood's logo, which `simple-icons` does not have.
+const blood: FileIcon = {
+  path: "M11.12 1a1.02 1.02 0 0 1 1.76 0L18.95 11.34a8.06 8.06 0 1 1-13.9 0Z",
+  color: "#DC1F3A",
+};
+
 // Exact basename matches (checked before the extension map).
 const BY_NAME: Record<string, FileIcon> = {
   "package.json": icon(siNpm),
@@ -104,6 +110,7 @@ const BY_EXT: Record<string, FileIcon> = {
   swift: icon(siSwift),
   kt: icon(siKotlin),
   kts: icon(siKotlin),
+  blood,
 };
 
 // Icon for a filename, or null to fall back to the generic file glyph.

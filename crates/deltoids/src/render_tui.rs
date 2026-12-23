@@ -31,7 +31,6 @@
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders};
-use syntect::easy::HighlightLines;
 use syntect::highlighting::{FontStyle, Style as SyntectStyle};
 use unicode_width::UnicodeWidthChar;
 
@@ -1069,9 +1068,9 @@ fn highlighted_spans(
     let assets = SyntaxAssets::load();
     let syntax = assets.syntax_for_name(highlight);
     let syntax_theme = crate::theme_by_name(Some(&theme.syntax_theme_name));
-    let mut highlighter = HighlightLines::new(syntax, syntax_theme);
+    let mut highlighter = syntax.highlighter(syntax_theme);
     let ranges = highlighter
-        .highlight_line(line, assets.syntax_set)
+        .highlight_line(line, syntax.set)
         .unwrap_or_else(|_| vec![(SyntectStyle::default(), line)]);
     let mut sink = TruncateSink::new(max_width);
     produce_highlighted(&mut sink, &ranges, base_style);

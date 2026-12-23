@@ -6,7 +6,6 @@
 //! files whose syntax was resolved via shebang or filename rather
 //! than extension.
 
-use syntect::easy::HighlightLines;
 use syntect::highlighting::{FontStyle, Style};
 
 use crate::config::{SyntaxAssets, Theme, rgb_to_ansi_bg, rgb_to_ansi_fg};
@@ -406,9 +405,9 @@ fn highlight_line(
 ) -> String {
     let assets = SyntaxAssets::load();
     let syntax = assets.syntax_for_name(highlight);
-    let mut highlighter = HighlightLines::new(syntax, syntax_theme);
+    let mut highlighter = syntax.highlighter(syntax_theme);
 
-    match highlighter.highlight_line(line, assets.syntax_set) {
+    match highlighter.highlight_line(line, syntax.set) {
         Ok(ranges) => format_ranges(&ranges),
         Err(_) => line.replace('\t', &" ".repeat(TAB_WIDTH)),
     }

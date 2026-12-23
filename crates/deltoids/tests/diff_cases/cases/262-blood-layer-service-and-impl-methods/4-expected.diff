@@ -1,0 +1,15 @@
+@@ -3 +3 @@ [service_item Store] [fn_item save]
+-    fn save(key: str, value: str)
++    fn save(key: str, value: str) fails { Full }
+
+@@ -13,3 +13,3 @@ [layer_item MemoryStore] [fn_item save]
+     fn save(key: str, value: str) {
+-        rows.insert(key, value)
++        rows.insert(key.clone(), value)
+     }
+
+@@ -19,3 +19,3 @@ [impl_item std.Show for Row] [fn_item show]
+     fn show(r: Row, mut out: str) {
+-        out.push(r.key)
++        out.push(r.value)
+     }

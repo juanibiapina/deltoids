@@ -1,0 +1,12 @@
+@@ -11,10 +11,10 @@ [fn_item Cart.total]
+ /// The price of every line.
+ @inline
+ pub fn Cart.total<T>(c: Cart) -> u64 needs { Prices } fails { Fault } {
+     let sum: u64 = 0
+     for line in c.lines {
+-        sum += Prices.of(line)?
++        sum += Prices.of(line)? * line.count
+     }
+     if sum == 0 { fail .Empty }
+     sum
+ }

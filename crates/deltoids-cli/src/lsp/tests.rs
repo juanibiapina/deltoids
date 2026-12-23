@@ -117,6 +117,32 @@ fn hover_contents_of_every_shape_come_back_as_markdown() {
     );
 }
 
+/// `blood lsp` has no `textDocument/references`.
+#[test]
+fn callers_from_a_server_without_references_say_it_does_not_support_them() {
+    let (lsp, _) = fake::lsp(
+        Path::new(ROOT),
+        json!({ "positionEncoding": "utf-8" }),
+        Arc::new(|message| match message {
+            Message::Request(request) if request.method == "textDocument/references" => {
+                fake::Reply::Unsupported
+            }
+            _ => fake::Reply::Default,
+        }),
+    );
+    let text = "fn total() -> u64 { 1 }\n";
+    let ticket = lsp
+        .ask(
+            Query::Callers,
+            symbol(Language::Blood, "cart.blood", text, 1, "total"),
+        )
+        .unwrap();
+    assert_eq!(
+        wait(&lsp, &ticket),
+        Err("blood does not support callers".to_string())
+    );
+}
+
 #[test]
 fn a_hover_with_nothing_to_show_says_so() {
     assert_eq!(info(json!("")), Err("No info found".to_string()));

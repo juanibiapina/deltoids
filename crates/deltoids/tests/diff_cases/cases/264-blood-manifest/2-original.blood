@@ -1,0 +1,8 @@
+Package {
+    name: "shop"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "ui", source: .Blood }
+        Dep { name: "toml", source: .Blood }
+    ]
+}

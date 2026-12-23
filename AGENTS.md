@@ -9,6 +9,7 @@ This is a Rust workspace for a diff toolkit: an ANSI diff pager, a scrolling TUI
 - `crates/deltoids-jev`: review guidance from TypeSafe's Jev model, shared by the TUI and GitButler's GPUI client. The caller passes the HTTP POST.
 - `crates/deltoids-review`: review logic shared by the TUI and `reviewer/` (file tree rows, overview cells). The reviewer loads it as a small wasm module that `npm run core` builds. Put logic that both UIs need here instead of porting it to TypeScript.
 - `crates/deltoids-wasm`: the WebAssembly build of the engine for `reviewer/`. Before you change files under `crates/deltoids-wasm/`, read `crates/deltoids-wasm/AGENTS.md`.
+- `crates/tree-sitter-blood`: the vendored Blood grammar, which no crate publishes. Its `README.md` says how to update it.
 - `crates/tests`: cross-crate integration tests (CLI surface, pager).
 - `reviewer/`: the browser PR reviewer at `review.deltoids.dev`. Before you change files under `reviewer/`, read `reviewer/AGENTS.md`.
 - `site/`: the marketing site at `deltoids.dev`. Before you change files under `site/`, read `site/AGENTS.md`.

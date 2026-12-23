@@ -15,9 +15,11 @@ use rustc_hash::FxHasher;
 use tree_sitter::Node;
 
 use super::visibility::{self, Declared};
-use super::{Field, ParsedFile, collapse_whitespace, is_inner_doc_comment, node_end_line};
+use super::{
+    Field, ParsedFile, collapse_whitespace, is_inner_doc_comment, node_end_line, own_start,
+};
 use crate::definitions::{DefinitionKind, Visibility};
-use crate::language::{LeafDefinition, Require};
+use crate::language::{LeafDefinition, NameRule, Require};
 
 /// The definitions of one version of a file.
 pub(crate) struct Outline {
@@ -394,7 +396,12 @@ impl Builder<'_> {
         }
         let end = wrapper.end_byte();
         let rows = row_of(&parsed.lines, start)..node_end_line(wrapper);
-        let head = wrapper.start_byte();
+        let own_start = own_start(node).start_byte();
+        let head = if own_start == node.start_byte() {
+            wrapper.start_byte()
+        } else {
+            own_start
+        };
         let body = parsed.body_start(node, &self.roles);
         let signature = parsed.signature_text(head, body, end);
         self.definitions.push(Definition {
@@ -416,7 +423,7 @@ impl Builder<'_> {
             node_start: node.start_byte(),
             tail: trailing_comments(node, &self.roles),
             body,
-            name_bytes: parsed.name_node(node).map(|name| name.byte_range()),
+            name_bytes: parsed.name_bytes(node),
         });
         let ancestors: Vec<Node> = frames
             .iter()
@@ -824,7 +831,8 @@ fn declarators<'a>(parsed: &ParsedFile, node: Node<'a>) -> impl Iterator<Item = 
 impl ParsedFile {
     /// Where `node`'s body starts: its `body`, the first child of a body
     /// kind, the body of the function its call or value holds, its
-    /// value, what follows its `=`, or its second line. `None` for a
+    /// value, what follows its `=`, or its second line after its
+    /// annotations. `None` for a
     /// one-line definition with none of those.
     fn body_start(&self, node: Node, roles: &Roles) -> Option<usize> {
         if let Some(body) = self.child(node, Field::Body) {
@@ -865,11 +873,22 @@ impl ParsedFile {
         if let Some(equals) = node.children(&mut cursor).find(|child| child.kind() == "=") {
             return Some(equals.end_byte());
         }
-        let row = node.start_position().row;
+        let row = own_start(node).start_position().row;
         (node.end_position().row > row)
             .then(|| self.lines.get(row + 1).map(|line| line.start))
             .flatten()
             .filter(|&start| start < node.end_byte())
+    }
+
+    /// Where the text that names `node` sits, when it has one.
+    pub(super) fn name_bytes(&self, node: Node) -> Option<Range<usize>> {
+        let first = self.name_node(node)?.byte_range();
+        if self.config.name_rule(node.kind()) != Some(NameRule::DottedName) {
+            return Some(first);
+        }
+        let mut cursor = node.walk();
+        let last = node.children_by_field_name("name", &mut cursor).last()?;
+        Some(first.start..last.end_byte())
     }
 
     /// The token that names `node`, when one does: its `name` field, or
@@ -1151,6 +1170,95 @@ mod inner {
                 "module inner",
                 "  function f",
             ]
+        );
+    }
+
+    #[test]
+    fn blood_lists_items_and_their_members() {
+        let source = "\
+namespace shop
+
+@derive(Copy)
+pub struct Cart { n: u64 }
+pub enum Fault { Empty }
+const LIMIT: u64 = 3
+type Id = u64
+fn Cart.total<T>(c: Cart) -> u64 { let x = 1; x }
+trait Priced { fn price(p: Self) -> u64 }
+impl Priced for Cart { fn price(p: Cart) -> u64 { 1 } }
+service Store { fn save(c: Cart) }
+layer Memory: Store {
+    let seen: u64 = 0
+    fn save(c: Cart) {}
+}
+bundle Host = { Store }
+test \"adds\" { let y = 1 }
+";
+        assert_eq!(
+            outline("a.blood", source),
+            [
+                "struct Cart",
+                "enum Fault",
+                "constant LIMIT",
+                "type alias Id",
+                "function Cart.total",
+                "trait Priced",
+                "  method price",
+                "impl Priced for Cart",
+                "  method price",
+                "service Store",
+                "  method save",
+                "layer Memory",
+                "  variable seen",
+                "  method save",
+                "bundle Host",
+                "test \"adds\"",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_blood_manifest_lists_its_fields() {
+        let source = "\
+Package {
+    name: \"shop\"
+    deps: [
+        Dep { name: \"ui\", source: .Blood }
+    ]
+}
+";
+        assert_eq!(outline("package.blood", source), ["key name", "key deps"]);
+    }
+
+    #[test]
+    fn a_signature_starts_after_annotations() {
+        assert_eq!(
+            signatures(
+                "a.blood",
+                "@inline\n@budget(max: 0)\npub fn Cart.total(c: Cart) -> u64\n    needs { Store } {\n    1\n}\n@derive(Copy)\nstruct Cart {\n    n: u64\n}\n"
+            ),
+            [
+                "pub fn Cart.total(c: Cart) -> u64 needs { Store }",
+                "struct Cart"
+            ]
+        );
+        assert_eq!(
+            signatures(
+                "A.java",
+                "@Entity\nclass A {\n    @Override\n    public void run() {}\n}\n"
+            ),
+            ["class A", "public void run()"]
+        );
+        assert_eq!(
+            signatures(
+                "a.blood",
+                "service Clock {\n    @c_symbol(\"now\")\n    fn now() -> u64;\n}\n"
+            ),
+            ["service Clock", "fn now() -> u64;"]
+        );
+        assert_eq!(
+            signatures("a.kt", "@Deprecated(\"x\")\nfun run() {}\n"),
+            ["fun run()"]
         );
     }
 

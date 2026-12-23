@@ -109,6 +109,7 @@ impl ServerTable {
                 Language::Bash,
                 ServerSpec::new(&["bash-language-server", "start"]),
             ),
+            (Language::Blood, ServerSpec::new(&["blood", "lsp"])),
             (Language::Java, ServerSpec::new(&["jdtls"])),
             (
                 Language::Kotlin,

@@ -10,11 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - TUI: in GitButler mode, press `d` on a branch to delete it and its commits. `but undo` brings it back.
+- Add support for Blood.
 
 ### Changed
 
 - TUI: the discard menu opens over the diff panel and shows its keys in its bottom border, like the drop popup.
 - TUI: the Status panel scrolls as one list with one scrollbar, and the mouse wheel moves from the last file to the first branch and back, like `j` and `k`.
+
+### Fixed
+
+- Hunk headers and definitions show a Java or Kotlin declaration instead of the annotation above it.
 
 ## [0.22.0] - 2026-12-16
 

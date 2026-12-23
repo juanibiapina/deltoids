@@ -36,6 +36,12 @@ pub enum DefinitionKind {
     Module,
     Namespace,
     Object,
+    /// Functions a caller needs from its context (Blood).
+    Service,
+    /// An implementation of services (Blood).
+    Layer,
+    /// A name for a set of services (Blood).
+    Bundle,
     /// A type declaration whose kind its own syntax does not say (Go).
     Type,
     TypeAlias,
@@ -69,6 +75,9 @@ impl DefinitionKind {
             Self::Module => "module",
             Self::Namespace => "namespace",
             Self::Object => "object",
+            Self::Service => "service",
+            Self::Layer => "layer",
+            Self::Bundle => "bundle",
             Self::Type => "type",
             Self::TypeAlias => "type alias",
             Self::Constant => "constant",
@@ -98,9 +107,12 @@ impl DefinitionKind {
             | Self::Interface
             | Self::Trait
             | Self::Object
+            | Self::Service
+            | Self::Bundle
             | Self::Type
             | Self::TypeAlias => Family::Type,
             Self::Impl
+            | Self::Layer
             | Self::Module
             | Self::Namespace
             | Self::Section
@@ -124,6 +136,8 @@ impl DefinitionKind {
                 | Self::Trait
                 | Self::Impl
                 | Self::Object
+                | Self::Service
+                | Self::Layer
                 | Self::Type
         )
     }

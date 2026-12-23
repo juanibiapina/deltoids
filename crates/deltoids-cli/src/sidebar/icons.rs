@@ -368,6 +368,7 @@ const EXT_ICONS: &[(&str, IconSpec)] = &[
     (".bicepparam", IconSpec { glyph: "\u{e63b}", color: (0x79, 0x7d, 0xac) }),
     (".blade.php", IconSpec { glyph: "\u{f2f7}", color: (0xff, 0x52, 0x52) }),
     (".blend", IconSpec { glyph: "\u{f00ab}", color: (0xed, 0x8f, 0x30) }),
+    (".blood", IconSpec { glyph: "\u{f043}", color: (0xdc, 0x1f, 0x3a) }),
     (".blp", IconSpec { glyph: "\u{f0ebe}", color: (0x45, 0x8e, 0xe6) }),
     (".bmp", IconSpec { glyph: "\u{f021f}", color: (0x25, 0xa6, 0xa0) }),
     (".brep", IconSpec { glyph: "\u{f0eeb}", color: (0x83, 0x94, 0x63) }),
@@ -878,6 +879,7 @@ mod tests {
         assert_eq!(file_icon("go.mod").glyph, "\u{e627}");
         assert_eq!(file_icon("flake.nix").glyph, "\u{f313}");
         assert_eq!(file_icon("build.zig").glyph, "\u{e6a9}");
+        assert_eq!(file_icon("package.blood").glyph, "\u{f043}");
     }
 
     #[test]

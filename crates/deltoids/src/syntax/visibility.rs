@@ -45,6 +45,7 @@ impl ParsedFile {
         match self.config.visibility {
             VisibilityRule::None => Declared::Unknown,
             VisibilityRule::Rust => self.rust_visibility(node, ancestors),
+            VisibilityRule::Blood => self.blood_visibility(node, kind, container),
             VisibilityRule::Exported => self.exported_visibility(node, container, ancestors),
             VisibilityRule::Capitalized => {
                 let exported = last_segment(name).starts_with(|c: char| c.is_uppercase());
@@ -103,6 +104,37 @@ impl ParsedFile {
                 Declared::Own(Visibility::Public)
             }
             _ => Declared::Own(Visibility::Private),
+        }
+    }
+
+    fn blood_visibility(
+        &self,
+        node: Node,
+        kind: DefinitionKind,
+        container: Option<DefinitionKind>,
+    ) -> Declared {
+        match (kind, container) {
+            (DefinitionKind::Key, _) => return Declared::Unknown,
+            (DefinitionKind::Impl, _) => {
+                return self
+                    .child(node, Field::Type)
+                    .map(|ty| Declared::OfType(blood_type_name(self.text(ty))))
+                    .unwrap_or(Declared::Unknown);
+            }
+            // A layer's state.
+            (DefinitionKind::Variable, _) => return Declared::Own(Visibility::Private),
+            _ => {}
+        }
+        let mut cursor = node.walk();
+        let private = node
+            .children(&mut cursor)
+            .any(|child| child.kind() == "visibility" && self.text(child) == "priv");
+        match (private, container) {
+            (true, _) => Declared::Own(Visibility::Private),
+            (false, Some(_)) => Declared::Inherit,
+            // Blood plans to make an item without `pub` private; until
+            // then it is public.
+            (false, None) => Declared::Own(Visibility::Public),
         }
     }
 
@@ -206,6 +238,12 @@ pub(super) fn resolve(definitions: &mut [Definition], declared: &[Declared], mod
 /// The part of a name after its last `.`: `Start` in `Server.Start`.
 fn last_segment(name: &str) -> &str {
     name.rsplit('.').next().unwrap_or(name)
+}
+
+/// The type a Blood `impl` names, without its type arguments: `Cart` for
+/// `Cart<T>`.
+fn blood_type_name(text: &str) -> String {
+    text.split('<').next().unwrap_or(text).trim().to_string()
 }
 
 /// The type a Rust `impl` names, without its path or type arguments:

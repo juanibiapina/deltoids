@@ -279,7 +279,9 @@ impl ParsedFile {
         let start_line = leading_adjusted_start(n, self.config.leading_comment_kinds) + 1;
         let end_line = node_end_line(n);
         let name = self.scope_name(n);
-        let text = self.source_line(n.start_position().row).unwrap_or_default();
+        let text = self
+            .source_line(own_start(n).start_position().row)
+            .unwrap_or_default();
         ScopeNode {
             kind: n.kind().to_string(),
             name,
@@ -472,6 +474,10 @@ impl ParsedFile {
             Some(NameRule::Field(field)) => node
                 .child_by_field_name(field)
                 .map(|child| self.collapsed_text(child))
+                .unwrap_or_default(),
+            Some(NameRule::DottedName) => self
+                .name_bytes(node)
+                .map(|bytes| collapse_whitespace(&self.source[bytes]))
                 .unwrap_or_default(),
             Some(NameRule::QuotedKey) => {
                 let key = self.field_text(node, Field::Key);
@@ -876,6 +882,33 @@ fn is_string_literal_kind(kind: &str) -> bool {
     )
 }
 
+/// The part of `node` its own declaration starts at, after the annotations
+/// it starts with: `struct` for `@derive(Copy) struct Cart`. Blood holds
+/// `attribute` and `pin` nodes in the item; Java and Kotlin hold
+/// annotations in its `modifiers`.
+fn own_start(node: Node<'_>) -> Node<'_> {
+    let is_annotation =
+        |kind: &str| matches!(kind, "attribute" | "pin") || kind.ends_with("annotation");
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        let kind = child.kind();
+        if is_annotation(kind) || kind.ends_with("comment") {
+            continue;
+        }
+        if kind != "modifiers" {
+            return child;
+        }
+        let mut cursor = child.walk();
+        let modifier = child
+            .children(&mut cursor)
+            .find(|modifier| !is_annotation(modifier.kind()));
+        if let Some(modifier) = modifier {
+            return modifier;
+        }
+    }
+    node
+}
+
 /// Walk backward through preceding named siblings that are decorators or
 /// leading-comment kinds (doc comments, attributes) and return the earliest
 /// start row. Extends the scope's start line so hunks for changes inside
@@ -1238,6 +1271,36 @@ const compute = (a: number) => {
         assert_eq!(scope.start_line, 3);
     }
 
+    #[test]
+    fn scope_text_is_the_declaration_below_its_annotations() {
+        for (path, source, line, text) in [
+            (
+                "a.blood",
+                "@derive(Eq)\n// why\npub struct Cart {\n    n: u64\n}\n",
+                3,
+                "pub struct Cart {",
+            ),
+            (
+                "A.java",
+                "class A {\n    @Override\n    public void run() {\n        go();\n    }\n}\n",
+                3,
+                "    public void run() {",
+            ),
+            (
+                "a.kt",
+                "@Deprecated(\"x\")\nfun run() {\n    go()\n}\n",
+                2,
+                "fun run() {",
+            ),
+        ] {
+            let scope = ParsedFile::parse(path, source)
+                .expect("parse")
+                .innermost_structure(line)
+                .expect("scope");
+            assert_eq!(scope.text, text, "{path}");
+        }
+    }
+
     fn scopes_at(source: &str, line: usize) -> Vec<ScopeNode> {
         ParsedFile::parse("test.rs", source)
             .expect("parse")
@@ -1441,18 +1504,22 @@ CREATE TABLE users (
     }
 
     #[test]
-    fn parses_kotlin_diff_cases_without_errors() {
+    fn parses_kotlin_and_blood_diff_cases_without_errors() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/diff_cases/cases");
         let paths: Vec<_> = std::fs::read_dir(root)
             .unwrap()
             .map(Result::unwrap)
-            .filter(|entry| entry.file_name().to_str().unwrap().contains("-kotlin-"))
+            .filter(|entry| {
+                let name = entry.file_name();
+                let name = name.to_str().unwrap();
+                name.contains("-kotlin-") || name.contains("-blood-")
+            })
             .flat_map(|entry| std::fs::read_dir(entry.path()).unwrap().map(Result::unwrap))
             .map(|entry| entry.path())
             .filter(|path| {
                 matches!(
                     path.extension().and_then(|ext| ext.to_str()),
-                    Some("kt" | "kts")
+                    Some("kt" | "kts" | "blood")
                 )
             })
             .collect();
@@ -1481,6 +1548,7 @@ CREATE TABLE users (
             ("test.c", "int main() {}"),
             ("test.cpp", "int main() {}"),
             ("test.sh", "echo hi"),
+            ("test.blood", "fn main() -> u8 { 0 }"),
             ("test.lua", "print('hi')"),
             ("test.css", "body {}"),
             ("test.tf", "resource {}"),

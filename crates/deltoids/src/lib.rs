@@ -22,6 +22,7 @@ mod scope;
 mod symbols;
 pub mod symlink;
 mod syntax;
+mod syntaxes;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use config::ThemeSettings;
@@ -39,3 +40,4 @@ pub use markdown::{BlockChange, BlockContent, MarkdownBlock, MarkdownDiff, Markd
 pub use scope::{Diff, DiffLine, Hunk, HunkRun, LineKind, ScopeNode};
 pub use symbols::Symbols;
 pub use symlink::SymlinkView;
+pub use syntaxes::Syntax;

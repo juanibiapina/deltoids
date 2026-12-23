@@ -4,18 +4,18 @@
 //! extraction is stable across machines.
 
 use std::path::Path;
-use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
-use syntect::parsing::{SyntaxReference, SyntaxSet};
 use tree_sitter_language::LanguageFn;
 
 use crate::definitions::DefinitionKind;
+use crate::syntaxes::Syntax;
 
 /// Programming languages supported by deltoids' tree-sitter scope engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Language {
     Bash,
+    Blood,
     C,
     Cpp,
     Css,
@@ -73,6 +73,9 @@ pub(crate) enum NameRule {
     /// The text of the first child of this kind: Lua `variable_list`,
     /// HCL attribute `identifier`.
     ChildKind(&'static str),
+    /// The `name` field, which spans several nodes: Blood items,
+    /// `Cart.total`.
+    DottedName,
     /// The `key` field without its quotes: JSON and YAML keys.
     QuotedKey,
     /// The text of this field: the `left` side of a Python or Ruby
@@ -189,6 +192,14 @@ const RUST_LEAVES: &[LeafDefinition] = &[
         DefinitionKind::Macro,
         &["declaration_list"],
     ),
+];
+
+const BLOOD_LEAVES: &[LeafDefinition] = &[
+    leaf("const_item", DefinitionKind::Constant, &[]),
+    leaf("type_item", DefinitionKind::TypeAlias, &[]),
+    leaf("bundle_item", DefinitionKind::Bundle, &[]),
+    leaf("let_member", DefinitionKind::Variable, &[]),
+    leaf("field_initializer", DefinitionKind::Key, &["manifest_item"]),
 ];
 
 const PYTHON_LEAVES: &[LeafDefinition] = &[leaf_if(
@@ -515,6 +526,8 @@ pub(crate) enum VisibilityRule {
     None,
     /// `pub`, `pub(crate)`, or nothing; `#[macro_export]` for macros.
     Rust,
+    /// `priv`, `pub`, or nothing, which means `pub`: Blood.
+    Blood,
     /// `export` at the top of a module; `private`, `protected`, `#name`
     /// on class members: JavaScript and TypeScript.
     Exported,
@@ -600,6 +613,7 @@ impl Language {
     pub fn id(self) -> &'static str {
         match self {
             Language::Bash => "bash",
+            Language::Blood => "blood",
             Language::C => "c",
             Language::Cpp => "cpp",
             Language::Css => "css",
@@ -626,6 +640,7 @@ impl Language {
     pub fn name(self) -> &'static str {
         match self {
             Language::Bash => "Bash",
+            Language::Blood => "Blood",
             Language::C => "C",
             Language::Cpp => "C++",
             Language::Css => "CSS",
@@ -652,6 +667,7 @@ impl Language {
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
             "bash" => Some(Language::Bash),
+            "blood" => Some(Language::Blood),
             "c" => Some(Language::C),
             "cpp" => Some(Language::Cpp),
             "css" => Some(Language::Css),
@@ -689,7 +705,7 @@ impl Language {
     /// Detect the syntect syntax name (the highlight key), independent of
     /// tree-sitter support. The path is never read from disk.
     pub fn detect_highlight_name(path: &str, source: &str) -> Option<String> {
-        detect_syntax(path, source).map(|syntax| syntax.name.clone())
+        detect_syntax(path, source).map(|syntax| syntax.reference.name.clone())
     }
 
     /// The tree-sitter grammar for this language, when its `lang-*` feature is on.
@@ -720,6 +736,8 @@ impl Language {
             Language::Cpp => Some(tree_sitter_cpp::LANGUAGE),
             #[cfg(feature = "lang-bash")]
             Language::Bash => Some(tree_sitter_bash::LANGUAGE),
+            #[cfg(feature = "lang-blood")]
+            Language::Blood => Some(tree_sitter_blood::LANGUAGE),
             #[cfg(feature = "lang-lua")]
             Language::Lua => Some(tree_sitter_lua::LANGUAGE),
             #[cfg(feature = "lang-css")]
@@ -772,6 +790,52 @@ impl Language {
                 leading_comment_kinds: &["line_comment", "block_comment", "attribute_item"],
                 transparent_expansion: true,
                 visibility: VisibilityRule::Rust,
+            },
+            Language::Blood => TreeSitterConfig {
+                structure_kinds: &[
+                    "fn_item",
+                    "struct_item",
+                    "enum_item",
+                    "trait_item",
+                    "impl_item",
+                    "service_item",
+                    "layer_item",
+                    "test_item",
+                ],
+                promoted_kinds: &[],
+                function_body_kinds: &["fn_item", "closure"],
+                anchor_only_kinds: &[],
+                call_promoted_kinds: &[],
+                name_rules: &[
+                    ("fn_item", NameRule::DottedName),
+                    ("struct_item", NameRule::DottedName),
+                    ("enum_item", NameRule::DottedName),
+                    ("trait_item", NameRule::DottedName),
+                    ("impl_item", NameRule::ImplHeader),
+                    ("service_item", NameRule::DottedName),
+                    ("layer_item", NameRule::DottedName),
+                    ("const_item", NameRule::DottedName),
+                    ("type_item", NameRule::DottedName),
+                    ("bundle_item", NameRule::DottedName),
+                ],
+                definition_kinds: &[
+                    ("fn_item", DefinitionKind::Function),
+                    ("struct_item", DefinitionKind::Struct),
+                    ("enum_item", DefinitionKind::Enum),
+                    ("trait_item", DefinitionKind::Trait),
+                    ("impl_item", DefinitionKind::Impl),
+                    ("service_item", DefinitionKind::Service),
+                    ("layer_item", DefinitionKind::Layer),
+                    ("test_item", DefinitionKind::Test),
+                ],
+                leaf_definitions: BLOOD_LEAVES,
+                // Items hold their members directly, after the brace.
+                body_kinds: &["{"],
+                // Names in other packages need no import.
+                import_kinds: &[],
+                leading_comment_kinds: &["doc_comment", "line_comment"],
+                transparent_expansion: true,
+                visibility: VisibilityRule::Blood,
             },
             Language::Python => TreeSitterConfig {
                 structure_kinds: &["function_definition", "class_definition"],
@@ -1324,8 +1388,8 @@ impl Language {
         }
     }
 
-    fn from_syntax(syntax: &SyntaxReference) -> Option<Self> {
-        let name = syntax.name.as_str();
+    fn from_syntax(syntax: Syntax) -> Option<Self> {
+        let name = syntax.reference.name.as_str();
         if name.starts_with("Bourne Again Shell") {
             return Some(Language::Bash);
         }
@@ -1334,6 +1398,7 @@ impl Language {
         }
 
         match name {
+            "Blood" => Some(Language::Blood),
             "C" => Some(Language::C),
             "C++" => Some(Language::Cpp),
             "CSS" | "SCSS" => Some(Language::Css),
@@ -1357,30 +1422,21 @@ impl Language {
     }
 }
 
-static DETECTION_SYNTAX_SET: OnceLock<SyntaxSet> = OnceLock::new();
-
-fn detection_syntax_set() -> &'static SyntaxSet {
-    DETECTION_SYNTAX_SET.get_or_init(crate::config::bundled_syntax_set)
-}
-
 /// The syntect syntax a code fence's language word names, such as `Rust`
 /// for `rust` or `rs`.
 pub(crate) fn highlight_name_for_token(token: &str) -> Option<String> {
     if token.is_empty() {
         return None;
     }
-    detection_syntax_set()
-        .find_syntax_by_token(token)
-        .map(|syntax| syntax.name.clone())
+    Syntax::for_token(token).map(|syntax| syntax.reference.name.clone())
 }
 
-fn detect_syntax(path: &str, source: &str) -> Option<&'static SyntaxReference> {
-    let syntax_set = detection_syntax_set();
+fn detect_syntax(path: &str, source: &str) -> Option<Syntax> {
     if is_header(path) {
-        return syntax_set.find_syntax_by_name(header_syntax_name(source));
+        return Syntax::named(header_syntax_name(source));
     }
-    detect_syntax_by_path(syntax_set, path)
-        .or_else(|| detect_syntax_by_first_line(syntax_set, source))
+    detect_syntax_by_path(path)
+        .or_else(|| Syntax::for_first_line(source.lines().next().unwrap_or("")))
 }
 
 fn is_header(path: &str) -> bool {
@@ -1426,7 +1482,7 @@ fn header_syntax_name(source: &str) -> &'static str {
     }
 }
 
-fn detect_syntax_by_path<'a>(syntax_set: &'a SyntaxSet, path: &str) -> Option<&'a SyntaxReference> {
+fn detect_syntax_by_path(path: &str) -> Option<Syntax> {
     let path = Path::new(path);
     let file_name = path
         .file_name()
@@ -1434,17 +1490,7 @@ fn detect_syntax_by_path<'a>(syntax_set: &'a SyntaxSet, path: &str) -> Option<&'
         .unwrap_or("");
     let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
 
-    syntax_set
-        .find_syntax_by_extension(file_name)
-        .or_else(|| syntax_set.find_syntax_by_extension(extension))
-}
-
-fn detect_syntax_by_first_line<'a>(
-    syntax_set: &'a SyntaxSet,
-    source: &str,
-) -> Option<&'a SyntaxReference> {
-    let first_line = source.lines().next().unwrap_or("");
-    syntax_set.find_syntax_by_first_line(first_line)
+    Syntax::for_extension(file_name).or_else(|| Syntax::for_extension(extension))
 }
 
 #[cfg(test)]
@@ -1473,6 +1519,24 @@ mod tests {
             Language::detect("script", "#!/usr/bin/env bash\nset -e\n").map(Language::id),
             Some("bash")
         );
+    }
+
+    #[test]
+    fn detects_blood_by_extension_shebang_and_fence() {
+        let script = "#!/usr/bin/env blood\nfn main() -> u8 { 0 }\n";
+        for (path, source) in [("package.blood", ""), ("deploy", script)] {
+            assert_eq!(
+                Language::detect(path, source),
+                Some(Language::Blood),
+                "{path}"
+            );
+            assert_eq!(
+                Language::detect_highlight_name(path, source).as_deref(),
+                Some("Blood"),
+                "{path}"
+            );
+        }
+        assert_eq!(highlight_name_for_token("blood").as_deref(), Some("Blood"));
     }
 
     #[test]
@@ -1531,6 +1595,7 @@ mod tests {
     fn ids_round_trip() {
         for language in [
             Language::Bash,
+            Language::Blood,
             Language::C,
             Language::Cpp,
             Language::Css,

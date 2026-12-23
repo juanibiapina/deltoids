@@ -149,6 +149,7 @@ Cases are organised loosely by theme via their numeric prefix:
 * `230-239` — replaces that add or split scopes
 * `240-249` — SQL scope behaviour
 * `250-259` — Kotlin scope behaviour
+* `260-269` — Blood scope behaviour
 * `300-309` — manual expansion (`Diff::expand`, `Diff::reveal`)
 
 Each case's `1-case.md` describes what it pins.

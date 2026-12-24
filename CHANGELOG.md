@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-24
+
+![an airlock test in Blood, with one word changed, as a deltoids diff](https://raw.githubusercontent.com/juanibiapina/deltoids/v0.23.0/docs/images/blood.png)
+
+deltoids reads [**Blood**](https://blood-lang.org), a stupidly fast language for building anything.
+
+change one word and see the whole `fn`, `service`, `layer`, or `test` around it. jump to definitions with `blood lsp`. no transfusion required.
+
 ### Added
 
 - TUI: in GitButler mode, press `d` on a branch to delete it and its commits. `but undo` brings it back.

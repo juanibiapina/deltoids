@@ -9,11 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.23.0] - 2026-12-24
 
-![an airlock test in Blood, with one word changed, as a deltoids diff](https://raw.githubusercontent.com/juanibiapina/deltoids/v0.23.0/docs/images/blood.png)
-
-deltoids reads [**Blood**](https://blood-lang.org), a stupidly fast language for building anything.
-
-change one word and see the whole `fn`, `service`, `layer`, or `test` around it. jump to definitions with `blood lsp`. no transfusion required.
+![deltoids reads Blood](https://raw.githubusercontent.com/juanibiapina/deltoids/main/docs/images/deltoids-reads-blood.png)
 
 ### Added
 

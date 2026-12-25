@@ -548,6 +548,34 @@ impl Vcs {
         gitbutler::delete_branch(&self.but, workdir, name)
     }
 
+    /// Where a land of a lane goes, as `but config target` reports it.
+    /// Read at each call, because `but` can set the remote of the target
+    /// at any time.
+    pub(in crate::cli::browse) fn land_target(&self) -> Result<LandTarget, String> {
+        let workdir = self.gitbutler_workdir("Only GitButler lands lanes", "land")?;
+        gitbutler::target(&self.but, workdir)
+    }
+
+    /// The command that moves `commit` (a full commit id) to the top of
+    /// `lane`, as a user types it.
+    pub(in crate::cli::browse) fn move_command(commit: &str, lane: &str) -> String {
+        let args = gitbutler::move_args(commit, lane);
+        format!("{} {}", gitbutler::BUT, args.join(" "))
+    }
+
+    /// The command that stacks the lane `branch` above the lane `base`,
+    /// or with no `base` takes it out of its stack, as a user types it.
+    pub(in crate::cli::browse) fn move_lane_command(branch: &str, base: Option<&str>) -> String {
+        let args = gitbutler::move_lane_args(branch, base);
+        format!("{} {}", gitbutler::BUT, args.join(" "))
+    }
+
+    /// The command that lands `branch`, as a user types it.
+    pub(in crate::cli::browse) fn land_command(branch: &str, whole_stack: bool) -> String {
+        let args = gitbutler::merge_args(branch, whole_stack);
+        format!("{} {}", gitbutler::BUT, args.join(" "))
+    }
+
     /// The working tree a GitButler-only write runs `but` in. In git
     /// mode, `refusal`; in a bare repository, an error naming `action`.
     fn gitbutler_workdir(&self, refusal: &str, action: &str) -> Result<&Path, String> {
@@ -687,6 +715,16 @@ impl PendingDiscard {
     }
 }
 
+/// The branch that a GitButler lane lands on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::cli::browse) struct LandTarget {
+    /// The target branch, such as `origin/main`.
+    pub(in crate::cli::browse) branch: String,
+    /// The URL of the remote that a land pushes to. `None` when a land
+    /// stays local.
+    pub(in crate::cli::browse) remote: Option<String>,
+}
+
 /// Stage and discard on one working tree, in the mode of the [`Vcs`]
 /// that handed it out.
 #[derive(Debug, Clone)]
@@ -780,6 +818,55 @@ impl Writer {
                 gitbutler::discard(&self.but, &self.workdir, &pending.state.change_paths())?;
                 Ok("Discarded with GitButler (but undo brings them back)".into())
             }
+        }
+    }
+
+    /// Land the GitButler lane `branch` on the target with `but merge`,
+    /// with the lanes under it when `whole_stack`. It runs nothing when
+    /// the lane is gone or its newest commit is no longer `tip` (a full
+    /// commit id, `None` for no commit). Git mode has no lanes to land.
+    pub(in crate::cli::browse) fn land(
+        &self,
+        branch: &str,
+        tip: Option<&str>,
+        whole_stack: bool,
+    ) -> Result<(), String> {
+        match self.backend {
+            Backend::Git => Err("Only GitButler lands lanes".into()),
+            Backend::GitButler => {
+                gitbutler::land(&self.but, &self.workdir, branch, tip, whole_stack)
+            }
+        }
+    }
+
+    /// Move `commit` (a full commit id) to the top of the GitButler lane
+    /// `lane`. It runs nothing when `but status` no longer lists the
+    /// commit or the lane. Git mode has no lanes.
+    pub(in crate::cli::browse) fn move_commit(
+        &self,
+        commit: &str,
+        lane: &str,
+    ) -> Result<(), String> {
+        match self.backend {
+            Backend::Git => Err("Only GitButler moves commits between lanes".into()),
+            Backend::GitButler => gitbutler::move_commit(&self.but, &self.workdir, commit, lane),
+        }
+    }
+
+    /// Stack the GitButler lane `branch` above the lane `base`, or with
+    /// no `base` take it out of its stack. It runs nothing when the lane
+    /// is gone or its newest commit is no longer `tip`. A move that ran
+    /// can give a warning of `but`, such as a conflict it left. Git mode
+    /// has no lanes.
+    pub(in crate::cli::browse) fn move_lane(
+        &self,
+        branch: &str,
+        tip: Option<&str>,
+        base: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        match self.backend {
+            Backend::Git => Err("Only GitButler moves lanes".into()),
+            Backend::GitButler => gitbutler::move_lane(&self.but, &self.workdir, branch, tip, base),
         }
     }
 }

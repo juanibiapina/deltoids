@@ -22,7 +22,9 @@
 //! opens it to delete the branch and its commits. In that commit's
 //! review, the workspace opens the same popup through
 //! [`History::open_file_drop`] to drop one file's changes from it, then
-//! asks to review the rewritten commit.
+//! asks to review the rewritten commit. `o` on a branch whose pull
+//! request has a URL opens it in the browser ([`browser`]), and a
+//! failure shows in a popup.
 //!
 //! The lists are a snapshot; [`History::refresh`] re-reads them and keeps
 //! each selection on the same branch or commit.
@@ -40,6 +42,7 @@ use ratatui::widgets::Paragraph;
 use deltoids::render_tui::rgb_to_color;
 use deltoids::{Theme, git};
 
+use super::confirm::ConfirmPopup;
 use super::double_click::DoubleClick;
 use super::files::{ReviewMarks, Snapshot, SnapshotPanel, pull_request_header};
 use super::mode::{AppCommand, BackgroundWork, CommandTarget, DrawBudget};
@@ -49,12 +52,14 @@ use super::status::{self, Section};
 use super::vcs::{Backend, Branch, PullRequest, Vcs};
 use crate::pull_request::PullRequestInfo;
 
+mod browser;
 mod cursor;
 mod drop;
 mod log_view;
 mod reword;
 mod tree;
 
+use browser::{Browser, Opening};
 use cursor::Cursor;
 use drop::{DropKey, DropPopup};
 use log_view::LogView;
@@ -167,12 +172,19 @@ pub(super) struct History {
     review_marks: ReviewMarks,
     /// The open popup, which owns every key.
     popup: Option<Popup>,
+    /// Opens the pull request of a lane.
+    browser: Browser,
+    /// The opener that runs, with the lane and the URL it opens.
+    opening: Option<(String, String, Opening)>,
 }
 
 /// A popup over the main view.
 enum Popup {
     Reword(Box<RewordPopup>),
     Drop(Box<DropPopup>),
+    /// A message with no action. Its footer names only Enter and Esc,
+    /// but any key closes it.
+    Notice(Box<ConfirmPopup>),
 }
 
 impl History {
@@ -190,6 +202,12 @@ impl History {
     ) -> Self {
         self.servers = servers;
         self
+    }
+
+    /// Open URLs with `program` in place of the opener of the platform.
+    #[cfg(all(test, unix))]
+    pub(in crate::cli::browse) fn open_urls_with(&mut self, program: std::ffi::OsString) {
+        self.browser = Browser::with_program(program);
     }
 
     /// The branches panel.
@@ -217,6 +235,8 @@ impl History {
             servers: None,
             review_marks: ReviewMarks::default(),
             popup: None,
+            browser: Browser::default(),
+            opening: None,
         }
     }
 
@@ -617,6 +637,60 @@ impl History {
         true
     }
 
+    /// `o`: open the pull request of the selected lane in the browser.
+    /// A failure to start the browser shows in a popup, and
+    /// [`Self::collect_opening`] shows a failure of the browser.
+    fn open_pull_request(&mut self) {
+        let Some((branch, url)) = self.selected_pull_request() else {
+            return;
+        };
+        let (lane, url) = (branch.name.clone(), url.to_string());
+        match self.browser.open(&url) {
+            Ok(opening) => self.opening = Some((lane, url, opening)),
+            Err(error) => self.show_open_failure(&lane, &url, error),
+        }
+    }
+
+    /// Show why the browser did not open `url`, the PR of `lane`.
+    fn show_open_failure(&mut self, lane: &str, url: &str, error: String) {
+        let mut popup = ConfirmPopup::new(format!("Open the PR of {lane}"), "close").intro(url);
+        popup.fail(error);
+        self.popup = Some(Popup::Notice(Box::new(popup)));
+    }
+
+    /// Take the result of the opener, once it ended and no popup is
+    /// open. A failure shows in a popup. Returns whether a popup opened.
+    fn collect_opening(&mut self) -> bool {
+        if self.popup.is_some() {
+            return false;
+        }
+        let Some(result) = self
+            .opening
+            .as_ref()
+            .and_then(|(_, _, opening)| opening.poll())
+        else {
+            return false;
+        };
+        let Some((lane, url, _)) = self.opening.take() else {
+            return false;
+        };
+        match result {
+            Ok(()) => false,
+            Err(error) => {
+                self.show_open_failure(&lane, &url, error);
+                true
+            }
+        }
+    }
+
+    /// The selected lane and the URL of its pull request. `None` on a
+    /// row with no such URL.
+    fn selected_pull_request(&self) -> Option<(&Branch, &str)> {
+        let branch = self.selected_branch()?;
+        let url = branch.pr.as_ref()?.url.as_deref()?;
+        Some((branch, url))
+    }
+
     pub(super) fn has_popup(&self) -> bool {
         self.popup.is_some()
     }
@@ -626,6 +700,7 @@ impl History {
         match self.popup.as_mut() {
             Some(Popup::Reword(popup)) => popup.draw(frame, area, theme),
             Some(Popup::Drop(popup)) => popup.draw(frame, area, theme),
+            Some(Popup::Notice(popup)) => popup.draw(frame, area, theme),
             None => {}
         }
     }
@@ -647,6 +722,7 @@ impl History {
                 DropKey::Stay => return AppCommand::Continue,
                 DropKey::Close { dropped } => dropped,
             },
+            Some(Popup::Notice(_)) => false,
         };
         self.popup = None;
         if changed {
@@ -826,6 +902,7 @@ impl Panel for History {
             KeyCode::Enter => self.open_selected(),
             KeyCode::Char('r') => self.open_reword(),
             KeyCode::Char('d') => self.open_drop(),
+            KeyCode::Char('o') => self.open_pull_request(),
             // Shift+J/K scroll the preview, as they scroll the diff from
             // the Files panel.
             KeyCode::Char('J' | 'K') => return self.forward_key(key, height),
@@ -871,10 +948,14 @@ impl Panel for History {
     }
 
     fn background(&mut self, active: bool) -> BackgroundWork {
-        self.preview()
+        let opened = self.collect_opening();
+        let mut work = self
+            .preview()
             .map_or_else(BackgroundWork::default, |preview| {
                 preview.background(active)
-            })
+            });
+        work.changed |= opened;
+        work
     }
 
     fn command_target(&self) -> Option<CommandTarget> {
@@ -890,6 +971,7 @@ impl Panel for History {
                 KeyCode::Char('d') => {
                     self.droppable_commit().is_some() || self.deletable_branch().is_some()
                 }
+                KeyCode::Char('o') => self.selected_pull_request().is_some(),
                 _ => false,
             };
             if selection_key {

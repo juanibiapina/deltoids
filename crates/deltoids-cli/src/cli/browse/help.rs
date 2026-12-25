@@ -88,6 +88,7 @@ pub(super) const KEY_SECTIONS: &[HelpSection] = &[
                 "d",
                 "in a commit review, drop the selected file (GitButler)",
             ),
+            ("z", "show / hide the files under each commit (GitButler)"),
         ],
     },
     HelpSection {

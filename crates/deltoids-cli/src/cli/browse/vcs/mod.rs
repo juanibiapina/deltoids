@@ -123,6 +123,19 @@ pub(in crate::cli::browse) struct StatusCommit {
     pub(in crate::cli::browse) commit: git::Commit,
 }
 
+/// A file that a commit changes, as `but status -f` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::cli::browse) struct CommitFile {
+    /// GitButler's CLI ID of the committed file: `<commit>:<file>`.
+    pub(in crate::cli::browse) id: String,
+    /// The change: `A`, `M`, `D` or `R`.
+    pub(in crate::cli::browse) letter: char,
+    pub(in crate::cli::browse) path: String,
+}
+
+/// The files that each commit changes, by the git ID of the commit.
+pub(in crate::cli::browse) type FileLists = HashMap<String, Vec<CommitFile>>;
+
 /// The commit every applied stack rests on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::cli::browse) struct Base {
@@ -488,6 +501,18 @@ impl Vcs {
             Some(base) => self.repo.commits_after(base, &branch.rev, limit),
             None => self.repo.commits(&branch.rev, limit),
         }
+    }
+
+    /// A read of the files of every commit in the workspace, to run on a
+    /// worker thread: one `but status -f`. `None` in git mode and for a
+    /// bare repository.
+    pub(in crate::cli::browse) fn file_lists_reader(
+        &self,
+    ) -> Option<impl FnOnce() -> Result<FileLists, String> + Send + 'static> {
+        let workdir = self.repo.workdir()?.to_path_buf();
+        let but = self.but.clone();
+        let gitbutler = self.backend == Backend::GitButler;
+        gitbutler.then_some(move || gitbutler::commit_files(&but, &workdir))
     }
 
     /// Writes on this repository's working tree, to run on a worker

@@ -51,6 +51,7 @@ use crate::pull_request::PullRequestInfo;
 
 mod cursor;
 mod drop;
+mod file_lists;
 mod log_view;
 mod reword;
 mod tree;
@@ -59,7 +60,7 @@ use cursor::Cursor;
 use drop::{DropKey, DropPopup};
 use log_view::LogView;
 use reword::{RewordKey, RewordPopup};
-use tree::{Key, Tree};
+use tree::{FileLists, Key, Tree};
 
 /// How many commits one page of a commit list loads.
 const PAGE: usize = 200;
@@ -144,6 +145,14 @@ pub(super) struct History {
     screen: Screen,
     main_focused: bool,
     tree: Result<Tree, String>,
+    /// Whether each commit of the branches screen lists its files.
+    show_files: bool,
+    /// The file lists of each commit by git ID, from the latest
+    /// `but status -f` read that did not fail.
+    file_lists: FileLists,
+    /// Reads the lists of every commit again on each refresh. The result
+    /// replaces `file_lists`.
+    file_loader: file_lists::Loader,
     branch_cursor: Cursor,
     /// Each row's log for the branches screen's main view.
     logs: HashMap<Key, Result<Vec<git::Commit>, String>>,
@@ -194,13 +203,16 @@ impl History {
 
     /// The branches panel.
     pub(super) fn branches(mut vcs: Vcs) -> Self {
-        let tree = vcs.overview().map(Tree::new);
+        let tree = vcs.overview().map(|content| Tree::new(content, None));
         let mut branch_cursor = Cursor::default();
         if let Ok(tree) = &tree {
             branch_cursor.selected = tree.snap(0, true);
         }
         Self {
             tree,
+            show_files: false,
+            file_lists: FileLists::new(),
+            file_loader: file_lists::Loader::default(),
             vcs,
             screen: Screen::Branches,
             main_focused: false,
@@ -224,27 +236,76 @@ impl History {
     /// branch or commit when it still exists. An open commit stays open:
     /// a commit never changes.
     pub(super) fn refresh(&mut self) {
+        self.rebuild_tree();
+        self.load_files();
+        self.logs.clear();
+        if let Some(list) = self.commits.as_mut() {
+            list.refresh(&self.vcs);
+        }
+    }
+
+    /// Re-read the branches into a new tree. The selection stays on the
+    /// same branch or commit, or near its row when that is gone.
+    fn rebuild_tree(&mut self) {
         self.now = now();
         let row = self.branch_cursor.selected;
         let key = self.selected_key();
-        self.tree = self.vcs.overview().map(Tree::new);
+        let files = self.show_files.then_some(&self.file_lists);
+        self.tree = self.vcs.overview().map(|content| Tree::new(content, files));
         if let Ok(tree) = &self.tree {
             self.branch_cursor.selected = key
                 .and_then(|key| tree.find(&key))
                 .unwrap_or_else(|| tree.snap(row, true));
         }
-        self.logs.clear();
-        if let Some(list) = self.commits.as_mut() {
-            if let Some(branch) = self
+        if let Some(list) = self.commits.as_mut()
+            && let Some(branch) = self
                 .tree
                 .as_ref()
                 .ok()
                 .and_then(|tree| tree.branch(tree.find(&list.key)?))
-            {
-                list.branch = branch.clone();
-            }
-            list.refresh(&self.vcs);
+        {
+            list.branch = branch.clone();
         }
+    }
+
+    /// Whether `z` toggles the files: with side focus on the branches
+    /// screen, in GitButler mode.
+    fn toggles_files(&self) -> bool {
+        let gitbutler = self.vcs.backend() == Backend::GitButler;
+        gitbutler && self.screen == Screen::Branches && !self.main_focused
+    }
+
+    /// `z`: list the files of each commit below it, or hide them again.
+    fn toggle_files(&mut self) {
+        if !self.toggles_files() {
+            return;
+        }
+        self.show_files = !self.show_files;
+        self.rebuild_tree();
+        self.load_files();
+    }
+
+    /// Start a read of the file lists of every commit, while the files
+    /// show. A commit whose git ID did not change keeps its file rows
+    /// until the read comes. A rewritten or new commit has a new ID, so
+    /// it shows `Loading…` until then.
+    fn load_files(&mut self) {
+        if !self.show_files || self.tree.is_err() {
+            return;
+        }
+        if let Some(read) = self.vcs.file_lists_reader() {
+            self.file_loader.load(read);
+        }
+    }
+
+    /// Take the file lists that came, and list them while the files
+    /// show. Returns whether the rows changed.
+    fn collect_files(&mut self) -> bool {
+        let listed = self.file_loader.collect(&mut self.file_lists) && self.show_files;
+        if listed {
+            self.rebuild_tree();
+        }
+        listed
     }
 
     /// Re-read the branches once a lane's review arrives. `true` when it
@@ -275,9 +336,23 @@ impl History {
         self.tree.as_ref().ok()?.commit(self.branch_cursor.selected)
     }
 
-    /// The commit the main view shows: from the branches screen or from a
-    /// branch's commit list.
+    /// The commit the main view shows: from the branches screen, where a
+    /// file row shows the commit that changes it, or from a branch's
+    /// commit list.
     fn selected_commit(&self) -> Option<&git::Commit> {
+        match self.screen {
+            Screen::Branches => {
+                let tree = self.tree.as_ref().ok()?;
+                let row = self.branch_cursor.selected;
+                tree.commit(row).or_else(|| tree.file_commit(row))
+            }
+            Screen::Commits => self.commits.as_ref()?.selected(),
+        }
+    }
+
+    /// The commit that `r` rewords: the selected commit row, or the
+    /// selected commit of a commit list. `None` on a file row.
+    fn reword_commit(&self) -> Option<&git::Commit> {
         match self.screen {
             Screen::Branches => self.tree_commit(),
             Screen::Commits => self.commits.as_ref()?.selected(),
@@ -394,7 +469,7 @@ impl History {
 
     fn main_view(&self) -> MainView {
         match self.screen {
-            Screen::Branches if self.tree_commit().is_none() => MainView::Log,
+            Screen::Branches if self.selected_commit().is_none() => MainView::Log,
             Screen::Branches | Screen::Commits => MainView::Commit,
         }
     }
@@ -563,10 +638,10 @@ impl History {
     }
 
     /// `r`: open the reword popup on the selected commit. Nothing on a
-    /// branch row.
+    /// branch row or a file row.
     fn open_reword(&mut self) {
         self.popup = self
-            .selected_commit()
+            .reword_commit()
             .map(|commit| Popup::Reword(Box::new(RewordPopup::open(commit))));
     }
 
@@ -587,7 +662,7 @@ impl History {
         }
         match self.selected_key()? {
             Key::Branch(_) => self.selected_branch(),
-            Key::Commit(_) | Key::Base => None,
+            Key::Commit(_) | Key::Base | Key::File { .. } => None,
         }
     }
 
@@ -601,10 +676,14 @@ impl History {
         self.popup = popup.map(|popup| Popup::Drop(Box::new(popup)));
     }
 
-    /// Whether `d` can drop a file from `commit`: it is the droppable
-    /// commit, selected while its review is open.
+    /// Whether `d` can drop a file from `commit`. That holds for the
+    /// droppable commit, or the commit of the selected file row, while
+    /// its review is open.
     pub(super) fn can_drop_from(&self, commit: &git::Commit) -> bool {
-        self.droppable_commit().is_some_and(|c| c.id == commit.id)
+        if self.vcs.backend() != Backend::GitButler || self.screen != Screen::Branches {
+            return false;
+        }
+        self.selected_commit().is_some_and(|c| c.id == commit.id)
     }
 
     /// `d` on a file in `commit`'s review: open the drop popup on
@@ -650,12 +729,29 @@ impl History {
         };
         self.popup = None;
         if changed {
+            if file {
+                self.select_file_commit();
+            }
             self.refresh();
             if file {
                 self.review_request = self.tree_commit().cloned().map(Snapshot::Commit);
             }
         }
         AppCommand::Continue
+    }
+
+    /// Move the selection from a file row to the row of its commit.
+    /// Then a refresh after a rewrite of that commit selects the new
+    /// commit in its place.
+    fn select_file_commit(&mut self) {
+        let Ok(tree) = &self.tree else {
+            return;
+        };
+        let row = self.branch_cursor.selected;
+        let commit = tree.file_commit(row).map(|c| Key::Commit(c.id.clone()));
+        if let Some(row) = commit.and_then(|key| tree.find(&key)) {
+            self.branch_cursor.selected = row;
+        }
     }
 
     /// A mouse event over the main view, for the view it shows.
@@ -717,9 +813,21 @@ impl Section for History {
         self.move_list(key, height);
     }
 
+    /// The author and age of the selected commit, after `files` while
+    /// the files show.
     fn footer(&self, theme: &Theme) -> Option<Line<'static>> {
-        self.tree_commit()
-            .map(|c| commit_footer(c, self.now, theme))
+        let commit = self
+            .selected_commit()
+            .map(|c| commit_footer(c, self.now, theme));
+        if !self.show_files {
+            return commit;
+        }
+        let flag = Style::default()
+            .fg(rgb_to_color(theme.border_active))
+            .add_modifier(Modifier::BOLD);
+        let mut spans = vec![Span::styled(" files", flag)];
+        spans.extend(commit.map_or_else(|| vec![Span::raw(" ")], |line| line.spans));
+        Some(Line::from(spans))
     }
 
     fn has_selectable(&self) -> bool {
@@ -826,6 +934,7 @@ impl Panel for History {
             KeyCode::Enter => self.open_selected(),
             KeyCode::Char('r') => self.open_reword(),
             KeyCode::Char('d') => self.open_drop(),
+            KeyCode::Char('z') => self.toggle_files(),
             // Shift+J/K scroll the preview, as they scroll the diff from
             // the Files panel.
             KeyCode::Char('J' | 'K') => return self.forward_key(key, height),
@@ -871,10 +980,15 @@ impl Panel for History {
     }
 
     fn background(&mut self, active: bool) -> BackgroundWork {
-        self.preview()
+        let finished = self.collect_files();
+        let mut work = self
+            .preview()
             .map_or_else(BackgroundWork::default, |preview| {
                 preview.background(active)
-            })
+            });
+        work.changed |= finished;
+        work.pending |= self.file_loader.pending();
+        work
     }
 
     fn command_target(&self) -> Option<CommandTarget> {
@@ -886,7 +1000,7 @@ impl Panel for History {
     fn reserves_key(&self, key: KeyCode) -> bool {
         if !self.main_focused {
             let selection_key = match key {
-                KeyCode::Char('r') => self.selected_commit().is_some(),
+                KeyCode::Char('r') => self.reword_commit().is_some(),
                 KeyCode::Char('d') => {
                     self.droppable_commit().is_some() || self.deletable_branch().is_some()
                 }
@@ -895,6 +1009,9 @@ impl Panel for History {
             if selection_key {
                 return true;
             }
+        }
+        if key == KeyCode::Char('z') && self.toggles_files() {
+            return true;
         }
         self.preview_ref()
             .filter(|_| self.main_focused)

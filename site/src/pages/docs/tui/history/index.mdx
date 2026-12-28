@@ -86,6 +86,10 @@ page). In a repository that GitButler does not know yet, deltoids runs
   goes through `but`, so `but undo` brings the changes back.
 - Press `r` on a commit to reword it with `but reword`. `but undo`
   brings the old message back.
+- Press `r` on an applied lane to rename it with `but reword`. Press
+  `Enter` to rename or `Esc` to cancel. When `but` refuses the name, the
+  popup shows its error. If you already pushed the lane, the remote
+  branch keeps the old name.
 - Press `d` on a commit to open a popup with the rows `Drop`,
   `Uncommit`, and `Cancel`. Press `j` or `k` to move, `Enter` to run the
   selected row, and `Esc` to cancel. `Drop` starts selected. It drops

@@ -412,16 +412,97 @@ pub(super) fn discard(
 }
 
 /// Drop `commit` and its changes from its branch with `but discard`,
-/// rebasing the commits above it.
-pub(super) fn discard_commit(program: &OsStr, workdir: &Path, commit: &str) -> Result<(), String> {
-    run(program, workdir, &["discard", commit]).map(drop)
+/// rebasing the commits above it. Gives the `warning:` lines of `but`.
+pub(super) fn discard_commit(
+    program: &OsStr,
+    workdir: &Path,
+    commit: &str,
+) -> Result<Option<String>, String> {
+    run_with_warnings(program, workdir, &["discard", commit])
 }
 
 /// Delete the branch `name` and its commits with `but branch delete`:
 /// an applied branch leaves the workspace, an unapplied one loses its
-/// ref. `but undo` brings either back.
-pub(super) fn delete_branch(program: &OsStr, workdir: &Path, name: &str) -> Result<(), String> {
-    run(program, workdir, &["branch", "delete", name]).map(drop)
+/// ref. `but undo` brings either back. Gives the `warning:` lines of
+/// `but`.
+pub(super) fn delete_branch(
+    program: &OsStr,
+    workdir: &Path,
+    name: &str,
+) -> Result<Option<String>, String> {
+    run_with_warnings(program, workdir, &["branch", "delete", name])
+}
+
+/// Uncommit `target` with `but uncommit`, and keep its changes as
+/// uncommitted changes. Gives the `warning:` lines of `but`.
+pub(super) fn uncommit(
+    program: &OsStr,
+    workdir: &Path,
+    target: &str,
+) -> Result<Option<String>, String> {
+    run_with_warnings(program, workdir, &["uncommit", target])
+}
+
+/// Take the branch `name` and its stack out of the workspace with
+/// `but unapply`. Gives the `warning:` lines of `but`.
+pub(super) fn unapply(
+    program: &OsStr,
+    workdir: &Path,
+    name: &str,
+) -> Result<Option<String>, String> {
+    run_with_warnings(program, workdir, &["unapply", name])
+}
+
+/// Check that `but status` still lists `seen` as it was. Else the
+/// error says that nothing ran.
+pub(super) fn unchanged(program: &OsStr, workdir: &Path, seen: &super::Seen) -> Result<(), String> {
+    let status: Status = parse(&run(program, workdir, &["status"])?)?;
+    match seen {
+        super::Seen::Lane { name, tip } => unchanged_lane(&status, name, tip.as_deref()),
+        super::Seen::Commit(commit) => listed_commit(&status, commit),
+    }
+}
+
+/// Check that `status` lists the lane `branch` with `tip` as its newest
+/// commit, or with no commit when `tip` is `None`. Else the error says
+/// that nothing ran, and to press `d` again for a lane that changed.
+fn unchanged_lane(status: &Status, branch: &str, tip: Option<&str>) -> Result<(), String> {
+    let lane = listed_lane(status, branch)?;
+    if lane.commits.first().map(|commit| commit.commit_id.as_str()) != tip {
+        return Err(format!(
+            "The lane {branch} changed since the popup opened. Nothing ran. Press d again."
+        ));
+    }
+    Ok(())
+}
+
+/// The lane `branch` as `status` lists it. Else the error says that
+/// nothing ran.
+fn listed_lane<'a>(status: &'a Status, branch: &str) -> Result<&'a StatusBranch, String> {
+    status
+        .stacks
+        .iter()
+        .flat_map(|stack| &stack.branches)
+        .find(|lane| lane.name == branch)
+        .ok_or_else(|| format!("but status no longer lists the lane {branch}. Nothing ran."))
+}
+
+/// Check that `status` lists `commit`, a full commit id, in a lane.
+/// Else the error says that nothing ran.
+fn listed_commit(status: &Status, commit: &str) -> Result<(), String> {
+    let listed = status
+        .stacks
+        .iter()
+        .flat_map(|stack| &stack.branches)
+        .flat_map(|lane| &lane.commits)
+        .any(|listed| listed.commit_id == commit);
+    if !listed {
+        let short = short_id(commit);
+        return Err(format!(
+            "but status no longer lists the commit {short}. Nothing ran."
+        ));
+    }
+    Ok(())
 }
 
 /// Drop `path`'s changes from `commit` (a full commit id) with
@@ -485,17 +566,57 @@ fn run_with_input(
     args: &[&str],
     input: Option<&str>,
 ) -> Result<String, String> {
-    let mut command = Command::new(program);
-    command.arg("-C").arg(workdir).arg("--json").args(args);
-    let output = super::output_with_input(&mut command, input).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => "GitButler CLI (but) not found".to_string(),
-        _ => format!("Could not run but: {e}"),
-    })?;
+    let output = run_to_end(program, workdir, args, input)?;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     if output.status.success() {
         return Ok(stdout);
     }
     Err(failure(&stdout, &String::from_utf8_lossy(&output.stderr)))
+}
+
+/// [`run`], but a success gives the `warning:` lines of stderr, as
+/// [`warnings`] reads them. `but` can exit 0 and warn, for example of a
+/// conflict that it left.
+fn run_with_warnings(
+    program: &OsStr,
+    workdir: &Path,
+    args: &[&str],
+) -> Result<Option<String>, String> {
+    let output = run_to_end(program, workdir, args, None)?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        return Err(failure(&String::from_utf8_lossy(&output.stdout), &stderr));
+    }
+    Ok(warnings(&stderr))
+}
+
+/// The `warning:` lines of `stderr`, one line each, or `None` when it
+/// has none.
+fn warnings(stderr: &str) -> Option<String> {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("warning:"))
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// Run `but -C <workdir> --json <args>` to its end, with `input` on
+/// stdin when given. It fails when `but` cannot start, or when
+/// [`super::output_with_input`] fails to feed it or read it. A failed
+/// exit status is not an error here.
+fn run_to_end(
+    program: &OsStr,
+    workdir: &Path,
+    args: &[&str],
+    input: Option<&str>,
+) -> Result<std::process::Output, String> {
+    let mut command = Command::new(program);
+    command.arg("-C").arg(workdir).arg("--json").args(args);
+    super::output_with_input(&mut command, input).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "GitButler CLI (but) not found".to_string(),
+        _ => format!("Could not run but: {e}"),
+    })
 }
 
 /// The message of a failed `but` run: its JSON error, or else its

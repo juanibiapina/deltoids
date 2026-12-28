@@ -50,7 +50,10 @@ pub(in crate::cli::browse) fn fixture(name: &str) -> PathBuf {
 /// deletes `refs/heads/<name>` when it exists, as the real command
 /// does. A `discard` that succeeds copies `dir`'s file
 /// `status-after-discard`, when there is one, over `status`, as a real
-/// discard changes what `but status` shows.
+/// discard changes what `but status` shows. A `discard`, a
+/// `branch delete`, an `uncommit` or an `unapply` that succeeds prints
+/// `dir`'s file `warning`, when there is one, to stderr, as `but` warns
+/// of a conflict that it left.
 #[cfg(unix)]
 pub(in crate::cli::browse) fn stub_but(dir: &Path, status: &Path) -> PathBuf {
     stub_program(&dir.join("but"), &but_body(dir, status))
@@ -60,11 +63,12 @@ pub(in crate::cli::browse) fn stub_but(dir: &Path, status: &Path) -> PathBuf {
 #[cfg(unix)]
 fn but_body(dir: &Path, status: &Path) -> String {
     format!(
-        "workdir=\"$2\"\nshift 3\necho \"$*\" >> '{log}'\ncase \"$1\" in\n  status) cat '{status}' ;;\n  branch)\n    if [ \"$2\" = delete ]; then git -C \"$workdir\" update-ref -d \"refs/heads/$3\" 2>/dev/null; exit 0; fi\n    cat '{branches}' ;;\n  reword)\n    cat > '{message}'\n    case \"$(cat '{message}')\" in\n      fail*) echo '{{\"message\":\"cannot reword this commit\"}}'; exit 1 ;;\n    esac ;;\n  discard)\n    if [ -f '{discard_error}' ]; then cat '{discard_error}' >&2; exit 1; fi\n    if [ -f '{after}' ]; then cp '{after}' '{status}'; fi ;;\nesac\n",
+        "workdir=\"$2\"\nshift 3\necho \"$*\" >> '{log}'\nwarn() {{ if [ -f '{warning}' ]; then cat '{warning}' >&2; fi; }}\ncase \"$1\" in\n  status) cat '{status}' ;;\n  branch)\n    if [ \"$2\" = delete ]; then git -C \"$workdir\" update-ref -d \"refs/heads/$3\" 2>/dev/null; warn; exit 0; fi\n    cat '{branches}' ;;\n  reword)\n    cat > '{message}'\n    case \"$(cat '{message}')\" in\n      fail*) echo '{{\"message\":\"cannot reword this commit\"}}'; exit 1 ;;\n    esac ;;\n  discard)\n    if [ -f '{discard_error}' ]; then cat '{discard_error}' >&2; exit 1; fi\n    if [ -f '{after}' ]; then cp '{after}' '{status}'; fi\n    warn ;;\n  uncommit|unapply) warn ;;\nesac\n",
         log = dir.join("but.log").display(),
         message = dir.join("reword-message").display(),
         discard_error = dir.join("discard-error").display(),
         after = dir.join("status-after-discard").display(),
+        warning = dir.join("warning").display(),
         status = status.display(),
         branches = fixture("but-branch-list.json").display(),
     )

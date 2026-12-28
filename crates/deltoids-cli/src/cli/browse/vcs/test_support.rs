@@ -53,7 +53,9 @@ pub(in crate::cli::browse) fn fixture(name: &str) -> PathBuf {
 /// discard changes what `but status` shows. A `discard`, a
 /// `branch delete`, an `uncommit` or an `unapply` that succeeds prints
 /// `dir`'s file `warning`, when there is one, to stderr, as `but` warns
-/// of a conflict that it left.
+/// of a conflict that it left. It also feeds `dir`'s file `conflicts`, when
+/// there is one, to `git update-index --index-info`, as `but` can leave a
+/// file with conflicts and no warning.
 #[cfg(unix)]
 pub(in crate::cli::browse) fn stub_but(dir: &Path, status: &Path) -> PathBuf {
     stub_program(&dir.join("but"), &but_body(dir, status))
@@ -63,12 +65,13 @@ pub(in crate::cli::browse) fn stub_but(dir: &Path, status: &Path) -> PathBuf {
 #[cfg(unix)]
 fn but_body(dir: &Path, status: &Path) -> String {
     format!(
-        "workdir=\"$2\"\nshift 2\nline=\"$*\"\necho \"${{line% --json}}\" >> '{log}'\nwarn() {{\n  if [ -f '{warning}' ]; then cat '{warning}' >&2; fi\n}}\ncase \"$1\" in\n  status) cat '{status}' ;;\n  branch)\n    if [ \"$2\" = delete ]; then git -C \"$workdir\" update-ref -d \"refs/heads/$3\" 2>/dev/null; warn; exit 0; fi\n    cat '{branches}' ;;\n  reword)\n    cat > '{message}'\n    case \"$(cat '{message}')\" in\n      fail*) echo '{{\"message\":\"cannot reword this commit\"}}'; exit 1 ;;\n    esac ;;\n  discard)\n    if [ -f '{discard_error}' ]; then cat '{discard_error}' >&2; exit 1; fi\n    if [ -f '{after}' ]; then cp '{after}' '{status}'; fi\n    warn ;;\n  uncommit|unapply) warn ;;\nesac\n",
+        "workdir=\"$2\"\nshift 2\nline=\"$*\"\necho \"${{line% --json}}\" >> '{log}'\nwarn() {{\n  if [ -f '{warning}' ]; then cat '{warning}' >&2; fi\n  if [ -f '{conflicts}' ]; then git -C \"$workdir\" update-index --index-info < '{conflicts}'; fi\n}}\ncase \"$1\" in\n  status) cat '{status}' ;;\n  branch)\n    if [ \"$2\" = delete ]; then git -C \"$workdir\" update-ref -d \"refs/heads/$3\" 2>/dev/null; warn; exit 0; fi\n    cat '{branches}' ;;\n  reword)\n    cat > '{message}'\n    case \"$(cat '{message}')\" in\n      fail*) echo '{{\"message\":\"cannot reword this commit\"}}'; exit 1 ;;\n    esac ;;\n  discard)\n    if [ -f '{discard_error}' ]; then cat '{discard_error}' >&2; exit 1; fi\n    if [ -f '{after}' ]; then cp '{after}' '{status}'; fi\n    warn ;;\n  uncommit|unapply) warn ;;\nesac\n",
         log = dir.join("but.log").display(),
         message = dir.join("reword-message").display(),
         discard_error = dir.join("discard-error").display(),
         after = dir.join("status-after-discard").display(),
         warning = dir.join("warning").display(),
+        conflicts = dir.join("conflicts").display(),
         status = status.display(),
         branches = fixture("but-branch-list.json").display(),
     )

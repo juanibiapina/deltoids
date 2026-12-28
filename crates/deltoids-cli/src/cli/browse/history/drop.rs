@@ -1,12 +1,10 @@
-//! The drop popup: confirms dropping a commit, one file's changes from
-//! a commit, or a branch, in a GitButler workspace.
+//! The drop popup: confirms a write on a commit, on one file of a
+//! commit, or on a branch, in a GitButler workspace.
 //!
-//! `d` on a commit opens it over the main view, and so do `d` on a
-//! file in a commit's review and `d` on a branch. `Enter` drops the
-//! commit and its changes through [`Vcs::drop_commit`], the file's
-//! changes through [`Vcs::drop_file`], or deletes the branch and its
-//! commits through [`Vcs::delete_branch`], and `Esc` cancels. A failed
-//! drop keeps the popup open and shows the error until the next key.
+//! `d` on a commit or a branch opens it over the main view, and so does
+//! `d` on a file in a commit's review. A failed run keeps the popup open
+//! and shows the error until the next key. A run that left conflicts
+//! turns the popup into a notice about them.
 
 use crossterm::event::KeyEvent;
 use ratatui::Frame;
@@ -15,7 +13,7 @@ use ratatui::layout::Rect;
 use deltoids::{Theme, git};
 
 use super::super::confirm::{Choice, ConfirmKey, ConfirmPopup};
-use super::super::vcs::{Branch, Seen, Vcs};
+use super::super::vcs::{Branch, Vcs};
 
 const UNDO: &str = "Run but undo before you edit files to bring it back.";
 const FILE_NOTE: &str = "Drops the file's changes from the commit. but undo brings them back.";
@@ -25,10 +23,18 @@ pub(super) struct DropPopup {
     /// What each row runs, in the order of the rows. A popup without
     /// rows runs the first on `Enter`.
     runs: Vec<Run>,
-    /// The lane or commit as `d` saw it, which a run checks first.
-    /// `None` runs with no check.
-    seen: Option<Seen>,
+    /// The applied lane as `d` saw it, which a run checks first: a lane
+    /// runs by name, and can hold other commits by then. A commit runs by
+    /// its id, and `but` refuses an id that is gone.
+    lane: Option<Lane>,
     popup: ConfirmPopup,
+}
+
+/// An applied lane, by name.
+struct Lane {
+    name: String,
+    /// The full id of its newest commit, or `None` with no commit.
+    tip: Option<String>,
 }
 
 /// What a row runs, selected when `d` was pressed.
@@ -52,8 +58,8 @@ pub(super) enum DropKey {
     Stay,
     /// Close it. `dropped` when a row ran.
     Close { dropped: bool },
-    /// A run changed the branches and `but` warned. The popup stays open
-    /// and shows the warning until `Enter` or `Esc` closes it.
+    /// A row ran and left conflicts. The popup stays open and shows the
+    /// warning until `Enter` or `Esc` closes it.
     Warned,
 }
 
@@ -64,7 +70,7 @@ impl DropPopup {
                 Run::DropCommit(commit.id.clone()),
                 Run::Uncommit(commit.id.clone()),
             ],
-            seen: Some(Seen::Commit(commit.id.clone())),
+            lane: None,
             popup: ConfirmPopup::new(format!("Drop {}", commit.short_id), "choose")
                 .intro(commit.summary.clone())
                 .choices(vec![
@@ -85,7 +91,7 @@ impl DropPopup {
                 commit: commit.id.clone(),
                 path: path.to_string(),
             }],
-            seen: None,
+            lane: None,
             popup: ConfirmPopup::new(format!("Drop file from {}", commit.short_id), "drop")
                 .intro(path)
                 .muted(commit.summary.clone())
@@ -107,7 +113,7 @@ impl DropPopup {
         if !applied {
             return Self {
                 runs: vec![Run::DeleteBranch(name)],
-                seen: None,
+                lane: None,
                 popup: popup.note(BRANCH_NOTE),
             };
         }
@@ -117,7 +123,7 @@ impl DropPopup {
                 Run::Uncommit(name.clone()),
                 Run::Unapply(name.clone()),
             ],
-            seen: Some(Seen::Lane {
+            lane: Some(Lane {
                 name,
                 tip: branch.commits.first().map(|tip| tip.commit.id.clone()),
             }),
@@ -141,15 +147,14 @@ impl DropPopup {
         matches!(self.runs.first(), Some(Run::DropFile { .. }))
     }
 
-    /// Run the row at `index`. A run that changed the branches can give
-    /// a warning of `but`.
+    /// Run the row at `index`. A run that left conflicts gives a warning.
     fn run(&self, index: usize, vcs: &Vcs) -> Result<Option<String>, String> {
-        if let Some(seen) = &self.seen {
-            vcs.unchanged(seen)?;
+        if let Some(Lane { name, tip }) = &self.lane {
+            vcs.lane_unchanged(name, tip.as_deref())?;
         }
         match &self.runs[index] {
             Run::DropCommit(commit) => vcs.drop_commit(commit),
-            Run::DropFile { commit, path } => vcs.drop_file(commit, path).map(|()| None),
+            Run::DropFile { commit, path } => vcs.drop_file(commit, path),
             Run::DeleteBranch(name) => vcs.delete_branch(name),
             Run::Uncommit(target) => vcs.uncommit(target),
             Run::Unapply(name) => vcs.unapply(name),
@@ -160,7 +165,6 @@ impl DropPopup {
         match self.popup.handle_key(key.code) {
             ConfirmKey::Stay => DropKey::Stay,
             ConfirmKey::Close => DropKey::Close { dropped: false },
-            ConfirmKey::Choose(_) if self.runs.is_empty() => DropKey::Close { dropped: false },
             ConfirmKey::Choose(index) => match self.run(index, vcs) {
                 Ok(None) => DropKey::Close { dropped: true },
                 Ok(Some(warning)) => {
@@ -175,14 +179,13 @@ impl DropPopup {
         }
     }
 
-    /// Show `warning` of the row at `index`, with no rows, so that
-    /// nothing runs again: `Enter` or `Esc` closes the popup.
+    /// Turn the popup into a notice of `warning`, from the row at `index`.
     fn warn(&mut self, index: usize, warning: &str) {
         let title = format!("{} ran with a warning", self.runs[index].label());
-        self.runs.clear();
-        self.seen = None;
-        let popup = ConfirmPopup::new(title, "close");
-        self.popup = warning.lines().fold(popup, ConfirmPopup::intro).note(UNDO);
+        self.popup = warning
+            .lines()
+            .fold(ConfirmPopup::notice(title), ConfirmPopup::intro)
+            .note(UNDO);
     }
 
     /// Draw the popup centered over `area`.

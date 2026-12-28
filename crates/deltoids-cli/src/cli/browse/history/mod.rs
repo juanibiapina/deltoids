@@ -636,23 +636,22 @@ impl History {
     /// which the refresh selects in place of the old one.
     fn popup_key(&mut self, key: KeyEvent) -> AppCommand {
         let file = matches!(&self.popup, Some(Popup::Drop(popup)) if popup.drops_file());
-        let changed = match self.popup.as_mut() {
+        let (close, changed) = match self.popup.as_mut() {
             None => return AppCommand::Continue,
             Some(Popup::Reword(popup)) => match popup.handle_key(key, &self.vcs) {
                 RewordKey::Stay => return AppCommand::Continue,
-                RewordKey::Close { saved } => saved,
+                RewordKey::Close { saved } => (true, saved),
                 RewordKey::Edit(path) => return AppCommand::Edit(path),
             },
             Some(Popup::Drop(popup)) => match popup.handle_key(key, &self.vcs) {
                 DropKey::Stay => return AppCommand::Continue,
-                DropKey::Close { dropped } => dropped,
-                DropKey::Warned => {
-                    self.refresh();
-                    return AppCommand::Continue;
-                }
+                DropKey::Close { dropped } => (true, dropped),
+                DropKey::Warned => (false, true),
             },
         };
-        self.popup = None;
+        if close {
+            self.popup = None;
+        }
         if changed {
             self.refresh();
             if file {

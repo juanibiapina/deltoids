@@ -6,7 +6,8 @@
 //! chosen row, the caller runs the action, and on failure the caller
 //! calls [`ConfirmPopup::fail`] to show why until the next key. A popup
 //! without choice rows has no "Cancel" row: `Enter` confirms and `Esc`
-//! cancels.
+//! cancels. Both keys close a [`ConfirmPopup::notice`], which has nothing
+//! to confirm.
 
 use crossterm::event::KeyCode;
 use ratatui::Frame;
@@ -27,8 +28,8 @@ const WIDTH: u16 = 80;
 #[derive(Debug)]
 pub(in crate::cli::browse) struct ConfirmPopup {
     title: String,
-    /// The word after `Enter` in the keys footer.
-    verb: &'static str,
+    /// The word after `Enter` in the keys footer. `None` in a notice.
+    verb: Option<&'static str>,
     /// Lines above the rows; `true` draws one muted.
     intro: Vec<(String, bool)>,
     /// The rows above "Cancel". Empty: no rows and no "Cancel".
@@ -70,13 +71,21 @@ impl ConfirmPopup {
     pub(in crate::cli::browse) fn new(title: impl Into<String>, verb: &'static str) -> Self {
         Self {
             title: title.into(),
-            verb,
+            verb: Some(verb),
             intro: Vec::new(),
             choices: Vec::new(),
             status: None,
             note: None,
             selected: 0,
             error: None,
+        }
+    }
+
+    /// A popup titled `title` with nothing to confirm.
+    pub(in crate::cli::browse) fn notice(title: impl Into<String>) -> Self {
+        Self {
+            verb: None,
+            ..Self::new(title, "")
         }
     }
 
@@ -124,6 +133,7 @@ impl ConfirmPopup {
             KeyCode::Char('j') | KeyCode::Down => self.selected = (self.selected + 1).min(cancel),
             KeyCode::Char('k') | KeyCode::Up => self.selected = self.selected.saturating_sub(1),
             KeyCode::Esc => return ConfirmKey::Close,
+            KeyCode::Enter if self.verb.is_none() => return ConfirmKey::Close,
             KeyCode::Enter if self.choices.is_empty() => return ConfirmKey::Choose(0),
             KeyCode::Enter => {
                 return match self.choices.get(self.selected) {
@@ -184,10 +194,10 @@ impl ConfirmPopup {
             .unwrap_or(u16::MAX)
             .saturating_add(2);
         let popup = centered_columns(area, WIDTH, height);
-        let keys = if self.choices.is_empty() {
-            format!(" Enter {} · Esc cancel ", self.verb)
-        } else {
-            format!(" Enter {} · j/k move · Esc cancel ", self.verb)
+        let keys = match self.verb {
+            None => " Enter close ".to_string(),
+            Some(verb) if self.choices.is_empty() => format!(" Enter {verb} · Esc cancel "),
+            Some(verb) => format!(" Enter {verb} · j/k move · Esc cancel "),
         };
         let footer = Line::from(Span::styled(keys, muted));
         let block = pane_block_with_title_line(
@@ -366,6 +376,17 @@ mod tests {
 
         assert!(!screen(&popup).iter().any(|row| row.contains("Cancel")));
         assert_eq!(popup.handle_key(KeyCode::Enter), ConfirmKey::Choose(0));
+    }
+
+    #[test]
+    fn enter_and_esc_close_a_notice() {
+        let mut popup = ConfirmPopup::notice("Done").intro("Subject");
+
+        let rows = screen(&popup);
+        assert!(rows.iter().any(|row| row.contains("Enter close")));
+        assert!(!rows.iter().any(|row| row.contains("cancel")));
+        assert_eq!(popup.handle_key(KeyCode::Enter), ConfirmKey::Close);
+        assert_eq!(popup.handle_key(KeyCode::Esc), ConfirmKey::Close);
     }
 
     #[test]

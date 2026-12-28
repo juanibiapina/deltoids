@@ -2309,9 +2309,87 @@ fn a_run_that_leaves_a_conflict_shows_the_warning_of_but_after_the_refresh() {
     }
 }
 
+/// Have the next write of the `but` stand-in in `stubs` leave `paths`
+/// with conflicts in the index of `repo`.
+#[cfg(unix)]
+fn leave_conflicts(repo: &TestRepo, stubs: &Path, paths: &[&str]) {
+    let blob = repo.git(&["rev-parse", "HEAD:greet.rs"]);
+    let entries: String = paths
+        .iter()
+        .flat_map(|path| {
+            let clear = format!("0 {} 0\t{path}\n", "0".repeat(40));
+            let stages = (1..=3).map(|stage| format!("100644 {blob} {stage}\t{path}\n"));
+            std::iter::once(clear).chain(stages).collect::<Vec<_>>()
+        })
+        .collect();
+    fs::write(stubs.join("conflicts"), entries).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
-fn the_drop_popup_runs_nothing_when_the_lane_or_the_commit_changed_since_d() {
+fn a_run_that_silently_leaves_a_file_with_conflicts_names_the_file() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    let repo = TestRepo::open(dir.path());
+    let unapply = [
+        KeyCode::Char('d'),
+        KeyCode::Down,
+        KeyCode::Down,
+        KeyCode::Enter,
+    ];
+    select_row(&mut workspace, "[feature]");
+
+    leave_conflicts(&repo, stubs.path(), &["old.rs"]);
+    press(&mut workspace, &unapply);
+    let popup = popup_words(&mut workspace);
+    assert!(popup.contains("old.rs has conflicts."), "{popup}");
+    assert!(right_text(&mut workspace).contains("Unapply ran with a warning"));
+    press(&mut workspace, &[KeyCode::Enter]);
+    assert!(!workspace.captures_text_input());
+
+    leave_conflicts(&repo, stubs.path(), &["old.rs", "greet.rs"]);
+    press(&mut workspace, &unapply);
+    let popup = popup_words(&mut workspace);
+    assert!(popup.contains("greet.rs has conflicts."), "{popup}");
+    assert!(!popup.contains("old.rs"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_drop_that_warns_shows_the_warning_over_the_rewritten_commit() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = reviewing_feature(dir.path(), stubs.path(), &[("abcd:fe", "feature.rs")]);
+    let repo = TestRepo::open(dir.path());
+    repo.git(&["branch", "scratch", "feature~1"]);
+    let rewritten = commit_on(&repo, "scratch", &[], "add feature");
+    fs::write(
+        stubs.path().join("status-after-discard"),
+        feature_files_json(dir.path(), &rewritten, &[]),
+    )
+    .unwrap();
+    fs::write(stubs.path().join("warning"), "warning: left conflicts\n").unwrap();
+
+    press(
+        &mut workspace,
+        &[KeyCode::Char('j'), KeyCode::Char('d'), KeyCode::Enter],
+    );
+
+    let popup = popup_words(&mut workspace);
+    assert!(popup.contains("warning: left conflicts"), "{popup}");
+    press(&mut workspace, &[KeyCode::Enter]);
+    assert!(!workspace.captures_text_input());
+    let title = title(&mut workspace);
+    assert!(
+        title.starts_with(&format!(" Commit {}", &rewritten[..7])),
+        "{title}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_drop_popup_runs_nothing_when_the_lane_changed_since_d() {
     let dir = fixture();
     let stubs = tempfile::tempdir().unwrap();
     let repo = TestRepo::open(dir.path());
@@ -2322,22 +2400,13 @@ fn the_drop_popup_runs_nothing_when_the_lane_or_the_commit_changed_since_d() {
     show(&mut workspace, '2');
     let parent = repo.rev("feature~1");
     let moved = status_branch("fe", "feature", &[("abcd", &parent, "add feature")]);
-    let short = &feature[..7];
     let cases = [
         (
-            "[feature]",
             None,
             vec![KeyCode::Enter],
             "but status no longer lists the lane feature. Nothing ran.".to_string(),
         ),
         (
-            "abcd add feature",
-            Some(&moved),
-            vec![KeyCode::Enter],
-            format!("but status no longer lists the commit {short}. Nothing ran."),
-        ),
-        (
-            "[feature]",
             Some(&moved),
             vec![KeyCode::Down, KeyCode::Enter],
             "The lane feature changed since the popup opened. Nothing ran. Press d again."
@@ -2345,16 +2414,16 @@ fn the_drop_popup_runs_nothing_when_the_lane_or_the_commit_changed_since_d() {
         ),
     ];
 
-    for (row, after, keys, message) in cases {
+    select_row(&mut workspace, "[feature]");
+    for (after, keys, message) in cases {
         write_status(dir.path(), &[std::slice::from_ref(&lane)]);
-        select_row(&mut workspace, row);
         press(&mut workspace, &[KeyCode::Char('d')]);
         let stacks: Vec<&[String]> = after.map(std::slice::from_ref).into_iter().collect();
         write_status(dir.path(), &stacks);
         press(&mut workspace, &keys);
 
         let popup = popup_words(&mut workspace);
-        assert!(workspace.captures_text_input(), "{row}");
+        assert!(workspace.captures_text_input(), "{message}");
         assert!(popup.contains(&message), "{message}\n{popup}");
         press(&mut workspace, &[KeyCode::Esc]);
     }

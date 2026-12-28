@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 use deltoids::git::{self, FileStageStatus, StageChange, WorkingTreeSnapshot};
 use serde::Deserialize;
@@ -412,94 +412,64 @@ pub(super) fn discard(
 }
 
 /// Drop `commit` and its changes from its branch with `but discard`,
-/// rebasing the commits above it. Gives the `warning:` lines of `but`.
+/// rebasing the commits above it.
 pub(super) fn discard_commit(
     program: &OsStr,
     workdir: &Path,
     commit: &str,
 ) -> Result<Option<String>, String> {
-    run_with_warnings(program, workdir, &["discard", commit])
+    write(program, workdir, &["discard", commit])
 }
 
 /// Delete the branch `name` and its commits with `but branch delete`:
 /// an applied branch leaves the workspace, an unapplied one loses its
-/// ref. `but undo` brings either back. Gives the `warning:` lines of
-/// `but`.
+/// ref. `but undo` brings either back.
 pub(super) fn delete_branch(
     program: &OsStr,
     workdir: &Path,
     name: &str,
 ) -> Result<Option<String>, String> {
-    run_with_warnings(program, workdir, &["branch", "delete", name])
+    write(program, workdir, &["branch", "delete", name])
 }
 
 /// Uncommit `target` with `but uncommit`, and keep its changes as
-/// uncommitted changes. Gives the `warning:` lines of `but`.
+/// uncommitted changes.
 pub(super) fn uncommit(
     program: &OsStr,
     workdir: &Path,
     target: &str,
 ) -> Result<Option<String>, String> {
-    run_with_warnings(program, workdir, &["uncommit", target])
+    write(program, workdir, &["uncommit", target])
 }
 
 /// Take the branch `name` and its stack out of the workspace with
-/// `but unapply`. Gives the `warning:` lines of `but`.
+/// `but unapply`.
 pub(super) fn unapply(
     program: &OsStr,
     workdir: &Path,
     name: &str,
 ) -> Result<Option<String>, String> {
-    run_with_warnings(program, workdir, &["unapply", name])
+    write(program, workdir, &["unapply", name])
 }
 
-/// Check that `but status` still lists `seen` as it was. Else the
-/// error says that nothing ran.
-pub(super) fn unchanged(program: &OsStr, workdir: &Path, seen: &super::Seen) -> Result<(), String> {
+/// Check that `but status` lists the lane `name` with `tip` as its
+/// newest commit, or with no commit when `tip` is `None`.
+pub(super) fn lane_unchanged(
+    program: &OsStr,
+    workdir: &Path,
+    name: &str,
+    tip: Option<&str>,
+) -> Result<(), String> {
     let status: Status = parse(&run(program, workdir, &["status"])?)?;
-    match seen {
-        super::Seen::Lane { name, tip } => unchanged_lane(&status, name, tip.as_deref()),
-        super::Seen::Commit(commit) => listed_commit(&status, commit),
-    }
-}
-
-/// Check that `status` lists the lane `branch` with `tip` as its newest
-/// commit, or with no commit when `tip` is `None`. Else the error says
-/// that nothing ran, and to press `d` again for a lane that changed.
-fn unchanged_lane(status: &Status, branch: &str, tip: Option<&str>) -> Result<(), String> {
-    let lane = listed_lane(status, branch)?;
+    let lane = status
+        .stacks
+        .iter()
+        .flat_map(|stack| &stack.branches)
+        .find(|lane| lane.name == name)
+        .ok_or_else(|| format!("but status no longer lists the lane {name}. Nothing ran."))?;
     if lane.commits.first().map(|commit| commit.commit_id.as_str()) != tip {
         return Err(format!(
-            "The lane {branch} changed since the popup opened. Nothing ran. Press d again."
-        ));
-    }
-    Ok(())
-}
-
-/// The lane `branch` as `status` lists it. Else the error says that
-/// nothing ran.
-fn listed_lane<'a>(status: &'a Status, branch: &str) -> Result<&'a StatusBranch, String> {
-    status
-        .stacks
-        .iter()
-        .flat_map(|stack| &stack.branches)
-        .find(|lane| lane.name == branch)
-        .ok_or_else(|| format!("but status no longer lists the lane {branch}. Nothing ran."))
-}
-
-/// Check that `status` lists `commit`, a full commit id, in a lane.
-/// Else the error says that nothing ran.
-fn listed_commit(status: &Status, commit: &str) -> Result<(), String> {
-    let listed = status
-        .stacks
-        .iter()
-        .flat_map(|stack| &stack.branches)
-        .flat_map(|lane| &lane.commits)
-        .any(|listed| listed.commit_id == commit);
-    if !listed {
-        let short = short_id(commit);
-        return Err(format!(
-            "but status no longer lists the commit {short}. Nothing ran."
+            "The lane {name} changed since the popup opened. Nothing ran. Press d again."
         ));
     }
     Ok(())
@@ -513,7 +483,7 @@ pub(super) fn discard_file(
     workdir: &Path,
     commit: &str,
     path: &str,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let status: Status = parse(&run(program, workdir, &["status", "-f"])?)?;
     let id = status
         .stacks
@@ -525,7 +495,7 @@ pub(super) fn discard_file(
         .find(|change| change.file_path == path)
         .map(|change| change.cli_id.as_str())
         .ok_or_else(|| format!("GitButler does not list {path} in this commit"))?;
-    run(program, workdir, &["discard", id]).map(drop)
+    write(program, workdir, &["discard", id])
 }
 
 fn local() -> bool {
@@ -545,7 +515,7 @@ pub(super) fn reword(
     commit: &str,
     message: &str,
 ) -> Result<(), String> {
-    run_with_input(
+    execute(
         program,
         workdir,
         &["reword", commit, "-F", "-"],
@@ -554,69 +524,67 @@ pub(super) fn reword(
     .map(drop)
 }
 
-/// Run `but -C <workdir> <args> --json` and return its stdout.
+/// Run `but` with `args` and return its stdout.
 fn run(program: &OsStr, workdir: &Path, args: &[&str]) -> Result<String, String> {
-    run_with_input(program, workdir, args, None)
+    execute(program, workdir, args, None).map(|output| lossy(&output.stdout))
 }
 
-/// [`run`], with `input` on stdin when given.
-fn run_with_input(
-    program: &OsStr,
-    workdir: &Path,
-    args: &[&str],
-    input: Option<&str>,
-) -> Result<String, String> {
-    let output = run_to_end(program, workdir, args, input)?;
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    if output.status.success() {
-        return Ok(stdout);
-    }
-    Err(failure(&stdout, &String::from_utf8_lossy(&output.stderr)))
-}
-
-/// [`run`], but a success gives the `warning:` lines of stderr, as
-/// [`warnings`] reads them. `but` can exit 0 and warn, for example of a
-/// conflict that it left.
-fn run_with_warnings(
-    program: &OsStr,
-    workdir: &Path,
-    args: &[&str],
-) -> Result<Option<String>, String> {
-    let output = run_to_end(program, workdir, args, None)?;
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if !output.status.success() {
-        return Err(failure(&String::from_utf8_lossy(&output.stdout), &stderr));
-    }
-    Ok(warnings(&stderr))
-}
-
-/// The `warning:` lines of `stderr`, one line each, or `None` when it
-/// has none.
-fn warnings(stderr: &str) -> Option<String> {
-    let lines: Vec<&str> = stderr
+/// Run `but` with `args` that rewrite the workspace. A success gives what
+/// the user must know about it, one line each: the `warning:` lines of
+/// `but`, and the files that the run left with conflicts.
+fn write(program: &OsStr, workdir: &Path, args: &[&str]) -> Result<Option<String>, String> {
+    let before = conflicted_files(workdir);
+    let output = execute(program, workdir, args, None)?;
+    let mut notices: Vec<String> = lossy(&output.stderr)
         .lines()
         .map(str::trim)
         .filter(|line| line.starts_with("warning:"))
+        .map(str::to_string)
         .collect();
-    (!lines.is_empty()).then(|| lines.join("\n"))
+    // `but unapply` and `but branch delete` exit 0 and print no warning
+    // when an uncommitted file conflicts.
+    if let (Some(before), Some(after)) = (before, conflicted_files(workdir)) {
+        notices.extend(after.difference(&before).map(|path| {
+            format!("{path} has conflicts. Edit the file, then run but resolve on it.")
+        }));
+    }
+    Ok((!notices.is_empty()).then(|| notices.join("\n")))
 }
 
-/// Run `but -C <workdir> <args> --json` to its end, with `input` on
-/// stdin when given. It fails when `but` cannot start, or when
-/// [`super::output_with_input`] fails to feed it or read it. A failed
-/// exit status is not an error here.
-fn run_to_end(
+/// The files with conflicts in the index, or `None` when it is unreadable.
+fn conflicted_files(workdir: &Path) -> Option<BTreeSet<String>> {
+    let index = gix::open(workdir).ok()?.index_or_empty().ok()?;
+    Some(
+        index
+            .entries()
+            .iter()
+            .filter(|entry| entry.stage() != gix::index::entry::Stage::Unconflicted)
+            .map(|entry| entry.path(&index).to_string())
+            .collect(),
+    )
+}
+
+/// Run `but -C <workdir> <args> --json`, with `input` on stdin when given.
+fn execute(
     program: &OsStr,
     workdir: &Path,
     args: &[&str],
     input: Option<&str>,
-) -> Result<std::process::Output, String> {
+) -> Result<Output, String> {
     let mut command = Command::new(program);
     command.arg("-C").arg(workdir).args(args).arg("--json");
-    super::output_with_input(&mut command, input).map_err(|e| match e.kind() {
+    let output = super::output_with_input(&mut command, input).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => "GitButler CLI (but) not found".to_string(),
         _ => format!("Could not run but: {e}"),
-    })
+    })?;
+    if output.status.success() {
+        return Ok(output);
+    }
+    Err(failure(&lossy(&output.stdout), &lossy(&output.stderr)))
+}
+
+fn lossy(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 /// The message of a failed `but` run: its JSON error, or else its

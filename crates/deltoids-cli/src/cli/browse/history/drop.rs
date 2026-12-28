@@ -23,17 +23,15 @@ pub(super) struct DropPopup {
     /// What each row runs, in the order of the rows. A popup without
     /// rows runs the first on `Enter`.
     runs: Vec<Run>,
-    /// The applied lane as `d` saw it, which a run checks first: a lane
-    /// runs by name, and can hold other commits by then. A commit runs by
-    /// its id, and `but` refuses an id that is gone.
-    lane: Option<Lane>,
+    /// The branch as `d` saw it, which a run checks first: a branch runs
+    /// by name, and can hold other commits by then. A commit runs by its
+    /// id, and `but` refuses an id that is gone.
+    branch: Option<SeenBranch>,
     popup: ConfirmPopup,
 }
 
-/// An applied lane, by name.
-struct Lane {
+struct SeenBranch {
     name: String,
-    /// The full id of its newest commit, or `None` with no commit.
     tip: Option<String>,
 }
 
@@ -70,7 +68,7 @@ impl DropPopup {
                 Run::DropCommit(commit.id.clone()),
                 Run::Uncommit(commit.id.clone()),
             ],
-            lane: None,
+            branch: None,
             popup: ConfirmPopup::new(format!("Drop {}", commit.short_id), "choose")
                 .intro(commit.summary.clone())
                 .choices(vec![
@@ -91,7 +89,7 @@ impl DropPopup {
                 commit: commit.id.clone(),
                 path: path.to_string(),
             }],
-            lane: None,
+            branch: None,
             popup: ConfirmPopup::new(format!("Drop file from {}", commit.short_id), "drop")
                 .intro(path)
                 .muted(commit.summary.clone())
@@ -110,10 +108,14 @@ impl DropPopup {
             popup = popup.muted(branch.summary.clone());
         }
         let name = branch.name.clone();
+        let seen = Some(SeenBranch {
+            name: name.clone(),
+            tip: branch.tip.clone(),
+        });
         if !applied {
             return Self {
                 runs: vec![Run::DeleteBranch(name)],
-                lane: None,
+                branch: seen,
                 popup: popup.note(BRANCH_NOTE),
             };
         }
@@ -121,12 +123,9 @@ impl DropPopup {
             runs: vec![
                 Run::DeleteBranch(name.clone()),
                 Run::Uncommit(name.clone()),
-                Run::Unapply(name.clone()),
+                Run::Unapply(name),
             ],
-            lane: Some(Lane {
-                name,
-                tip: branch.commits.first().map(|tip| tip.commit.id.clone()),
-            }),
+            branch: seen,
             popup: popup
                 .choices(vec![
                     choice("Delete", "Deletes the branch and its commits."),
@@ -149,8 +148,8 @@ impl DropPopup {
 
     /// Run the row at `index`. A run that left conflicts gives a warning.
     fn run(&self, index: usize, vcs: &Vcs) -> Result<Option<String>, String> {
-        if let Some(Lane { name, tip }) = &self.lane {
-            vcs.lane_unchanged(name, tip.as_deref())?;
+        if let Some(SeenBranch { name, tip }) = &self.branch {
+            vcs.branch_unchanged(name, tip.as_deref())?;
         }
         match &self.runs[index] {
             Run::DropCommit(commit) => vcs.drop_commit(commit),

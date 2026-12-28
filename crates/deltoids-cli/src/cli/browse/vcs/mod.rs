@@ -147,6 +147,7 @@ impl Base {
                 .clone()
                 .unwrap_or_else(|| "common base".to_string()),
             current: false,
+            tip: Some(self.id.clone()),
             summary: self.summary.clone(),
             time: 0,
             commits: Vec::new(),
@@ -166,6 +167,9 @@ pub(in crate::cli::browse) struct Branch {
     pub(in crate::cli::browse) name: String,
     /// Checked out (git) or applied (GitButler).
     pub(in crate::cli::browse) current: bool,
+    /// The full id of the commit it points at. `None` when it cannot be
+    /// read, and for the local branches of git mode.
+    pub(in crate::cli::browse) tip: Option<String>,
     /// Subject line of the tip commit.
     pub(in crate::cli::browse) summary: String,
     /// Time of the tip commit, in seconds since the epoch.
@@ -308,6 +312,7 @@ impl Vcs {
                 rev: format!("refs/heads/{}", branch.name),
                 name: branch.name,
                 current: branch.head,
+                tip: None,
                 summary: branch.summary,
                 time: branch.time,
                 commits: Vec::new(),
@@ -369,6 +374,7 @@ impl Vcs {
             id: None,
             name: format!("HEAD detached at {}", tip.short_id),
             current: true,
+            tip: Some(tip.id),
             summary: tip.summary,
             time: tip.time,
             commits: Vec::new(),
@@ -578,16 +584,24 @@ impl Vcs {
         gitbutler::unapply(&self.but, workdir, name)
     }
 
-    /// Check that the applied lane `name` still has `tip` (a full commit
-    /// id) as its newest commit, or no commit when `tip` is `None`. Else
-    /// the error says that nothing ran.
-    pub(in crate::cli::browse) fn lane_unchanged(
+    /// Check that the branch `name` still points at `tip`, a
+    /// [`Branch::tip`]. Else the error says that nothing ran.
+    pub(in crate::cli::browse) fn branch_unchanged(
         &self,
         name: &str,
         tip: Option<&str>,
     ) -> Result<(), String> {
-        let workdir = self.gitbutler_workdir("Only GitButler has lanes", "read a lane")?;
-        gitbutler::lane_unchanged(&self.but, workdir, name, tip)
+        let now = self
+            .repo
+            .commits(&format!("refs/heads/{name}"), 1)
+            .ok()
+            .and_then(|commits| commits.into_iter().next());
+        if now.as_ref().map(|commit| commit.id.as_str()) != tip {
+            return Err(format!(
+                "The branch {name} changed since the popup opened. Nothing ran. Press d again."
+            ));
+        }
+        Ok(())
     }
 
     /// The working tree a GitButler-only write runs `but` in. In git

@@ -2389,41 +2389,28 @@ fn a_file_drop_that_warns_shows_the_warning_over_the_rewritten_commit() {
 
 #[cfg(unix)]
 #[test]
-fn the_drop_popup_runs_nothing_when_the_lane_changed_since_d() {
+fn the_drop_popup_runs_nothing_when_the_branch_changed_since_d() {
     let dir = fixture();
     let stubs = tempfile::tempdir().unwrap();
     let repo = TestRepo::open(dir.path());
-    let feature = repo.rev("feature");
-    let lane = status_branch("fe", "feature", &[("abcd", &feature, "add feature")]);
-    let status = write_status(dir.path(), &[std::slice::from_ref(&lane)]);
-    let mut workspace = gitbutler_workspace(dir.path(), stubs.path(), &status);
-    show(&mut workspace, '2');
-    let parent = repo.rev("feature~1");
-    let moved = status_branch("fe", "feature", &[("abcd", &parent, "add feature")]);
-    let cases = [
-        (
-            None,
-            vec![KeyCode::Enter],
-            "but status no longer lists the lane feature. Nothing ran.".to_string(),
-        ),
-        (
-            Some(&moved),
-            vec![KeyCode::Down, KeyCode::Enter],
-            "The lane feature changed since the popup opened. Nothing ran. Press d again."
-                .to_string(),
-        ),
-    ];
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    repo.git(&["branch", "scratch", "feature~1"]);
 
-    select_row(&mut workspace, "[feature]");
-    for (after, keys, message) in cases {
-        write_status(dir.path(), &[std::slice::from_ref(&lane)]);
+    for name in ["feature", "parked"] {
+        if name == "feature" {
+            select_row(&mut workspace, "[feature]");
+        } else {
+            select_branch_row(&mut workspace, name);
+        }
         press(&mut workspace, &[KeyCode::Char('d')]);
-        let stacks: Vec<&[String]> = after.map(std::slice::from_ref).into_iter().collect();
-        write_status(dir.path(), &stacks);
-        press(&mut workspace, &keys);
+        let moved = commit_on(&repo, "scratch", &[], "moved");
+        repo.git(&["update-ref", &format!("refs/heads/{name}"), &moved]);
+        press(&mut workspace, &[KeyCode::Enter]);
 
         let popup = popup_words(&mut workspace);
-        assert!(workspace.captures_text_input(), "{message}");
+        let message = format!(
+            "The branch {name} changed since the popup opened. Nothing ran. Press d again."
+        );
         assert!(popup.contains(&message), "{message}\n{popup}");
         press(&mut workspace, &[KeyCode::Esc]);
     }

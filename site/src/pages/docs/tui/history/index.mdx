@@ -101,9 +101,8 @@ page). In a repository that GitButler does not know yet, deltoids runs
   the branch and its stack out of the workspace, and `but apply` brings
   them back. On an unapplied branch, press `Enter` to delete it with
   `but branch delete`, or `Esc` to cancel.
-- Before it runs a row on an applied branch, deltoids reads `but status`
-  again. Nothing runs if the branch is gone or has a new newest commit,
-  and the popup says so.
+- If a branch changed after you pressed `d` on it, nothing runs, and the
+  popup says so.
 - When `but` refuses a run, the popup shows its error and its hint, such
   as which commit to uncommit first. When a run leaves conflicts, in a
   commit or in a file you edited, the popup names them. To go back, run

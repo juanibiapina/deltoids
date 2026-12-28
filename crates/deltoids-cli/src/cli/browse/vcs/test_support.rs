@@ -16,6 +16,7 @@ pub(in crate::cli::browse) fn branch(name: &str) -> Branch {
         id: None,
         name: name.to_string(),
         current: true,
+        tip: None,
         summary: String::new(),
         time: 0,
         commits: Vec::new(),

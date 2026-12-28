@@ -244,6 +244,7 @@ fn stacked(repo: &git::Repo, branch: StatusBranch) -> Branch {
             rev: format!("refs/heads/{}", branch.name),
             name: branch.name,
             current: true,
+            tip: Some(tip.commit.id.clone()),
             summary: tip.commit.summary.clone(),
             time: tip.commit.time,
             commits: Vec::new(),
@@ -318,7 +319,8 @@ fn row(repo: &git::Repo, name: String, time: Option<i64>, current: bool) -> Bran
     Branch {
         id: None,
         summary: tip.as_ref().map(|c| c.summary.clone()).unwrap_or_default(),
-        time: time.or(tip.map(|c| c.time)).unwrap_or(0),
+        time: time.or(tip.as_ref().map(|c| c.time)).unwrap_or(0),
+        tip: tip.map(|c| c.id),
         name,
         current,
         commits: Vec::new(),
@@ -450,29 +452,6 @@ pub(super) fn unapply(
     name: &str,
 ) -> Result<Option<String>, String> {
     write(program, workdir, &["unapply", name])
-}
-
-/// Check that `but status` lists the lane `name` with `tip` as its
-/// newest commit, or with no commit when `tip` is `None`.
-pub(super) fn lane_unchanged(
-    program: &OsStr,
-    workdir: &Path,
-    name: &str,
-    tip: Option<&str>,
-) -> Result<(), String> {
-    let status: Status = parse(&run(program, workdir, &["status"])?)?;
-    let lane = status
-        .stacks
-        .iter()
-        .flat_map(|stack| &stack.branches)
-        .find(|lane| lane.name == name)
-        .ok_or_else(|| format!("but status no longer lists the lane {name}. Nothing ran."))?;
-    if lane.commits.first().map(|commit| commit.commit_id.as_str()) != tip {
-        return Err(format!(
-            "The lane {name} changed since the popup opened. Nothing ran. Press d again."
-        ));
-    }
-    Ok(())
 }
 
 /// Drop `path`'s changes from `commit` (a full commit id) with

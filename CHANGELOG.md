@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - TUI: in GitButler mode, `d` on a commit can also uncommit it, and `d` on an applied branch can also uncommit or unapply it. ([#44](https://github.com/juanibiapina/deltoids/pull/44))
 - TUI: in GitButler mode, the drop popup names the commits and files that a run left with conflicts.
+- TUI: in GitButler mode, `d` on a branch deletes nothing if the branch changed after the popup opened.
 
 ### Changed
 

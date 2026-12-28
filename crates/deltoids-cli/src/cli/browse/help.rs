@@ -83,6 +83,7 @@ pub(super) const KEY_SECTIONS: &[HelpSection] = &[
         rows: &[
             ("r", "edit the selected commit's message"),
             ("r", "rename the selected lane (GitButler)"),
+            ("o", "open the lane's pull request (GitButler)"),
             (
                 "d",
                 "delete the branch; applied: uncommit or unapply (GitButler)",

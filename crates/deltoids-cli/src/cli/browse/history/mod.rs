@@ -29,6 +29,7 @@
 //! each selection on the same branch or commit.
 
 use std::collections::HashMap;
+use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -628,6 +629,31 @@ impl History {
         true
     }
 
+    /// `o`: open the pull request of the selected lane in the browser.
+    fn open_pull_request(&self) {
+        let Some(url) = self.pull_request_url().map(str::to_string) else {
+            return;
+        };
+        let opener = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        // On a thread, because `xdg-open` can run as long as the browser.
+        std::thread::spawn(move || {
+            Command::new(opener)
+                .arg(url)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+        });
+    }
+
+    fn pull_request_url(&self) -> Option<&str> {
+        self.selected_branch()?.pr.as_ref()?.url.as_deref()
+    }
+
     pub(super) fn has_popup(&self) -> bool {
         self.popup.is_some()
     }
@@ -840,6 +866,7 @@ impl Panel for History {
             KeyCode::Enter => self.open_selected(),
             KeyCode::Char('r') => self.open_reword(),
             KeyCode::Char('d') => self.open_drop(),
+            KeyCode::Char('o') => self.open_pull_request(),
             // Shift+J/K scroll the preview, as they scroll the diff from
             // the Files panel.
             KeyCode::Char('J' | 'K') => return self.forward_key(key, height),
@@ -906,6 +933,7 @@ impl Panel for History {
                 KeyCode::Char('d') => {
                     self.droppable_commit().is_some() || self.deletable_branch().is_some()
                 }
+                KeyCode::Char('o') => self.pull_request_url().is_some(),
                 _ => false,
             };
             if selection_key {

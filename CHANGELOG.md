@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- TUI: keep GitButler mode working with future versions of `but`, which drop support for `--json` before the subcommand.
+
 ## [0.23.0] - 2026-12-24
 
 ![deltoids reads Blood](https://raw.githubusercontent.com/juanibiapina/deltoids/main/docs/images/deltoids-reads-blood.png)

@@ -554,7 +554,7 @@ pub(super) fn reword(
     .map(drop)
 }
 
-/// Run `but -C <workdir> --json <args>` and return its stdout.
+/// Run `but -C <workdir> <args> --json` and return its stdout.
 fn run(program: &OsStr, workdir: &Path, args: &[&str]) -> Result<String, String> {
     run_with_input(program, workdir, args, None)
 }
@@ -601,7 +601,7 @@ fn warnings(stderr: &str) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-/// Run `but -C <workdir> --json <args>` to its end, with `input` on
+/// Run `but -C <workdir> <args> --json` to its end, with `input` on
 /// stdin when given. It fails when `but` cannot start, or when
 /// [`super::output_with_input`] fails to feed it or read it. A failed
 /// exit status is not an error here.
@@ -612,7 +612,7 @@ fn run_to_end(
     input: Option<&str>,
 ) -> Result<std::process::Output, String> {
     let mut command = Command::new(program);
-    command.arg("-C").arg(workdir).arg("--json").args(args);
+    command.arg("-C").arg(workdir).args(args).arg("--json");
     super::output_with_input(&mut command, input).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => "GitButler CLI (but) not found".to_string(),
         _ => format!("Could not run but: {e}"),

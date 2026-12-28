@@ -620,7 +620,7 @@ fn run_to_end(
 }
 
 /// The message of a failed `but` run: its JSON error, or else its
-/// stderr's `Error:` line. `but` can print notes before that line.
+/// stderr from the `Error:` line on, which includes the hint.
 fn failure(stdout: &str, stderr: &str) -> String {
     #[derive(Deserialize)]
     struct Failure {
@@ -629,17 +629,23 @@ fn failure(stdout: &str, stderr: &str) -> String {
     if let Ok(failure) = serde_json::from_str::<Failure>(stdout) {
         return failure.message;
     }
-    error_line(stderr)
+    error_lines(stderr)
         .or_else(|| super::first_line(stderr.as_bytes()))
         .unwrap_or_else(|| "but failed".to_string())
 }
 
-/// The first stderr line that starts with `Error: `, without that prefix.
-fn error_line(stderr: &str) -> Option<String> {
-    stderr
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("Error: "))
-        .map(str::to_string)
+/// The non-empty lines of `stderr` from the one that starts with `Error: `,
+/// without that prefix. `but` can print notes before that line.
+fn error_lines(stderr: &str) -> Option<String> {
+    let mut lines = stderr.lines().map(str::trim);
+    let error = lines.find_map(|line| line.strip_prefix("Error: "))?;
+    let rest = lines.filter(|line| !line.is_empty());
+    Some(
+        std::iter::once(error)
+            .chain(rest)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }
 
 #[cfg(test)]

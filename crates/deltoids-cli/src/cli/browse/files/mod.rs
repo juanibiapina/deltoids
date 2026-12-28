@@ -1205,6 +1205,8 @@ fn collect_action(state: &mut FilesMode) -> bool {
                 let placeholders = Vcs::discard_placeholders(state.vcs.as_ref());
                 *menu = DiscardMenu::unavailable(&placeholders, &message);
             }
+            // The footer is one line, and an error of `but` can have more.
+            let message = message.lines().collect::<Vec<_>>().join(" ");
             state.status = Some(format!("Git action failed: {message}"));
             state.refresh_requested = true;
         }

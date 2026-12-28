@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- TUI: in GitButler mode, a refused action shows the hint of `but` along with its error.
+
 ### Fixed
 
 - TUI: keep GitButler mode working with future versions of `but`, which drop support for `--json` before the subcommand.

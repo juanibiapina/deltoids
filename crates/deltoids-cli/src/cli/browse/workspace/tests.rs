@@ -1892,6 +1892,7 @@ fn a_failed_drop_keeps_the_popup_and_shows_buts_error() {
     assert!(workspace.captures_text_input());
     let popup = right_text(&mut workspace);
     assert!(popup.contains("Could not find source"), "{popup}");
+    assert!(popup.contains("Hint: Run `but status`"), "{popup}");
     assert!(!popup.contains("note:"), "{popup}");
 }
 

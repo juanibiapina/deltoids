@@ -36,7 +36,8 @@ pub(in crate::cli::browse) struct ConfirmPopup {
     choices: Vec<Choice>,
     /// Shown in place of the selected row's detail while set.
     status: Option<String>,
-    /// A muted line under the rows.
+    /// A muted line under the rows. It tells about the action, so an
+    /// error hides it: the action did not run.
     note: Option<String>,
     /// Index into the choices, or `choices.len()` for "Cancel".
     selected: usize,
@@ -170,6 +171,7 @@ impl ConfirmPopup {
                 .unwrap_or_default(),
             self.note
                 .as_deref()
+                .filter(|_| self.error.is_none())
                 .map(|note| wrapped(note, "", width, muted))
                 .unwrap_or_default(),
             self.error
@@ -391,15 +393,20 @@ mod tests {
 
     #[test]
     fn an_error_shows_until_the_next_key() {
-        let mut popup = ConfirmPopup::new("Drop abc", "drop").intro("Subject");
+        let mut popup = ConfirmPopup::new("Drop abc", "drop")
+            .intro("Subject")
+            .note("Undo it");
 
         popup.fail("first line\nsecond line".into());
         let rows = screen(&popup);
+        assert!(!rows.iter().any(|row| row.contains("Undo it")));
         assert!(rows.iter().any(|row| row.contains("first line")));
         assert!(rows.iter().any(|row| row.contains("second line")));
 
         popup.handle_key(KeyCode::Char('x'));
-        assert!(!screen(&popup).iter().any(|row| row.contains("first line")));
+        let rows = screen(&popup);
+        assert!(!rows.iter().any(|row| row.contains("first line")));
+        assert!(rows.iter().any(|row| row.contains("Undo it")));
     }
 
     #[test]

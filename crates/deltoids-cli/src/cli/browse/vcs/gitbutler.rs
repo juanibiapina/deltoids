@@ -11,7 +11,8 @@ use std::process::{Command, Output};
 use deltoids::git::{self, FileStageStatus, StageChange, WorkingTreeSnapshot};
 use serde::Deserialize;
 
-use super::{Base, Branch, Checks, OverviewContent, PullRequest, Stack, StatusCommit};
+use super::{Base, Branch, Checks, CommitFile, OverviewContent, PullRequest, Stack, StatusCommit};
+use crate::sidebar::FileStatus;
 
 /// The `but` executable `Vcs` runs, looked up on `PATH`.
 pub(super) const BUT: &str = "but";
@@ -93,6 +94,8 @@ struct Status {
 struct StatusChange {
     cli_id: String,
     file_path: String,
+    #[serde(default)]
+    change_type: String,
 }
 
 #[derive(Deserialize)]
@@ -151,6 +154,8 @@ impl Ci {
 struct StatusCommitJson {
     #[serde(default)]
     cli_id: String,
+    #[serde(default)]
+    change_id: String,
     commit_id: String,
     #[serde(default)]
     created_at: String,
@@ -177,7 +182,7 @@ struct UpstreamState {
 /// is left empty.
 pub(super) fn status(program: &OsStr, repo: &git::Repo) -> Result<OverviewContent, String> {
     let workdir = repo.workdir().ok_or("GitButler needs a working tree")?;
-    let status: Status = parse(&run(program, workdir, &["status"])?)?;
+    let status: Status = parse(&run(program, workdir, &["status", "-f"])?)?;
     let stacks = status
         .stacks
         .into_iter()
@@ -296,7 +301,18 @@ pub(super) fn review(program: &OsStr, workdir: &Path, lane: &str) -> Option<Revi
 }
 
 fn commit(json: StatusCommitJson) -> StatusCommit {
+    let files = json.changes.into_iter().flatten().map(|change| CommitFile {
+        status: match change.change_type.as_str() {
+            "added" => FileStatus::Added,
+            "removed" => FileStatus::Deleted,
+            "renamed" => FileStatus::Renamed,
+            _ => FileStatus::Modified,
+        },
+        path: change.file_path,
+    });
     StatusCommit {
+        files: files.collect(),
+        change_id: json.change_id,
         id: json.cli_id,
         commit: git::Commit {
             short_id: short_id(&json.commit_id),

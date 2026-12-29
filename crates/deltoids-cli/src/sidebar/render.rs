@@ -7,6 +7,7 @@ use std::ops::Range;
 use deltoids::Theme;
 use deltoids::parse::FileDiff;
 use deltoids::render_tui::rgb_to_color;
+use deltoids_review::tree::TreeRow;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
@@ -99,6 +100,32 @@ pub(super) fn render_row(
     Line::from(spans)
 }
 
+/// A row of a file tree drawn inside another list: as in the sidebar, but
+/// without fold arrows and line counts. `status` is the change of a file.
+pub fn tree_line(
+    row: &TreeRow,
+    status: Option<FileStatus>,
+    icons: IconMode,
+    theme: &Theme,
+) -> Line<'static> {
+    let meta = FileRowMeta {
+        status,
+        ..FileRowMeta::empty()
+    };
+    let base = Style::default();
+    let mut spans = Vec::new();
+    match row {
+        TreeRow::Dir { label, depth } => {
+            spans.push(Span::raw(indent(*depth)));
+            dir_name_spans(&mut spans, label, &meta, icons, theme, base);
+        }
+        TreeRow::File { name, depth, .. } => {
+            file_row_spans(&mut spans, name, *depth, &meta, icons, theme, base);
+        }
+    }
+    Line::from(spans)
+}
+
 /// A commit's subject, `upper · 2 commits` for a branch, or `#12 title`
 /// for a pull request, after the git glyph when icons are on.
 fn root_row_spans(
@@ -159,6 +186,17 @@ fn dir_row_spans(
     spans.push(Span::styled(indent(depth), base));
     let arrow = if folded { FOLDED_ARROW } else { UNFOLDED_ARROW };
     spans.push(Span::styled(arrow, base));
+    dir_name_spans(spans, label, meta, icons, theme, base);
+}
+
+fn dir_name_spans(
+    spans: &mut Vec<Span<'static>>,
+    label: &str,
+    meta: &FileRowMeta,
+    icons: IconMode,
+    theme: &Theme,
+    base: Style,
+) {
     if icons == IconMode::On {
         // Look the icon up by the deepest segment of the label (strip the
         // trailing `/`, take the last path component), since that segment

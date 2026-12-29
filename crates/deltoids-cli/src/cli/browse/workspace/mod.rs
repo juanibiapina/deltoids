@@ -124,11 +124,14 @@ impl Workspace {
         let Some(snapshot) = self.status.take_review_request() else {
             return;
         };
+        let Some(branches) = self.status.branches() else {
+            return;
+        };
         if !self.review.as_ref().is_some_and(|r| r.shows(&snapshot)) {
-            let Some(branches) = self.status.branches() else {
-                return;
-            };
             self.review = Some(branches.review(snapshot));
+        }
+        if let (Some(review), Some(file)) = (self.review.as_mut(), branches.selected_file()) {
+            review.show_file(Some(file));
         }
         self.focus(false);
     }

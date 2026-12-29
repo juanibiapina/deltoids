@@ -638,6 +638,27 @@ impl FilesMode {
         self.whole = whole;
     }
 
+    /// Show the file at `path` alone, or the directory at a `path` that ends
+    /// in `/`, or the whole snapshot without one.
+    pub(super) fn show_file(&mut self, path: Option<&str>) {
+        self.whole = !path.is_some_and(|path| self.select_path(path));
+        self.snap_diff_to_selected_file();
+    }
+
+    fn select_path(&mut self, path: &str) -> bool {
+        // The tree may have no height yet, and the next draw scrolls it.
+        let height = u16::MAX as usize;
+        if path.ends_with('/') {
+            return self.sidebar.select_directory_path(path, height);
+        }
+        let index = self
+            .model
+            .files
+            .iter()
+            .position(|file| crate::sidebar::display_path(&file.file) == path);
+        index.is_some_and(|index| self.sidebar.select_file_index(index, height))
+    }
+
     /// Show `commits` as a snapshot: a root row for `root` tops the file
     /// tree, selected, and while it is selected the diff shows the
     /// commits' header and no files.

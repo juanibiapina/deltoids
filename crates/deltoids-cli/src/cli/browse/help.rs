@@ -90,6 +90,10 @@ pub(super) const KEY_SECTIONS: &[HelpSection] = &[
             ),
             ("L", "land the lane and those below it (GitButler)"),
             (
+                "z",
+                "show / hide the files of the commit or branch (GitButler)",
+            ),
+            (
                 "d",
                 "delete the branch; applied: uncommit or unapply (GitButler)",
             ),

@@ -7,7 +7,7 @@ export const SITE = {
   domain: "deltoids.dev",
   url: "https://deltoids.dev",
   reviewUrl: "https://review.deltoids.dev",
-  version: "0.23.0",
+  version: "0.24.0",
   license: "MIT",
   tagline: "Diffs for the agentic era.",
   description:
@@ -66,7 +66,7 @@ export const REVIEW_FEATURES: ReviewFeature[] = [
   {
     keys: "vcs",
     title: "GitButler workspaces",
-    body: "Set `vcs = \"gitbutler\"` to see stacks, branches, and commits like `but status`. Discards go through `but`, so `but undo` brings them back.",
+    body: "Set `vcs = \"gitbutler\"` to see stacks, branches, and commits like `but status`. Move, rename, unapply, and land branches from the same list.",
     href: "/docs/tui/history/#gitbutler",
   },
   {

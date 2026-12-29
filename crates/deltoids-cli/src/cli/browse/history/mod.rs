@@ -19,7 +19,7 @@
 //! [`reword::RewordPopup`] over the main view to edit its message. In a
 //! GitButler workspace, `r` on an applied lane opens the same popup to
 //! rename the lane. `d` on a commit of the branches screen opens
-//! [`drop::DropPopup`] to drop it and its changes, and `d` on a branch
+//! [`action::ActionPopup`] to drop it and its changes, and `d` on a branch
 //! opens it to delete the branch and its commits. In that commit's
 //! review, the workspace opens the same popup through
 //! [`History::open_file_drop`] to drop one file's changes from it, then
@@ -51,14 +51,14 @@ use super::status::{self, Section};
 use super::vcs::{Backend, Branch, PullRequest, Vcs};
 use crate::pull_request::PullRequestInfo;
 
+mod action;
 mod cursor;
-mod drop;
 mod log_view;
 mod reword;
 mod tree;
 
+use action::{ActionKey, ActionPopup};
 use cursor::Cursor;
-use drop::{DropKey, DropPopup};
 use log_view::LogView;
 use reword::{RewordKey, RewordPopup};
 use tree::{Key, Tree};
@@ -174,7 +174,7 @@ pub(super) struct History {
 /// A popup over the main view.
 enum Popup {
     Reword(Box<RewordPopup>),
-    Drop(Box<DropPopup>),
+    Action(Box<ActionPopup>),
 }
 
 impl History {
@@ -607,10 +607,10 @@ impl History {
     /// commit.
     fn open_drop(&mut self) {
         let popup = match self.deletable_branch() {
-            Some(branch) => Some(DropPopup::branch(branch)),
-            None => self.droppable_commit().map(DropPopup::open),
+            Some(branch) => Some(ActionPopup::drop_branch(branch)),
+            None => self.droppable_commit().map(ActionPopup::drop_commit),
         };
-        self.popup = popup.map(|popup| Popup::Drop(Box::new(popup)));
+        self.popup = popup.map(|popup| Popup::Action(Box::new(popup)));
     }
 
     /// Whether `d` can drop a file from `commit`: it is the droppable
@@ -625,7 +625,9 @@ impl History {
         if !self.can_drop_from(commit) {
             return false;
         }
-        self.popup = Some(Popup::Drop(Box::new(DropPopup::file(commit, path))));
+        self.popup = Some(Popup::Action(Box::new(ActionPopup::drop_file(
+            commit, path,
+        ))));
         true
     }
 
@@ -662,7 +664,7 @@ impl History {
     pub(super) fn draw_popup(&mut self, frame: &mut Frame<'_>, area: Rect, theme: &Theme) {
         match self.popup.as_mut() {
             Some(Popup::Reword(popup)) => popup.draw(frame, area, theme),
-            Some(Popup::Drop(popup)) => popup.draw(frame, area, theme),
+            Some(Popup::Action(popup)) => popup.draw(frame, area, theme),
             None => {}
         }
     }
@@ -672,7 +674,7 @@ impl History {
     /// watcher. A file drop then asks to review the rewritten commit,
     /// which the refresh selects in place of the old one.
     fn popup_key(&mut self, key: KeyEvent) -> AppCommand {
-        let file = matches!(&self.popup, Some(Popup::Drop(popup)) if popup.drops_file());
+        let file = matches!(&self.popup, Some(Popup::Action(popup)) if popup.drops_file());
         let (close, changed) = match self.popup.as_mut() {
             None => return AppCommand::Continue,
             Some(Popup::Reword(popup)) => match popup.handle_key(key, &self.vcs) {
@@ -680,10 +682,10 @@ impl History {
                 RewordKey::Close { saved } => (true, saved),
                 RewordKey::Edit(path) => return AppCommand::Edit(path),
             },
-            Some(Popup::Drop(popup)) => match popup.handle_key(key, &self.vcs) {
-                DropKey::Stay => return AppCommand::Continue,
-                DropKey::Close { dropped } => (true, dropped),
-                DropKey::Warned => (false, true),
+            Some(Popup::Action(popup)) => match popup.handle_key(key, &self.vcs) {
+                ActionKey::Stay => return AppCommand::Continue,
+                ActionKey::Close { ran } => (true, ran),
+                ActionKey::Warned => (false, true),
             },
         };
         if close {

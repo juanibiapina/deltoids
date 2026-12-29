@@ -1,4 +1,4 @@
-//! The drop popup: confirms a write on a commit, on one file of a
+//! The action popup: confirms a write on a commit, on one file of a
 //! commit, or on a branch, in a GitButler workspace.
 //!
 //! `d` on a commit or a branch opens it over the main view, and so does
@@ -19,7 +19,7 @@ const UNDO: &str = "Run but undo before you edit files to bring it back.";
 const FILE_NOTE: &str = "Drops the file's changes from the commit. but undo brings them back.";
 const BRANCH_NOTE: &str = "Deletes the branch and its commits. but undo brings it back.";
 
-pub(super) struct DropPopup {
+pub(super) struct ActionPopup {
     /// What each row runs, in the order of the rows. A popup without
     /// rows runs the first on `Enter`.
     runs: Vec<Run>,
@@ -51,18 +51,18 @@ enum Run {
 }
 
 /// What a key did to the popup.
-pub(super) enum DropKey {
+pub(super) enum ActionKey {
     /// Keep the popup open.
     Stay,
-    /// Close it. `dropped` when a row ran.
-    Close { dropped: bool },
+    /// Close it. `ran` when a row ran.
+    Close { ran: bool },
     /// A row ran and left conflicts. The popup stays open and shows the
     /// warning until `Enter` or `Esc` closes it.
     Warned,
 }
 
-impl DropPopup {
-    pub(super) fn open(commit: &git::Commit) -> Self {
+impl ActionPopup {
+    pub(super) fn drop_commit(commit: &git::Commit) -> Self {
         Self {
             runs: vec![
                 Run::DropCommit(commit.id.clone()),
@@ -83,7 +83,7 @@ impl DropPopup {
     }
 
     /// The popup that drops `path`'s changes from `commit`.
-    pub(super) fn file(commit: &git::Commit, path: &str) -> Self {
+    pub(super) fn drop_file(commit: &git::Commit, path: &str) -> Self {
         Self {
             runs: vec![Run::DropFile {
                 commit: commit.id.clone(),
@@ -99,7 +99,7 @@ impl DropPopup {
 
     /// The popup that deletes `branch` and its commits. On an applied
     /// lane it can also uncommit or unapply the lane.
-    pub(super) fn branch(branch: &Branch) -> Self {
+    pub(super) fn drop_branch(branch: &Branch) -> Self {
         let applied = branch.id.is_some();
         let verb = if applied { "choose" } else { "delete" };
         let mut popup = ConfirmPopup::new(format!("Delete branch {}", branch.name), verb)
@@ -160,19 +160,19 @@ impl DropPopup {
         }
     }
 
-    pub(super) fn handle_key(&mut self, key: KeyEvent, vcs: &Vcs) -> DropKey {
+    pub(super) fn handle_key(&mut self, key: KeyEvent, vcs: &Vcs) -> ActionKey {
         match self.popup.handle_key(key.code) {
-            ConfirmKey::Stay => DropKey::Stay,
-            ConfirmKey::Close => DropKey::Close { dropped: false },
+            ConfirmKey::Stay => ActionKey::Stay,
+            ConfirmKey::Close => ActionKey::Close { ran: false },
             ConfirmKey::Choose(index) => match self.run(index, vcs) {
-                Ok(None) => DropKey::Close { dropped: true },
+                Ok(None) => ActionKey::Close { ran: true },
                 Ok(Some(warning)) => {
                     self.warn(index, &warning);
-                    DropKey::Warned
+                    ActionKey::Warned
                 }
                 Err(err) => {
                     self.popup.fail(err);
-                    DropKey::Stay
+                    ActionKey::Stay
                 }
             },
         }

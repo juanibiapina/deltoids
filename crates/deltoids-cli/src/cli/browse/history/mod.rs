@@ -19,17 +19,19 @@
 //! [`reword::RewordPopup`] over the main view to edit its message. In a
 //! GitButler workspace, `r` on an applied lane opens the same popup to
 //! rename the lane. `d` on a commit of the branches screen opens
-//! [`drop::DropPopup`] to drop it and its changes, and `d` on a branch
+//! [`action::ActionPopup`] to drop it and its changes, and `d` on a branch
 //! opens it to delete the branch and its commits. In that commit's
 //! review, the workspace opens the same popup through
 //! [`History::open_file_drop`] to drop one file's changes from it, then
-//! asks to review the rewritten commit.
+//! asks to review the rewritten commit. `m` opens it to move an applied
+//! branch or a commit of one, and `L` to land an applied branch.
 //!
 //! The lists are a snapshot; [`History::refresh`] re-reads them and keeps
 //! each selection on the same branch or commit.
 
 use std::collections::HashMap;
 use std::process::{Command, Stdio};
+use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -51,14 +53,14 @@ use super::status::{self, Section};
 use super::vcs::{Backend, Branch, PullRequest, Vcs};
 use crate::pull_request::PullRequestInfo;
 
+mod action;
 mod cursor;
-mod drop;
 mod log_view;
 mod reword;
 mod tree;
 
+use action::{ActionKey, ActionPopup};
 use cursor::Cursor;
-use drop::{DropKey, DropPopup};
 use log_view::LogView;
 use reword::{RewordKey, RewordPopup};
 use tree::{Key, Tree};
@@ -169,12 +171,14 @@ pub(super) struct History {
     review_marks: ReviewMarks,
     /// The open popup, which owns every key.
     popup: Option<Popup>,
+    /// The landing that runs, whose action popup stays open until it ends.
+    landing: Option<JoinHandle<Result<Option<String>, String>>>,
 }
 
 /// A popup over the main view.
 enum Popup {
     Reword(Box<RewordPopup>),
-    Drop(Box<DropPopup>),
+    Action(Box<ActionPopup>),
 }
 
 impl History {
@@ -219,6 +223,7 @@ impl History {
             servers: None,
             review_marks: ReviewMarks::default(),
             popup: None,
+            landing: None,
         }
     }
 
@@ -607,10 +612,73 @@ impl History {
     /// commit.
     fn open_drop(&mut self) {
         let popup = match self.deletable_branch() {
-            Some(branch) => Some(DropPopup::branch(branch)),
-            None => self.droppable_commit().map(DropPopup::open),
+            Some(branch) => Some(ActionPopup::drop_branch(branch)),
+            None => self.droppable_commit().map(ActionPopup::drop_commit),
         };
-        self.popup = popup.map(|popup| Popup::Drop(Box::new(popup)));
+        self.popup = popup.map(|popup| Popup::Action(Box::new(popup)));
+    }
+
+    /// The GitButler stack of the selected branch or commit, top first,
+    /// and the position of that branch in it.
+    fn selected_stack(&self) -> Option<(&[Branch], usize)> {
+        if self.vcs.backend() != Backend::GitButler || self.screen != Screen::Branches {
+            return None;
+        }
+        self.tree.as_ref().ok()?.stack(self.branch_cursor.selected)
+    }
+
+    /// `m`: open the popup that moves the selected applied branch or
+    /// commit.
+    fn open_move(&mut self) {
+        let (Ok(tree), Some((stack, at))) = (&self.tree, self.selected_stack()) else {
+            return;
+        };
+        let lane = &stack[at];
+        let others: Vec<&Branch> = tree
+            .stacked()
+            .filter(|other| other.name != lane.name)
+            .collect();
+        let popup = match self.tree_commit() {
+            Some(commit) => ActionPopup::move_commit(commit, &others),
+            None => ActionPopup::move_branch(lane, stack.len() > 1, &others),
+        };
+        self.popup = Some(Popup::Action(Box::new(popup)));
+    }
+
+    /// `L`: open the popup that lands the selected applied branch and the
+    /// branches below it.
+    fn open_land(&mut self) {
+        if let Some(stack) = self.landable_stack() {
+            self.popup = ActionPopup::land(stack).map(|popup| Popup::Action(Box::new(popup)));
+        }
+    }
+
+    /// The selected applied branch and the branches below it. `None` on a
+    /// commit.
+    fn landable_stack(&self) -> Option<&[Branch]> {
+        if self.tree_commit().is_some() {
+            return None;
+        }
+        let (stack, at) = self.selected_stack()?;
+        Some(&stack[at..])
+    }
+
+    /// Take the result of the landing once it ended. Returns whether it did.
+    fn collect_landing(&mut self) -> bool {
+        let Some(landing) = self.landing.take_if(|landing| landing.is_finished()) else {
+            return false;
+        };
+        let result = landing
+            .join()
+            .unwrap_or_else(|_| Err("The landing stopped with no result".into()));
+        if let Some(Popup::Action(popup)) = self.popup.as_mut() {
+            let key = popup.landed(result);
+            if matches!(key, ActionKey::Close { .. }) {
+                self.popup = None;
+            }
+            self.refresh();
+        }
+        true
     }
 
     /// Whether `d` can drop a file from `commit`: it is the droppable
@@ -625,7 +693,9 @@ impl History {
         if !self.can_drop_from(commit) {
             return false;
         }
-        self.popup = Some(Popup::Drop(Box::new(DropPopup::file(commit, path))));
+        self.popup = Some(Popup::Action(Box::new(ActionPopup::drop_file(
+            commit, path,
+        ))));
         true
     }
 
@@ -662,7 +732,7 @@ impl History {
     pub(super) fn draw_popup(&mut self, frame: &mut Frame<'_>, area: Rect, theme: &Theme) {
         match self.popup.as_mut() {
             Some(Popup::Reword(popup)) => popup.draw(frame, area, theme),
-            Some(Popup::Drop(popup)) => popup.draw(frame, area, theme),
+            Some(Popup::Action(popup)) => popup.draw(frame, area, theme),
             None => {}
         }
     }
@@ -672,7 +742,10 @@ impl History {
     /// watcher. A file drop then asks to review the rewritten commit,
     /// which the refresh selects in place of the old one.
     fn popup_key(&mut self, key: KeyEvent) -> AppCommand {
-        let file = matches!(&self.popup, Some(Popup::Drop(popup)) if popup.drops_file());
+        if self.landing.is_some() {
+            return AppCommand::Continue;
+        }
+        let file = matches!(&self.popup, Some(Popup::Action(popup)) if popup.drops_file());
         let (close, changed) = match self.popup.as_mut() {
             None => return AppCommand::Continue,
             Some(Popup::Reword(popup)) => match popup.handle_key(key, &self.vcs) {
@@ -680,10 +753,17 @@ impl History {
                 RewordKey::Close { saved } => (true, saved),
                 RewordKey::Edit(path) => return AppCommand::Edit(path),
             },
-            Some(Popup::Drop(popup)) => match popup.handle_key(key, &self.vcs) {
-                DropKey::Stay => return AppCommand::Continue,
-                DropKey::Close { dropped } => (true, dropped),
-                DropKey::Warned => (false, true),
+            Some(Popup::Action(popup)) => match popup.handle_key(key, &self.vcs) {
+                ActionKey::Stay => return AppCommand::Continue,
+                ActionKey::Close { ran } => (true, ran),
+                ActionKey::Warned => (false, true),
+                ActionKey::Land { lane, whole_stack } => {
+                    self.landing = self
+                        .vcs
+                        .writer()
+                        .map(|writer| std::thread::spawn(move || writer.land(&lane, whole_stack)));
+                    return AppCommand::Continue;
+                }
             },
         };
         if close {
@@ -866,6 +946,8 @@ impl Panel for History {
             KeyCode::Enter => self.open_selected(),
             KeyCode::Char('r') => self.open_reword(),
             KeyCode::Char('d') => self.open_drop(),
+            KeyCode::Char('m') => self.open_move(),
+            KeyCode::Char('L') => self.open_land(),
             KeyCode::Char('o') => self.open_pull_request(),
             // Shift+J/K scroll the preview, as they scroll the diff from
             // the Files panel.
@@ -912,10 +994,15 @@ impl Panel for History {
     }
 
     fn background(&mut self, active: bool) -> BackgroundWork {
-        self.preview()
+        let landed = self.collect_landing();
+        let mut work = self
+            .preview()
             .map_or_else(BackgroundWork::default, |preview| {
                 preview.background(active)
-            })
+            });
+        work.changed |= landed;
+        work.pending |= self.landing.is_some();
+        work
     }
 
     fn command_target(&self) -> Option<CommandTarget> {
@@ -934,6 +1021,8 @@ impl Panel for History {
                     self.droppable_commit().is_some() || self.deletable_branch().is_some()
                 }
                 KeyCode::Char('o') => self.pull_request_url().is_some(),
+                KeyCode::Char('m') => self.selected_stack().is_some(),
+                KeyCode::Char('L') => self.landable_stack().is_some(),
                 _ => false,
             };
             if selection_key {

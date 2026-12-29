@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TUI: in GitButler mode, `d` on a branch deletes nothing if the branch changed after the popup opened.
 - TUI: in GitButler mode, press `r` on an applied branch to rename it. ([#43](https://github.com/juanibiapina/deltoids/pull/43))
 - TUI: in GitButler mode, press `o` on a branch with a pull request to open it in the browser. ([#42](https://github.com/juanibiapina/deltoids/pull/42))
+- TUI: in GitButler mode, press `m` on an applied branch to stack or unstack it, and on a commit to move it to another branch. ([#45](https://github.com/juanibiapina/deltoids/pull/45))
+- TUI: in GitButler mode, press `L` on an applied branch to land it. ([#45](https://github.com/juanibiapina/deltoids/pull/45))
 
 ### Changed
 

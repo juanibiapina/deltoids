@@ -7,6 +7,8 @@
 //! branch whose log starts at the base commit. Graph connectors are
 //! there to read.
 
+use std::ops::Range;
+
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
@@ -52,6 +54,8 @@ enum Row {
 pub(super) struct Tree {
     /// Stacked branches top to bottom, then the others.
     branches: Vec<Branch>,
+    /// The branches of each stack, as indexes into `branches`.
+    stacks: Vec<Range<usize>>,
     base: Option<Base>,
     /// The base as a branch, for its log and commit list.
     base_branch: Option<Branch>,
@@ -63,6 +67,7 @@ impl Tree {
     pub(super) fn new(content: OverviewContent) -> Self {
         let mut tree = Self {
             branches: Vec::new(),
+            stacks: Vec::new(),
             base_branch: content.base.as_ref().map(Base::branch),
             base: content.base,
             heading: content.others_heading,
@@ -92,6 +97,7 @@ impl Tree {
     /// A stack's branches, each with its commits, closed by `├╯` and a
     /// spacer.
     fn push_stack(&mut self, stack: Stack) {
+        let first = self.branches.len();
         for (position, branch) in stack.branches.into_iter().enumerate() {
             if position > 0 {
                 self.rows.push(Row::Connector("┊│"));
@@ -99,6 +105,7 @@ impl Tree {
             let notch = if position == 0 { '╭' } else { '├' };
             self.push_branch(branch, Some(notch));
         }
+        self.stacks.push(first..self.branches.len());
         self.rows.push(Row::Connector("├╯"));
         self.rows.push(Row::Connector("┊"));
     }
@@ -172,6 +179,24 @@ impl Tree {
             }
             _ => None,
         }
+    }
+
+    /// The stack of the branch or commit on `row`, top first, and the
+    /// position of that branch in it.
+    pub(super) fn stack(&self, row: usize) -> Option<(&[Branch], usize)> {
+        let (Row::Branch { index, .. } | Row::Commit { branch: index, .. }) = self.rows.get(row)?
+        else {
+            return None;
+        };
+        let stack = self.stacks.iter().find(|stack| stack.contains(index))?;
+        Some((&self.branches[stack.clone()], index - stack.start))
+    }
+
+    /// The branches of every stack, top to bottom.
+    pub(super) fn stacked(&self) -> impl Iterator<Item = &Branch> {
+        self.stacks
+            .iter()
+            .flat_map(|stack| &self.branches[stack.clone()])
     }
 
     pub(super) fn key(&self, row: usize) -> Option<Key> {

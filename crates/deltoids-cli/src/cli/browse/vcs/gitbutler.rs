@@ -503,12 +503,43 @@ fn run(program: &OsStr, workdir: &Path, args: &[&str]) -> Result<String, String>
     execute(program, workdir, args, None).map(|output| lossy(&output.stdout))
 }
 
+/// Land `name` with `but merge`, which takes no `--json`. `--yes` because
+/// the user confirmed it, and `but` has no terminal to ask on.
+pub(super) fn land(
+    program: &OsStr,
+    workdir: &Path,
+    name: &str,
+    whole_stack: bool,
+) -> Result<Option<String>, String> {
+    let mut command = Command::new(program);
+    command
+        .arg("-C")
+        .arg(workdir)
+        .args(["merge", name, "--yes"]);
+    if whole_stack {
+        command.arg("--whole-stack");
+    }
+    with_notices(workdir, || finish(&mut command, None))
+}
+
 /// Run `but` with `args` that rewrite the workspace. A success gives what
 /// the user must know about it, one line each: the `warning:` lines of
 /// `but`, and the files that the run left with conflicts.
-fn write(program: &OsStr, workdir: &Path, args: &[&str]) -> Result<Option<String>, String> {
+pub(super) fn write(
+    program: &OsStr,
+    workdir: &Path,
+    args: &[&str],
+) -> Result<Option<String>, String> {
+    with_notices(workdir, || execute(program, workdir, args, None))
+}
+
+/// Run a write of `but`, and give what the user must know about it.
+fn with_notices(
+    workdir: &Path,
+    run: impl FnOnce() -> Result<Output, String>,
+) -> Result<Option<String>, String> {
     let before = conflicted_files(workdir);
-    let output = execute(program, workdir, args, None)?;
+    let output = run()?;
     let mut notices: Vec<String> = lossy(&output.stderr)
         .lines()
         .map(str::trim)
@@ -547,7 +578,12 @@ fn execute(
 ) -> Result<Output, String> {
     let mut command = Command::new(program);
     command.arg("-C").arg(workdir).args(args).arg("--json");
-    let output = super::output_with_input(&mut command, input).map_err(|e| match e.kind() {
+    finish(&mut command, input)
+}
+
+/// Run `command`, a `but`, with `input` on stdin when given.
+fn finish(command: &mut Command, input: Option<&str>) -> Result<Output, String> {
+    let output = super::output_with_input(command, input).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => "GitButler CLI (but) not found".to_string(),
         _ => format!("Could not run but: {e}"),
     })?;

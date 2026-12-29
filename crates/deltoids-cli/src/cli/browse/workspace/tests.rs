@@ -2593,7 +2593,7 @@ fn the_drop_popup_runs_nothing_when_the_branch_changed_since_d() {
 
         let popup = popup_words(&mut workspace);
         let message = format!(
-            "The branch {name} changed since the popup opened. Nothing ran. Press d again."
+            "The branch {name} changed since the popup opened. Nothing ran. Close the popup and try again."
         );
         assert!(popup.contains(&message), "{message}\n{popup}");
         press(&mut workspace, &[KeyCode::Esc]);
@@ -2727,6 +2727,204 @@ fn stacked_workspace(dir: &Path, stubs: &Path) -> Workspace {
     let mut workspace = gitbutler_workspace(dir, stubs, &status);
     show(&mut workspace, '2');
     workspace
+}
+
+/// The `but` command lines starting with `verb` that the stand-in in
+/// `stubs` ran.
+#[cfg(unix)]
+fn ran(stubs: &Path, verb: &str) -> Vec<String> {
+    crate::cli::browse::vcs::test_support::but_log(stubs)
+        .into_iter()
+        .filter(|line| line.starts_with(verb))
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn m_on_a_branch_stacks_it_on_another_or_unstacks_it() {
+    for (downs, command) in [
+        (0, "move upper --above feature"),
+        (1, "move upper --above empty"),
+        (2, "move upper --unstack"),
+    ] {
+        let dir = fixture();
+        let stubs = tempfile::tempdir().unwrap();
+        let mut workspace = stacked_workspace(dir.path(), stubs.path());
+        select_row(&mut workspace, "[upper]");
+
+        press(&mut workspace, &[KeyCode::Char('m')]);
+        press(&mut workspace, &vec![KeyCode::Char('j'); downs]);
+        press(&mut workspace, &[KeyCode::Enter]);
+
+        assert_eq!(ran(stubs.path(), "move"), [command]);
+        assert!(!workspace.captures_text_input());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn m_on_a_commit_moves_it_to_another_branch() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    let commit = TestRepo::open(dir.path()).rev("upper");
+    select_row(&mut workspace, "u2 finish upper");
+
+    press(&mut workspace, &[KeyCode::Char('m'), KeyCode::Enter]);
+
+    let command = format!("move {commit} -b feature");
+    assert_eq!(ran(stubs.path(), "move"), [command]);
+}
+
+#[cfg(unix)]
+#[test]
+fn m_moves_no_commit_to_a_branch_that_is_gone() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    select_row(&mut workspace, "u2 finish upper");
+
+    press(&mut workspace, &[KeyCode::Char('m')]);
+    TestRepo::open(dir.path()).git(&["update-ref", "-d", "refs/heads/feature"]);
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    let popup = popup_words(&mut workspace);
+    assert!(popup.contains("The branch feature changed"), "{popup}");
+    assert_eq!(ran(stubs.path(), "move"), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn m_with_no_other_branch_says_so() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let status = feature_status(dir.path());
+    let mut workspace = gitbutler_workspace(dir.path(), stubs.path(), &status);
+    show(&mut workspace, '2');
+    select_row(&mut workspace, "[feature]");
+
+    press(&mut workspace, &[KeyCode::Char('m')]);
+    let popup = popup_words(&mut workspace);
+    assert!(popup.contains("no other applied branch"), "{popup}");
+    press(&mut workspace, &[KeyCode::Enter]);
+
+    assert!(!workspace.captures_text_input());
+    assert_eq!(ran(stubs.path(), "move"), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn m_acts_only_on_applied_branches_and_their_commits() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    for (row, acts) in [
+        ("[upper]", true),
+        ("u2 finish upper", true),
+        ("(common base", false),
+        ("parked", false),
+    ] {
+        select_row(&mut workspace, row);
+        assert_eq!(workspace.reserves_key(KeyCode::Char('m')), acts, "{row}");
+        press(&mut workspace, &[KeyCode::Char('m')]);
+        assert_eq!(workspace.captures_text_input(), acts, "{row}");
+        press(&mut workspace, &[KeyCode::Esc]);
+    }
+
+    let mut git = self::workspace(dir.path());
+    show(&mut git, '2');
+    press(&mut git, &[KeyCode::Char('m')]);
+    assert!(!git.captures_text_input());
+}
+
+/// Wait until the landing of `workspace` ended.
+#[cfg(unix)]
+fn wait_for_landing(workspace: &mut Workspace) {
+    let start = std::time::Instant::now();
+    while workspace.background(true).pending {
+        assert!(start.elapsed() < std::time::Duration::from_secs(30));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn l_lands_a_branch_with_the_branches_below_it() {
+    for (row, below, command) in [
+        ("[upper]", true, "merge upper --yes --whole-stack"),
+        ("[feature]", false, "merge feature --yes"),
+    ] {
+        let dir = fixture();
+        let stubs = tempfile::tempdir().unwrap();
+        let mut workspace = stacked_workspace(dir.path(), stubs.path());
+        select_row(&mut workspace, row);
+
+        press(&mut workspace, &[KeyCode::Char('L')]);
+        let popup = popup_words(&mut workspace);
+        assert_eq!(popup.contains("Also lands feature"), below, "{popup}");
+        press(&mut workspace, &[KeyCode::Enter]);
+        wait_for_landing(&mut workspace);
+
+        assert_eq!(ran(stubs.path(), "merge"), [command]);
+        assert!(!workspace.captures_text_input());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_refused_landing_keeps_the_popup_and_shows_buts_error() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    let error = "Error: Failed to push to target branch\n\nremote: protected\n";
+    fs::write(stubs.path().join("merge-error"), error).unwrap();
+    select_row(&mut workspace, "[feature]");
+
+    press(&mut workspace, &[KeyCode::Char('L'), KeyCode::Enter]);
+    wait_for_landing(&mut workspace);
+
+    let popup = popup_words(&mut workspace);
+    assert!(popup.contains("Failed to push to target branch"), "{popup}");
+    assert!(popup.contains("remote: protected"), "{popup}");
+    assert!(!popup.contains("Landing"), "{popup}");
+}
+
+#[cfg(unix)]
+#[test]
+fn l_lands_nothing_when_a_branch_below_changed() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    select_row(&mut workspace, "[upper]");
+
+    press(&mut workspace, &[KeyCode::Char('L')]);
+    TestRepo::open(dir.path()).git(&["update-ref", "refs/heads/feature", "feature~1"]);
+    press(&mut workspace, &[KeyCode::Enter]);
+    wait_for_landing(&mut workspace);
+
+    let popup = popup_words(&mut workspace);
+    assert!(popup.contains("The branch feature changed"), "{popup}");
+    assert_eq!(ran(stubs.path(), "merge"), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn l_acts_only_on_applied_branches() {
+    let dir = fixture();
+    let stubs = tempfile::tempdir().unwrap();
+    let mut workspace = stacked_workspace(dir.path(), stubs.path());
+    for (row, acts) in [
+        ("[upper]", true),
+        ("u2 finish upper", false),
+        ("(common base", false),
+        ("parked", false),
+    ] {
+        select_row(&mut workspace, row);
+        assert_eq!(workspace.reserves_key(KeyCode::Char('L')), acts, "{row}");
+        press(&mut workspace, &[KeyCode::Char('L')]);
+        assert_eq!(workspace.captures_text_input(), acts, "{row}");
+        press(&mut workspace, &[KeyCode::Esc]);
+    }
 }
 
 #[cfg(unix)]

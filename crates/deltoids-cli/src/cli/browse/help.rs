@@ -85,6 +85,11 @@ pub(super) const KEY_SECTIONS: &[HelpSection] = &[
             ("r", "rename the selected lane (GitButler)"),
             ("o", "open the lane's pull request (GitButler)"),
             (
+                "m",
+                "stack or unstack the lane / move the commit (GitButler)",
+            ),
+            ("L", "land the lane and those below it (GitButler)"),
+            (
                 "d",
                 "delete the branch; applied: uncommit or unapply (GitButler)",
             ),
@@ -556,7 +561,7 @@ mod tests {
 
     #[test]
     fn a_tall_terminal_shows_one_column() {
-        let screen = screen(100, 80, &commands());
+        let screen = screen(100, 100, &commands());
         let general = title_column(&screen, "General").expect("General drawn");
         let mouse = title_column(&screen, "Mouse").expect("Mouse drawn");
         assert_eq!(general, mouse);
